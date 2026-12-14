@@ -3,19 +3,6 @@ using System.Numerics;
 
 namespace Miningcore.Blockchain.Bitcoin;
 
-public enum BitcoinAddressType
-{
-    /// <summary>
-    /// Legacy address
-    /// </summary>
-    Legacy,
-
-    /// <summary>
-    /// Bech encoded, segwit
-    /// </summary>
-    BechSegwit,
-}
-
 public enum BitcoinTransactionCategory
 {
     /// <summary>

@@ -521,9 +521,6 @@ public class BitcoinJobManager
         if(validateAddressResponse is not { IsValid: true })
             throw new PoolStartupException($"Daemon reports pool-address '{poolConfig.Address}' as invalid", poolConfig.Id);
 
-        if(poolConfig.AddressType != BitcoinAddressType.Legacy)
-            logger.LogInformation("Interpreting pool address {Address} as type {AddressType}", poolConfig.Address, poolConfig.AddressType);
-
         poolScriptPubKey = BitcoinUtils.AddressToScriptPubKey(poolConfig.Address, network);
 
         if(clusterConfig.PaymentProcessing?.Enabled == true && poolConfig.PaymentProcessing?.Enabled == true)
@@ -606,7 +603,7 @@ public class BitcoinJobManager
         Contract.RequiresNonNull(worker);
         Contract.RequiresNonNull(submission);
 
-        if(submission is not object[] submitParams)
+        if(submission is not object[] submitParams || submitParams.Length < 5)
             throw new StratumException(StratumError.Other, "invalid params");
 
         var context = worker.Context;
@@ -616,7 +613,7 @@ public class BitcoinJobManager
         var extraNonce2 = submitParams[2] as string;
         var nTime = submitParams[3] as string;
         var nonce = submitParams[4] as string;
-        var versionBits = context.VersionRollingMask.HasValue ? submitParams[5] as string : null;
+        var versionBits = context.VersionRollingMask.HasValue && submitParams.Length > 5 ? submitParams[5] as string : null;
 
         if(string.IsNullOrEmpty(workerValue))
             throw new StratumException(StratumError.Other, "missing or invalid workername");

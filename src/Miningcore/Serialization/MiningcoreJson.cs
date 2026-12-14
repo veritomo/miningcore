@@ -33,7 +33,6 @@ public static class MiningcoreJson
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(ClusterConfig))]
-[JsonSerializable(typeof(BitcoinAddressType))]
 [JsonSerializable(typeof(Share))]
 [JsonSerializable(typeof(JsonRpcRequest))]
 [JsonSerializable(typeof(JsonRpcRequest<object>))]

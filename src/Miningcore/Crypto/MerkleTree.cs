@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+using Miningcore.Crypto.Hashing.Algorithms;
 using Miningcore.Extensions;
 using Contract = Miningcore.Contracts.Contract;
 
@@ -98,34 +98,30 @@ public class MerkleTree
     /// <param name="hash1"></param>
     /// <param name="hash2"></param>
     /// <returns></returns>
-    private byte[] MerkleJoin(byte[] hash1, byte[] hash2)
+    private static byte[] MerkleJoin(ReadOnlySpan<byte> hash1, ReadOnlySpan<byte> hash2)
     {
-        var joined = hash1.Concat(hash2);
-        var dHashed = DoubleDigest(joined).ToArray();
+        Span<byte> joined = stackalloc byte[64];
+        hash1.CopyTo(joined[..32]);
+        hash2.CopyTo(joined[32..]);
+
+        var dHashed = new byte[32];
+        Sha256D.Digest(joined, dHashed);
         return dHashed;
     }
 
-    public byte[] WithFirst(byte[] first)
+    public void WithFirst(ReadOnlySpan<byte> first, Span<byte> destination)
     {
-        Contract.RequiresNonNull(first);
+        Span<byte> current = stackalloc byte[32];
+        first.CopyTo(current);
 
+        Span<byte> joined = stackalloc byte[64];
         foreach(var step in Steps)
-            first = DoubleDigest(first.Concat(step)).ToArray();
-
-        return first;
-    }
-
-    private static byte[] DoubleDigest(byte[] input)
-    {
-        using(var hash = SHA256.Create())
         {
-            var first = hash.ComputeHash(input, 0, input.Length);
-            return hash.ComputeHash(first);
+            current.CopyTo(joined[..32]);
+            step.CopyTo(joined[32..]);
+            Sha256D.Digest(joined, current);
         }
-    }
 
-    private static IEnumerable<byte> DoubleDigest(IEnumerable<byte> input)
-    {
-        return DoubleDigest(input.ToArray());
+        current.CopyTo(destination);
     }
 }

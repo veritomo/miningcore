@@ -1,20 +1,19 @@
-# REST API & Notifications
+# REST API & Metrics
 
-Miningcore exposes an HTTP REST API, WebSocket notification relay, and Prometheus metrics endpoint at `http://localhost:4000` by default (configurable under `api` in `config.json`).
+Miningcore exposes an HTTP Minimal API (`System.Text.Json` source-generated) and Prometheus-compatible `/metrics` endpoint at `http://127.0.0.1:4000` by default (configurable under `api` in `config.json`).
 
 > **Notes:**
 >
-> - By default, `null` JSON properties are omitted (`api.legacyNullValueHandling: false`).
-> - Rate limiting is enabled by default (`5` requests per `1s` per IP, excluding localhost, `/api/admin`, `/metrics`, and `/notifications`).
-> - Pagination query parameters `page` are **0-indexed** (`page=0` is the first page).
-> - CORS is enabled (`AllowAnyOrigin`, `AllowAnyMethod`, `AllowAnyHeader`).
-> - In `DEBUG` builds, an OpenAPI/Swagger specification is served via NSwag.
+> - `null` JSON properties are omitted (`DefaultIgnoreCondition = WhenWritingNull`) and property names use `camelCase`.
+> - Fixed-window per-IP rate limiting is enabled by default (`120` requests per `60` seconds via `api.rateLimiting`, returning HTTP `429 Too Many Requests`).
+> - Pagination query parameters `page` are **0-indexed** (`page=0` is the first page, `pageSize` defaults to `15`).
+> - CORS is enabled (`AllowAnyOrigin`, `AllowAnyMethod`, `AllowAnyHeader`) along with response compression.
 
 ## Endpoints
 
 ### Cluster & Utility
 
-- `GET /api/help` — Plain-text list of all registered HTTP routes
+- `GET /api/help` — Plain-text list of all mapped HTTP routes (via `EndpointDataSource`)
 - `GET /api/health-check` — Health check (`👍`)
 - `GET /api/blocks` — Paged blocks across all enabled pools
 
@@ -45,10 +44,9 @@ Miningcore exposes an HTTP REST API, WebSocket notification relay, and Prometheu
 - `GET /api/admin/pools/<pool-id>/miners/<address>/settings`
 - `POST /api/admin/pools/<pool-id>/miners/<address>/settings`
 
-### Real-Time & Metrics
+### Metrics (IP-Whitelisted, Localhost Only by Default)
 
-- `WS /notifications` (`ws://` or `wss://`) — Live WebSocket event stream
-- `GET /metrics` — Prometheus metrics (IP-whitelisted, localhost only by default)
+- `GET /metrics` — Prometheus text exposition (`text/plain; version=0.0.4; charset=utf-8`) backed by `System.Diagnostics.Metrics` (`Meter` `"Miningcore"`)
 
 ---
 
@@ -56,7 +54,7 @@ Miningcore exposes an HTTP REST API, WebSocket notification relay, and Prometheu
 
 ### `GET /api/help`
 
-Returns a newline-delimited list of active routes and HTTP methods.
+Returns a newline-delimited list of active `/api` routes and HTTP methods.
 
 ### `GET /api/health-check`
 
@@ -86,25 +84,24 @@ Returns summary configuration and current stats for all enabled pools.
 
 **Example Response:**
 
-```jsonc
+```json
 {
   "pools": [
     {
-      "id": "xmr1",
+      "id": "btc-1",
       "coin": {
-        "type": "XMR",
-        "name": "Monero",
-        "symbol": "XMR",
-        "family": "cryptonote",
-        "algorithm": "RandomX"
+        "type": "BTC",
+        "name": "Bitcoin",
+        "symbol": "BTC",
+        "algorithm": "SHA256D"
       },
       "ports": {
-        "3032": {
+        "3333": {
           "listenAddress": "0.0.0.0",
-          "name": "CPU Mining",
-          "difficulty": 7500.0,
+          "name": "ASIC Mining",
+          "difficulty": 1024.0,
           "varDiff": {
-            "minDiff": 1000.0,
+            "minDiff": 512.0,
             "targetTime": 15.0,
             "retargetTime": 90.0,
             "variancePercent": 30.0
@@ -113,12 +110,11 @@ Returns summary configuration and current stats for all enabled pools.
       },
       "paymentProcessing": {
         "enabled": true,
-        "minimumPayment": 0.25,
+        "minimumPayment": 0.001,
         "payoutScheme": "PPLNS",
         "payoutSchemeConfig": {
           "factor": 2.0
-        },
-        "minimumPaymentToPaymentId": 1.0
+        }
       },
       "shareBasedBanning": {
         "enabled": true,
@@ -127,34 +123,34 @@ Returns summary configuration and current stats for all enabled pools.
         "time": 600
       },
       "clientConnectionTimeout": 600,
-      "jobRebroadcastTimeout": 0,
+      "jobRebroadcastTimeout": 10,
       "blockRefreshInterval": 500,
       "poolFeePercent": 1.0,
-      "address": "43g9...",
+      "address": "bc1q...",
+      "addressInfoLink": "https://www.blockchain.com/btc/address/bc1q...",
       "poolStats": {
         "connectedMiners": 12,
-        "poolHashrate": 45000,
-        "sharesPerSecond": 2
+        "poolHashrate": 450000000000000.0,
+        "sharesPerSecond": 4.2
       },
       "networkStats": {
-        "networkType": "Mainnet",
-        "networkHashrate": 2500000000.0,
-        "networkDifficulty": 300000000000.0,
-        "lastNetworkBlockTime": "2023-01-31T10:35:55Z",
-        "blockHeight": 2810000,
-        "connectedPeers": 24,
-        "rewardType": "POW"
+        "networkType": "Main",
+        "networkHashrate": 750000000000000000000.0,
+        "networkDifficulty": 100000000000000.0,
+        "lastNetworkBlockTime": "2026-12-14T10:35:55Z",
+        "blockHeight": 900000,
+        "connectedPeers": 16
       },
       "topMiners": [
         {
-          "miner": "43g9...",
-          "hashrate": 12500.0,
-          "sharesPerSecond": 0.5
+          "miner": "bc1q...",
+          "hashrate": 125000000000000.0,
+          "sharesPerSecond": 1.2
         }
       ],
       "totalPaid": 12.5,
       "totalBlocks": 18,
-      "lastPoolBlockTime": "2023-01-31T09:12:00Z",
+      "lastPoolBlockTime": "2026-12-14T09:12:00Z",
       "poolEffort": 0.82
     }
   ]
@@ -182,12 +178,12 @@ Returns aggregated pool and network stats samples.
 {
   "stats": [
     {
-      "poolHashrate": 45000,
+      "poolHashrate": 450000000000000.0,
       "connectedMiners": 12,
-      "validSharesPerSecond": 2,
-      "networkHashrate": 2500000000.0,
-      "networkDifficulty": 300000000000.0,
-      "created": "2023-01-31T10:00:00Z"
+      "validSharesPerSecond": 4,
+      "networkHashrate": 750000000000000000000.0,
+      "networkDifficulty": 100000000000000.0,
+      "created": "2026-12-14T10:00:00Z"
     }
   ]
 }
@@ -218,20 +214,20 @@ Returns blocks found by the pool.
 ```json
 [
   {
-    "poolId": "xmr1",
-    "blockHeight": 2810000,
-    "networkDifficulty": 300000000000.0,
+    "poolId": "btc-1",
+    "blockHeight": 900000,
+    "networkDifficulty": 100000000000000.0,
     "status": "confirmed",
     "type": "block",
     "confirmationProgress": 1.0,
     "effort": 0.85,
     "transactionConfirmationData": "bb0b42b4936cfa210da7308938ad6d2d34c5339d45b61c750c1e0be2475ec039",
-    "reward": 0.6,
-    "infoLink": "https://xmrchain.net/block/...",
-    "hash": "bb0b42...",
-    "miner": "43g9...",
-    "source": "worker1",
-    "created": "2023-01-31T07:41:39.664172Z"
+    "reward": 3.125,
+    "infoLink": "https://www.blockchain.com/btc/block/00000000...",
+    "hash": "00000000...",
+    "miner": "bc1q...",
+    "source": "eu1",
+    "created": "2026-12-14T07:41:39.664172Z"
   }
 ]
 ```
@@ -254,8 +250,6 @@ Returns payments issued by the pool. Accepts `page` (default `0`) and `pageSize`
 
 ## Miners
 
-> **Note:** For Ethereum-family pools, `<address>` is normalized to lowercase by the API.
-
 ### `GET /api/pools/<pool-id>/miners/<address>`
 
 Returns current miner stats and worker performance samples directly (no outer wrapper object).
@@ -269,27 +263,27 @@ Returns current miner stats and worker performance samples directly (no outer wr
 ```json
 {
   "pendingShares": 16000,
-  "pendingBalance": 1.23,
-  "totalPaid": 10.5,
-  "todayPaid": 0.5,
-  "lastPayment": "2023-01-31T06:00:00Z",
-  "lastPaymentLink": "https://xmrchain.net/tx/...",
+  "pendingBalance": 0.0123,
+  "totalPaid": 0.105,
+  "todayPaid": 0.005,
+  "lastPayment": "2026-12-14T06:00:00Z",
+  "lastPaymentLink": "https://www.blockchain.com/btc/tx/...",
   "performance": {
-    "created": "2023-01-31T10:07:23Z",
+    "created": "2026-12-14T10:07:23Z",
     "workers": {
-      "worker1": {
-        "hashrate": 1000,
-        "sharesPerSecond": 0.0008333333333333334
+      "asic1": {
+        "hashrate": 100000000000000.0,
+        "sharesPerSecond": 0.5
       }
     }
   },
   "performanceSamples": [
     {
-      "created": "2023-01-31T10:00:00Z",
+      "created": "2026-12-14T10:00:00Z",
       "workers": {
-        "worker1": {
-          "hashrate": 1000,
-          "sharesPerSecond": 0.0008333333333333334
+        "asic1": {
+          "hashrate": 100000000000000.0,
+          "sharesPerSecond": 0.5
         }
       }
     }
@@ -333,7 +327,7 @@ Allows a miner to update their minimum payout threshold by proving ownership wit
 {
   "ipAddress": "203.0.113.10",
   "settings": {
-    "paymentThreshold": 0.5
+    "paymentThreshold": 0.005
   }
 }
 ```
@@ -344,30 +338,21 @@ Allows a miner to update their minimum payout threshold by proving ownership wit
 
 All `/api/admin/*` routes are protected by `IPAccessWhitelistMiddleware` (`api.adminIpWhitelist`, defaulting to localhost only).
 
-- `GET /api/admin/stats/gc` — Returns `.NET` GC counts (`gcGen0`, `gcGen1`, `gcGen2`), `memAllocated`, and `maxFullGcDuration`.
-- `POST /api/admin/forcegc` — Triggers a full Gen 2 garbage collection (`"Ok"`).
+- `GET /api/admin/stats/gc` — Returns `.NET` GC counts (`gcGen0`, `gcGen1`, `gcGen2`) and `memAllocated`.
+- `POST /api/admin/forcegc` — Triggers a full Gen 2 garbage collection (`Ok`).
 - `GET /api/admin/pools/<pool-id>/miners/<address>/getbalance` — Returns the current database balance (`decimal`).
 - `GET /api/admin/pools/<pool-id>/miners/<address>/settings` — Reads miner settings without IP verification.
-- `POST /api/admin/pools/<pool-id>/miners/<address>/settings` — Updates miner settings (`{ "paymentThreshold": 0.5 }`) without miner IP verification.
-
----
-
-## WebSocket Notifications (`/notifications`)
-
-Connect to `ws://localhost:4000/notifications` (or `wss://...` when `api.tls` is enabled) to receive live JSON events. Each message includes a lowercase `"type"` field:
-
-| `type` | Trigger |
-| --- | --- |
-| `greeting` | Sent immediately upon connection (`message`) |
-| `blockfound` | New block found by pool (`poolId`, `blockHeight`, `symbol`, `name`, `miner`, `minerExplorerLink`, `source`) |
-| `newchainheight` | Daemon chain tip height increased (`poolId`, `blockHeight`, `symbol`, `name`) |
-| `blockunlockprogress` | Confirmation progress updated (`poolId`, `blockHeight`, `progress`, `effort`) |
-| `blockunlocked` | Block confirmed or orphaned (`poolId`, `blockHeight`, `status`, `blockType`, `blockHash`, `reward`, `effort`) |
-| `payment` | Payout batch completed or errored (`poolId`, `amount`, `symbol`, `recipientsCount`, `txIds`, `txExplorerLinks`, `txFee`, `error`) |
-| `hashrateupdated` | Miner/worker hashrate updated (`poolId`, `miner`, `worker`, `hashrate`) |
+- `POST /api/admin/pools/<pool-id>/miners/<address>/settings` — Updates miner settings (`{ "paymentThreshold": 0.005 }`) without miner IP verification.
 
 ---
 
 ## Prometheus Metrics (`/metrics`)
 
-Miningcore exports Prometheus metrics at `GET /metrics`, restricted by `api.metricsIpWhitelist` (localhost only by default).
+Miningcore emits metrics via `System.Diagnostics.Metrics` (`Meter` name: `"Miningcore"`) and serves Prometheus text exposition (`GET /metrics`), restricted by `api.metricsIpWhitelist` (localhost only by default):
+
+- `miningcore_pool_connections` (gauge, label `pool`)
+- `miningcore_pool_hashrate` (gauge, label `pool`)
+- `miningcore_shares_total` / `miningcore_valid_shares_total` / `miningcore_invalid_shares_total` (counters, label `pool`)
+- `miningcore_rpcrequest_execution_time` (`_sum` / `_count`, labels `pool`, `method`)
+- `miningcore_stratum_request_execution_time` (`_sum` / `_count`, labels `pool`, `method`)
+- `miningcore_api_request_execution_time` (`_sum` / `_count`, label `request`)

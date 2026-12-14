@@ -3,186 +3,95 @@
 [![.NET](https://github.com/veritomo/miningcore/actions/workflows/dotnet.yml/badge.svg)](https://github.com/veritomo/miningcore/actions/workflows/dotnet.yml)
 [![license](https://img.shields.io/github/license/veritomo/miningcore)](LICENSE)
 
+High-performance, Linux-only, **Bitcoin-only** mining pool engine built on **.NET 11 / C# 15** with **Native AOT** compilation and PostgreSQL persistence.
+
 ## Features
 
-- Supports clusters of pools each running individual currencies
-- Ultra-low-latency, multi-threaded Stratum implementation using asynchronous I/O
-- Adaptive share difficulty (`varDiff`)
-- PoW validation (hashing) using native code for maximum performance
-- Session management for purging DDoS/flood-initiated zombie workers
-- Payment processing
-- Banning system
-- Live stats [API](docs/api.md) on port 4000
-- WebSocket streaming of notable events (blocks found, blocks unlocked, payments, etc.)
-- PoW (proof-of-work) and PoS (proof-of-stake) support
-- Detailed per-pool logging to console and filesystem
-- Supported on Linux (production and development)
+- **Bitcoin-only (`SHA256d`)**: Pure managed cryptographic and consensus implementation (`Span<byte>`, `SHA256.HashData`, `BinaryPrimitives`) with zero third-party blockchain dependencies
+- **Full Bitcoin address support**: Legacy P2PKH (`1...`), Wrapped/Nested SegWit & P2SH (`3...`), Native SegWit v0 Bech32 (`bc1q...`), and Taproot v1 Bech32m (`bc1p...`) (plus testnet/regtest/signet)
+- **Stratum V1 & Overt ASICBoost (BIP320)**: `System.IO.Pipelines` ingress, source-generated `System.Text.Json`, version-rolling validation, and disjoint 32-bit `ExtraNonce1` partitioning
+- **Adaptive share difficulty (`varDiff`)** with allocation-free ring buffers and automated share-based banning
+- **Deterministic PPLNS payouts** (with **PPS+** planned) backed by direct `NpgsqlDataSource` / binary `COPY` persistence
+- **Minimal API & Observability**: Source-generated JSON REST API on port `4000`, `System.Diagnostics.Metrics` + `/metrics` Prometheus exposition, fixed-window rate limiting, and structured console logging (`[LoggerMessage]`)
+- **Native AOT Linux deployment**: Single self-contained native executable targeting chiseled Ubuntu containers (`linux-x64` / `linux-arm64`)
 
-## Contributions & Security
+## Supported OS
 
-This repository is maintainer-led with tightly restricted external contributions. Please read [CONTRIBUTING.md](CONTRIBUTING.md) (and [AGENTS.md](AGENTS.md) for AI coding agent guidelines) before opening issues or pull requests. All commits must follow Conventional Commits.
+Linux is the **only** supported operating system for both production and development. Windows is not supported; Windows developers should use Linux via [WSL](https://learn.microsoft.com/en-us/windows/wsl/) or a dedicated Linux machine.
 
-To report a security issue, see [SECURITY.md](SECURITY.md).
+## Building from Source (Linux)
 
-## Building on Debian/Ubuntu
+### Prerequisites
 
-```sh
-git clone https://github.com/veritomo/miningcore
-cd miningcore
-```
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
+- `clang` and `zlib1g-dev` (required only for Native AOT compilation)
 
-Depending on your OS version, run either of these scripts:
-
-```sh
-./scripts/build-debian-11.sh
-```
-
-or
-
-```sh
-./scripts/build-ubuntu-22.04.sh
-```
-
-> **Note:** Native Windows is not supported for production or development. Windows developers should use Linux via [WSL](https://learn.microsoft.com/en-us/windows/wsl/) or a Linux development machine.
-
-## Building using Docker Engine
-
-In case you don't want to install build dependencies locally, you can build the app using the official Microsoft .NET SDK Docker image:
+### Build, Test & Publish
 
 ```sh
 git clone https://github.com/veritomo/miningcore
 cd miningcore
+
+dotnet restore src
+dotnet build --no-restore src
+dotnet test --no-restore --no-build src
+
+# Smoke-test configuration loading
+dotnet run --project src/Miningcore -- --dumpconfig -c examples/bitcoin_pool.json
 ```
 
-Then build using Docker:
+Publish a standalone Native AOT binary (`linux-x64` or `linux-arm64`):
 
 ```sh
-docker run --rm -v $(pwd):/app -w /app mcr.microsoft.com/dotnet/sdk:6.0 /bin/bash -c 'apt update && apt install libssl-dev pkg-config libboost-all-dev libsodium-dev build-essential cmake -y --no-install-recommends && cd src/Miningcore && dotnet publish -c Release --framework net6.0 -o /app/build/'
+dotnet publish src/Miningcore/Miningcore.csproj -c Release -r linux-x64 -p:StripSymbols=true -o ./publish
+./publish/Miningcore -c config.json
 ```
 
-This runs in a Linux container and produces a Linux build. Use a Linux host or Linux container runtime (including WSL on Windows).
+## Building & Running with Docker
 
-### Building and Running Miningcore from a Container
-
-> **Note:** The build scripts optimize native binaries for the CPU features of the host where the image is built (for example, AVX). Running the container on a host with a different CPU architecture can cause crashes—build the image on the same host architecture you plan to run it on.
-
-Build the container image:
+The [Dockerfile](Dockerfile) builds a stripped Native AOT binary in `mcr.microsoft.com/dotnet/sdk:11.0-noble` and runs it inside `mcr.microsoft.com/dotnet/runtime-deps:11.0-noble-chiseled` with a default entrypoint of `/app/Miningcore -c /app/config.json`.
 
 ```sh
-docker build -t <your_dockerhubid>/miningcore:latest .
-```
+docker build -t miningcore:latest .
 
-The container expects your configuration file mounted as `/app/config.json`:
-
-```sh
 docker run -d \
+    --name miningcore \
+    -p 3333:3333 \
     -p 4000:4000 \
-    -p 4066:4066 \
-    -p 4067:4067 \
-    --name mc \
-    -v "$(pwd)/config_prod.json:/app/config.json" \
+    -v "$(pwd)/config.json:/app/config.json:ro" \
     --restart=unless-stopped \
-    <your_dockerhubid>/miningcore:latest
+    miningcore:latest
 ```
 
-To clean up unused Docker images and containers afterwards:
+To inspect version or validate a mounted config in the container:
 
 ```sh
-docker system prune -af
+docker run --rm miningcore:latest --version
+docker run --rm -v "$(pwd)/config.json:/app/config.json:ro" miningcore:latest --dumpconfig -c /app/config.json
 ```
 
-## Running Miningcore
+## Database Setup
 
-### Supported OS
-
-Linux is the only supported operating system for both production and development. Windows is **not** supported; Windows developers should use Linux via [WSL](https://learn.microsoft.com/en-us/windows/wsl/) or a dedicated Linux dev box. Please do not file issues related to running or building natively on Windows.
-
-### Database Setup
-
-Miningcore currently requires PostgreSQL 10 or higher.
-
-Run PostgreSQL's `psql` tool:
+Create the PostgreSQL role, database, and schema:
 
 ```sh
-sudo -u postgres psql
-```
-
-In `psql`, execute:
-
-```sql
-CREATE ROLE miningcore WITH LOGIN ENCRYPTED PASSWORD 'your-secure-password';
-CREATE DATABASE miningcore OWNER miningcore;
-```
-
-Quit `psql` with `\q`.
-
-Import the database schema:
-
-```sh
+sudo -u postgres psql -c "CREATE ROLE miningcore WITH LOGIN ENCRYPTED PASSWORD 'your-secure-password';"
+sudo -u postgres psql -c "CREATE DATABASE miningcore OWNER miningcore;"
 sudo -u postgres psql -d miningcore -f src/Miningcore/Persistence/Postgres/Scripts/createdb.sql
 ```
 
-#### Advanced Setup
+## Configuration & Documentation
 
-If you are planning to run a multipool cluster, the simple setup might not perform well enough under high load. In that case, you are strongly advised to use PostgreSQL 11 or higher. After performing the basic setup steps above, apply the partitioning script:
+Start from [`examples/bitcoin_pool.json`](examples/bitcoin_pool.json) and see the full documentation under [`docs/`](docs/README.md):
 
-> **Warning:** The following step deletes all recorded shares. Do **not** run this on a production pool unless you back up your `shares` table using `pg_dump` first.
+- [Architecture & Modernization Roadmap](docs/architecture.md)
+- [Bitcoin Consensus, Stratum & Cryptography Reference](docs/bitcoin-protocol.md)
+- [Configuration Guide](docs/configuration.md)
+- [REST API & Metrics Reference](docs/api.md)
+- [Bitcoin Core RPC Setup](docs/coin-daemons.md)
 
-```sh
-sudo -u postgres psql -d miningcore -f src/Miningcore/Persistence/Postgres/Scripts/createdb_postgresql_11_appendix.sql
-```
+## Contributions & Security
 
-After executing the command, your `shares` table is a [list-partitioned table](https://www.postgresql.org/docs/11/ddl-partitioning.html), which dramatically improves query performance since almost all database operations Miningcore performs are scoped to a single pool.
+This repository is maintainer-led with restricted external contributions. Read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before opening issues or pull requests. All commits must follow [Conventional Commits](https://www.conventionalcommits.org/).
 
-The following statement must be executed **once for every new pool** you add to your cluster. Be sure to replace all occurrences of `mypool1` with the `id` of your pool from `config.json`:
-
-```sql
-CREATE TABLE shares_mypool1 PARTITION OF shares FOR VALUES IN ('mypool1');
-```
-
-Once you have done this for all of your existing pools, restore your shares from backup.
-
-### Configuration
-
-Create a configuration file `config.json` as described in the [Configuration guide](docs/configuration.md) (see also the [documentation index](docs/README.md)).
-
-### Start the Pool
-
-```sh
-cd build
-./Miningcore -c config.json
-```
-
-## Supported Currencies
-
-Refer to [`coins.json`](https://github.com/veritomo/miningcore/blob/master/src/Miningcore/coins.json) for the complete list.
-
-## Caveats
-
-### Monero
-
-- Monero's wallet daemon (`monero-wallet-rpc`) relies on HTTP Digest authentication, which is not supported by Miningcore. Therefore `monero-wallet-rpc` must be run with `--disable-rpc-login`. Mitigate the resulting security risk by binding strictly to `127.0.0.1` or placing `monero-wallet-rpc` behind a reverse proxy such as `nginx` with basic authentication.
-- Miningcore utilizes RandomX light-mode by default, which consumes **256 MB of memory per RandomX-VM**. A modern CPU handles ~50 shares per second in this mode.
-- If you run into throughput limits, increase the number of RandomX virtual machines in light-mode by setting `"randomXVMCount": <n>` in your pool configuration (up to your CPU core count). Alternatively, activate fast-mode by setting `"randomXFlagsAdd": "RANDOMX_FLAG_FULL_MEM"`. Fast-mode increases performance by ~10x but requires roughly **3 GB of RAM per RandomX-VM**.
-
-### Zcash
-
-- Pools need both a transparent address (`address`) and a shielded address (`"z-address"` in the pool configuration).
-- The first configured `zcashd` daemon must control the private keys for both the `t-addr` and the `z-addr`.
-- To increase share processing throughput, increase `"equihashMaxThreads"` on the cluster configuration object. Each additional thread increases peak memory consumption by ~1 GB.
-- Miners may use either `t-addresses` or `z-addresses` when connecting to the pool.
-
-### Vertcoin
-
-- Copy `verthash.dat` from your Vertcoin blockchain data directory to your Miningcore server.
-- Add `"vertHashDataFile": "/path/to/verthash.dat"` to your Vertcoin pool configuration.
-
-## API
-
-Miningcore includes an integrated REST API, WebSocket notification stream, and Prometheus metrics endpoint. See the [API documentation](docs/api.md) for details.
-
-## Running a Production Pool
-
-A public production pool requires a web frontend for miners to view hashrate, blocks, and payouts. Miningcore does not bundle a frontend, though several community projects can be used as a starting point.
-
-Linux is the only supported platform for running Miningcore.
+To report a security issue, see [SECURITY.md](SECURITY.md).

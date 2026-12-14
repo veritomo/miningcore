@@ -1,8 +1,8 @@
 # Configuration
 
-Miningcore reads configuration from a JSON file passed via `-c` / `--config` and validates it against [`config.schema.json`](../src/Miningcore/config.schema.json) on startup.
+Miningcore reads configuration from a JSON file passed via `-c` / `--config`, deserialized with source-generated `System.Text.Json` (`MiningcoreJsonContext`) and validated on startup.
 
-Ready-to-adapt pool configs for several coins are available in [`examples/`](../examples).
+See [`examples/bitcoin_pool.json`](../examples/bitcoin_pool.json) for a ready-to-adapt Bitcoin configuration.
 
 ## Command-Line Options
 
@@ -13,10 +13,10 @@ Ready-to-adapt pool configs for several coins are available in [`examples/`](../
 | Flag | Description |
 | --- | --- |
 | `-c \| --config <configfile>` | Path to `config.json` |
-| `-dc \| --dumpconfig` | Dump parsed configuration as JSON |
+| `-dc \| --dumpconfig` | Parse configuration and print normalized JSON |
 | `-rs <recoveryfile>` | Import lost shares from a share recovery file |
-| `-gcs \| --generate-config-schema <outputfile>` | Generate JSON schema from config classes |
 | `-v \| --version` | Print version information |
+| `-? \| -h \| --help` | Print help information |
 
 ---
 
@@ -26,57 +26,27 @@ Ready-to-adapt pool configs for several coins are available in [`examples/`](../
 >
 > - `paymentProcessing.interval` at the cluster level is in **seconds** (default `600`), *not* milliseconds.
 > - `shareRecoveryFile` is a **top-level property** on the root object (default `"recovered-shares.txt"`), *not* inside `paymentProcessing`.
+> - Pool payout `address` format (`1...`, `3...`, `bc1q...`, `bc1p...`, or testnet/regtest/signet equivalents) is auto-detected against `bitcoind`'s active chain (`getblockchaininfo`).
 
 ```jsonc
 {
-  "$schema": "https://raw.githubusercontent.com/veritomo/miningcore/master/src/Miningcore/config.schema.json",
   // Optional cluster metadata
   "clusterName": "eu1",
-  "instanceId": 1, // Required (> 0) when running multiple instances against one DB
-  "coinTemplates": [
-    // Optional extra coin definition JSON files (loaded after built-in coins.json)
-  ],
+  "instanceId": 1, // 4-bit node id (1..15) required when clustering multiple instances
   "shareRecoveryFile": "recovered-shares.txt",
 
   "logging": {
     "level": "info", // trace, debug, info, warn, error, fatal
     "enableConsoleLog": true,
     "enableConsoleColors": true,
-    "logFile": "core.log", // null or empty to log to stdout only
-    "apiLogFile": "api.log",
-    "logBaseDirectory": "/var/log/miningcore",
-    "perPoolLogFile": false,
     "gpdrCompliant": false // Redact client IP addresses in logs
   },
 
   "banning": {
-    "manager": "Integrated", // "Integrated" or "IpTables"
+    "enabled": true,
     "banOnJunkReceive": true,
     "banOnInvalidShares": false,
     "banOnLoginFailure": false
-  },
-
-  "notifications": {
-    "enabled": false,
-    "email": {
-      "host": "smtp.example.com",
-      "port": 587,
-      "user": "user",
-      "password": "password",
-      "fromAddress": "info@yourpool.org",
-      "fromName": "Pool Support"
-    },
-    "pushover": {
-      "enabled": false,
-      "user": "",
-      "token": ""
-    },
-    "admin": {
-      "enabled": false,
-      "emailAddress": "admin@example.com",
-      "notifyBlockFound": true,
-      "notifyPaymentSuccess": true
-    }
   },
 
   "persistence": {
@@ -91,15 +61,14 @@ Ready-to-adapt pool configs for several coins are available in [`examples/`](../
       "tlsKey": "",
       "tlsPassword": "",
       "tlsNoValidate": false,
-      "commandTimeout": 300,
-      "enableLegacyTimestamps": null // Auto-detected if omitted
+      "commandTimeout": 300
     }
   },
 
   "paymentProcessing": {
     "enabled": true,
     "interval": 600, // Payout check interval in SECONDS
-    "coinbaseString": "Miningcore" // Optional tag inserted in coinbase tx
+    "coinbaseString": "Miningcore" // Optional tag inserted in coinbase scriptSig (subject to [2..100] byte consensus cap)
   },
 
   "api": {
@@ -113,17 +82,10 @@ Ready-to-adapt pool configs for several coins are available in [`examples/`](../
     },
     "adminIpWhitelist": [ "127.0.0.1" ], // Localhost is always allowed
     "metricsIpWhitelist": [ "127.0.0.1" ],
-    "legacyNullValueHandling": false, // Set true to include null properties in JSON
     "rateLimiting": {
-      "disabled": false,
-      "rules": [
-        {
-          "Endpoint": "*",
-          "Period": "1s",
-          "Limit": 5
-        }
-      ],
-      "ipWhitelist": [ "127.0.0.1" ]
+      "enabled": true,
+      "permitLimit": 120,
+      "windowSeconds": 60
     }
   },
 
@@ -134,30 +96,26 @@ Ready-to-adapt pool configs for several coins are available in [`examples/`](../
     "cleanupDays": 30 // Days of stats to retain
   },
 
-  // Optional solver tuning
-  "equihashMaxThreads": 1, // Each thread uses ~1 GB RAM
-  "cryptonightMaxThreads": 1, // Set to -1 to match CPU core count
-
   "pools": [
     {
       // Do NOT rename id after collecting shares in production
-      "id": "dash1",
+      "id": "btc-1",
       "enabled": true,
-      "coin": "dash", // Key from src/Miningcore/coins.json
-      "address": "XgmfWd5DXWGcYhxPcDPUJk44Cnh2e8tZk7",
-      // "pubKey": "...", // Required for POS coins only
+      "address": "bc1q...", // Supports Legacy P2PKH, P2SH, Bech32 (v0), and Taproot Bech32m (v1)
       "rewardRecipients": [
         {
-          "address": "XgmfWd5DXWGcYhxPcDPUJk44Cnh2e8tZk7",
-          "percentage": 1.5
-          // "type": "op" // Optional recipient type
+          "address": "bc1q...",
+          "percentage": 1.0
         }
       ],
-      "blockRefreshInterval": 400, // Milliseconds between daemon polls (0 to disable when using ZMQ)
+      "maxActiveJobs": 4, // Active job window kept for stale-share acceptance
+      "minimumConfirmations": 102, // Optional override for coinbase maturity
+      "blockRefreshInterval": 500, // Milliseconds between getblocktemplate polls
       "jobRebroadcastTimeout": 10, // Seconds before rebroadcasting current job (0 to disable)
       "clientConnectionTimeout": 600, // Seconds before dropping idle miners
-      "enableInternalStratum": true,
       "vardiffIdleSweepInterval": 60, // Seconds between idle vardiff sweeps
+      // Optional custom getblocktemplate RPC params override:
+      // "gbtArgs": [ { "rules": [ "segwit" ] } ],
 
       "banning": {
         "enabled": true,
@@ -167,10 +125,10 @@ Ready-to-adapt pool configs for several coins are available in [`examples/`](../
       },
 
       "ports": {
-        "3052": {
+        "3333": {
           "listenAddress": "0.0.0.0",
           "name": "ASIC Mining",
-          "difficulty": 0.02,
+          "difficulty": 1024,
           "tls": false,
           "tlsAuto": false, // Sniff TLS handshake vs plain Stratum
           "tlsPfxFile": "/var/lib/certs/mycert.pfx",
@@ -181,7 +139,7 @@ Ready-to-adapt pool configs for several coins are available in [`examples/`](../
             "proxyAddresses": [ "127.0.0.1" ]
           },
           "varDiff": {
-            "minDiff": 0.01,
+            "minDiff": 512,
             "maxDiff": null, // null uses network difficulty as upper bound
             "targetTime": 15, // Target seconds between shares
             "retargetTime": 90, // Retarget interval in seconds
@@ -191,67 +149,31 @@ Ready-to-adapt pool configs for several coins are available in [`examples/`](../
         }
       },
 
-      // Multiple redundant daemons are recommended
-      // See https://en.bitcoin.it/wiki/Data_directory
+      // Multiple redundant Bitcoin Core daemons are recommended
       "daemons": [
         {
           "host": "127.0.0.1",
-          "port": 9998,
+          "port": 8332,
           "user": "user",
           "password": "password",
           "ssl": false,
           "http2": false,
-          // "category": "wallet", // Used by Monero for monero-wallet-rpc
-          // "httpPath": "",
-          // Bitcoin & Cryptonote ZMQ instant block notify (-zmqpubhashblock):
-          "zmqBlockNotifySocket": "tcp://127.0.0.1:15101",
-          "zmqBlockNotifyTopic": "hashblock"
+          "httpPath": ""
         }
       ],
 
       "paymentProcessing": {
         "enabled": true,
-        "minimumPayment": 0.01, // In coin base units (e.g. BTC, not Satoshis)
-        "payoutScheme": "PPLNS", // Supported: "PPLNS", "PROP", "SOLO"
+        "minimumPayment": 0.001, // In BTC (not Satoshis)
+        "payoutScheme": "PPLNS", // Planned: "PPS+" alongside "PPLNS"
         "payoutSchemeConfig": {
           "factor": 2.0 // PPLNS window multiplier
         }
+        // Optional BTC pool paymentProcessing properties (via JsonExtensionData):
+        // "walletPassword": "...",
+        // "minersPayTxFees": false
       }
     }
   ]
 }
 ```
-
----
-
-## Coin-Family Specific Options
-
-Depending on the `family` of the selected `coin` in `coins.json`, additional properties are supported on the pool, daemon, or pool `paymentProcessing` objects:
-
-### Bitcoin Family
-
-- **Pool:** `addressType` (`Legacy`, `BechSegwit`, `BCash`), `maxActiveJobs` (default `12`), `hasLegacyDaemon`, `hasBrokenSendMany`, `coinbaseTxComment`, `btStream`, `gbtArgs`
-- **Daemon:** `minimumConfirmations`, `zmqBlockNotifySocket`, `zmqBlockNotifyTopic`
-- **Pool `paymentProcessing`:** `walletPassword`, `minersPayTxFees`
-
-### Equihash Family (e.g., Zcash, Flux, Bitcoin Gold)
-
-- **Pool:** `z-address` (shielded pool address required for payouts), `gbtArgs`
-
-### Cryptonote Family (Monero)
-
-- **Pool:** `randomXRealm`, `randomXFlagsOverride`, `randomXFlagsAdd`, `randomXVMCount` (`-1` for CPU core count), `btStream`
-- **Daemon:** `category: "wallet"` on the `monero-wallet-rpc` entry; `zmqBlockNotifySocket`, `zmqBlockNotifyTopic` on `monerod`
-- **Pool `paymentProcessing`:** `minimumPaymentToPaymentId`
-
-### Ethereum PoW Family (e.g., `ethereum-pow`, `callisto`)
-
-- **Pool:** `dagDir`, `chainTypeOverride` (e.g., `Ethereum`, `Main`, `MainPow`, `EtherOne`, `Pink`), `btStream`
-- **Daemon:** `portWs`, `httpPathWs`, `sslWs`, `notifyWorkUrl`
-- **Pool `paymentProcessing`:** `keepTransactionFees`, `keepUncles`, `gas`, `maxFeePerGas`, `blockSearchOffset` (default `50`)
-
-### Ergo Family
-
-- **Pool:** `maxActiveJobs`, `extraNonce1Size`, `btStream`
-- **Daemon:** `apiKey` (cleartext Ergo node API key)
-- **Pool `paymentProcessing`:** `walletPassword`, `minimumConfirmations`

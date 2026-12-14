@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
-using Miningcore.Api.Responses;
 using Miningcore.Banning;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
@@ -21,12 +20,10 @@ public static class ServiceCollectionExtensions
         this IServiceCollection services,
         ClusterConfig clusterConfig,
         ConcurrentDictionary<string, BitcoinPool> pools,
-        AdminGcStats gcStats,
         string postgresConnectionString)
     {
         services.AddSingleton(clusterConfig);
         services.AddSingleton(pools);
-        services.AddSingleton(gcStats);
 
         services.AddSingleton(MiningcoreJson.Options);
         services.AddSingleton<MetricsPublisher>();

@@ -147,14 +147,35 @@ public class StatsRepository
             (SELECT SUM(amount) FROM payments WHERE poolid = @poolId AND address = @miner) AS totalpaid,
             (SELECT SUM(amount) FROM payments WHERE poolid = @poolId AND address = @miner AND created >= date_trunc('day', now())) AS todaypaid";
 
+        const string lastPaymentQuery = @"SELECT id, poolid, coin, address, amount, transactionconfirmationdata, created FROM payments
+            WHERE poolid = @poolId AND address = @miner
+            ORDER BY created DESC LIMIT 1";
+
+        const string lastUpdateQuery = @"SELECT created FROM minerstats WHERE poolid = @poolId AND miner = @miner
+            ORDER BY created DESC LIMIT 1";
+
+        await using var batch = new NpgsqlBatch(con, tx);
+
+        var summaryCmd = new NpgsqlBatchCommand(summaryQuery);
+        summaryCmd.Parameters.AddWithValue("poolId", poolId);
+        summaryCmd.Parameters.AddWithValue("miner", miner);
+        batch.BatchCommands.Add(summaryCmd);
+
+        var lastPaymentCmd = new NpgsqlBatchCommand(lastPaymentQuery);
+        lastPaymentCmd.Parameters.AddWithValue("poolId", poolId);
+        lastPaymentCmd.Parameters.AddWithValue("miner", miner);
+        batch.BatchCommands.Add(lastPaymentCmd);
+
+        var lastUpdateCmd = new NpgsqlBatchCommand(lastUpdateQuery);
+        lastUpdateCmd.Parameters.AddWithValue("poolId", poolId);
+        lastUpdateCmd.Parameters.AddWithValue("miner", miner);
+        batch.BatchCommands.Add(lastUpdateCmd);
+
         MinerStats? result = null;
+        DateTime? lastUpdate = null;
 
-        await using(var cmd = new NpgsqlCommand(summaryQuery, con, tx))
+        await using(var reader = await batch.ExecuteReaderAsync(ct))
         {
-            cmd.Parameters.AddWithValue("poolId", poolId);
-            cmd.Parameters.AddWithValue("miner", miner);
-
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
             if(await reader.ReadAsync(ct))
             {
                 result = new MinerStats
@@ -165,36 +186,15 @@ public class StatsRepository
                     TodayPaid = reader.IsDBNull(3) ? 0m : reader.GetDecimal(3)
                 };
             }
-        }
 
-        if(result == null)
-            return null;
+            if(result == null)
+                return null;
 
-        const string lastPaymentQuery = @"SELECT id, poolid, coin, address, amount, transactionconfirmationdata, created FROM payments
-            WHERE poolid = @poolId AND address = @miner
-            ORDER BY created DESC LIMIT 1";
-
-        await using(var cmd = new NpgsqlCommand(lastPaymentQuery, con, tx))
-        {
-            cmd.Parameters.AddWithValue("poolId", poolId);
-            cmd.Parameters.AddWithValue("miner", miner);
-
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
-            if(await reader.ReadAsync(ct))
+            if(await reader.NextResultAsync(ct) && await reader.ReadAsync(ct))
                 result.LastPayment = PaymentRepository.ReadPayment(reader);
-        }
 
-        const string lastUpdateQuery = @"SELECT created FROM minerstats WHERE poolid = @poolId AND miner = @miner
-            ORDER BY created DESC LIMIT 1";
-
-        DateTime? lastUpdate;
-        await using(var cmd = new NpgsqlCommand(lastUpdateQuery, con, tx))
-        {
-            cmd.Parameters.AddWithValue("poolId", poolId);
-            cmd.Parameters.AddWithValue("miner", miner);
-
-            var scalar = await cmd.ExecuteScalarAsync(ct);
-            lastUpdate = scalar is null or DBNull ? null : (DateTime) scalar;
+            if(await reader.NextResultAsync(ct) && await reader.ReadAsync(ct) && !reader.IsDBNull(0))
+                lastUpdate = reader.GetDateTime(0);
         }
 
         if(lastUpdate.HasValue && (clock.GetUtcNow().UtcDateTime - DateTime.SpecifyKind(lastUpdate.Value, DateTimeKind.Utc) > MinerStatsMaxAge))

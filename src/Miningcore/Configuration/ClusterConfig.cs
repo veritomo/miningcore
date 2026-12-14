@@ -286,9 +286,16 @@ public partial class ApiConfig
     public string[] MetricsIpWhitelist { get; set; }
 
     /// <summary>
-    /// Enable serialization of null values in API responses
+    /// Optional fixed-window API rate limiting configuration
     /// </summary>
-    public bool LegacyNullValueHandling { get; set; }
+    public ApiRateLimitingConfig? RateLimiting { get; set; }
+}
+
+public class ApiRateLimitingConfig
+{
+    public bool Enabled { get; set; } = true;
+    public int PermitLimit { get; set; } = 120;
+    public int WindowSeconds { get; set; } = 60;
 }
 
 public class Statistics

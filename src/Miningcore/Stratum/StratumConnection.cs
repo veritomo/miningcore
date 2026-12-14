@@ -13,10 +13,10 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks.Dataflow;
 using Microsoft.IO;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
-using Miningcore.Mining;
 using Miningcore.Serialization;
 using Miningcore.Time;
 using Miningcore.Util;
@@ -55,7 +55,7 @@ public class StratumConnection
     private Stream networkStream;
     private readonly Pipe receivePipe;
     private readonly BufferBlock<object> sendQueue;
-    private WorkerContextBase context;
+    private BitcoinWorkerContext context;
     private readonly Subject<Unit> terminated = new();
     private bool expectingProxyHeader;
     private bool gpdrCompliantLogging;
@@ -165,16 +165,11 @@ public class StratumConnection
     public DateTime? LastReceive { get; set; }
     public bool IsAlive { get; set; }
     public IObservable<Unit> Terminated => terminated.AsObservable();
-    public WorkerContextBase Context => context;
+    public BitcoinWorkerContext Context => context;
 
-    public void SetContext<T>(T value) where T : WorkerContextBase
+    public void SetContext(BitcoinWorkerContext value)
     {
         context = value;
-    }
-
-    public T ContextAs<T>() where T : WorkerContextBase
-    {
-        return (T) context;
     }
 
     public Task RespondAsync<T>(T payload, object id)

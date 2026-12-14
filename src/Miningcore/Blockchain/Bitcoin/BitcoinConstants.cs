@@ -46,6 +46,15 @@ public enum BitcoinTransactionCategory
 
 public class BitcoinConstants
 {
+    public const string CoinName = "Bitcoin";
+    public const string CoinSymbol = "BTC";
+    public const string CoinAlgorithm = "SHA256D";
+    public const uint CoinbaseTxVersion = 1u;
+    public const double ShareMultiplier = 1.0d;
+    public const string ExplorerBlockLink = "https://www.blockchain.com/btc/block/{0}";
+    public const string ExplorerTxLink = "https://www.blockchain.com/btc/tx/{0}";
+    public const string ExplorerAccountLink = "https://www.blockchain.com/btc/address/{0}";
+
     public const int ExtranoncePlaceHolderLength = 8;
     public const decimal SatoshisPerBitcoin = 100000000;
     public static readonly double Pow2x32 = Math.Pow(2, 32);

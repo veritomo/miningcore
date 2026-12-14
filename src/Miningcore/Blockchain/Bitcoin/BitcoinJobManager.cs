@@ -1,65 +1,108 @@
+using System.Globalization;
+using System.Reactive;
+using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Text.Json;
-using Miningcore.Blockchain.Bitcoin.Configuration;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.Contracts;
-using Miningcore.Crypto;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Messaging;
+using Miningcore.Mining;
 using Miningcore.Rpc;
 using Miningcore.Serialization;
 using Miningcore.Stratum;
 using Miningcore.Time;
+using Miningcore.Util;
+using NBitcoin;
 using NLog;
+using Contract = Miningcore.Contracts.Contract;
+using static Miningcore.Util.ActionUtils;
 
 namespace Miningcore.Blockchain.Bitcoin;
 
-public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
+public class BitcoinJobManager
 {
     public BitcoinJobManager(
         JsonSerializerOptions serializerOptions,
         IMasterClock clock,
         IMessageBus messageBus,
-        IExtraNonceProvider extraNonceProvider) :
-        base(serializerOptions, clock, messageBus, extraNonceProvider)
+        BitcoinExtraNonceProvider extraNonceProvider)
     {
+        Contract.RequiresNonNull(serializerOptions);
+        Contract.RequiresNonNull(clock);
+        Contract.RequiresNonNull(messageBus);
+        Contract.RequiresNonNull(extraNonceProvider);
+
+        this.serializerOptions = serializerOptions;
+        this.clock = clock;
+        this.messageBus = messageBus;
+        this.extraNonceProvider = extraNonceProvider;
     }
 
-    private BitcoinTemplate coin;
+    private readonly JsonSerializerOptions serializerOptions;
+    private readonly IMasterClock clock;
+    private readonly IMessageBus messageBus;
+    private readonly BitcoinExtraNonceProvider extraNonceProvider;
+    private readonly List<BitcoinJob> validJobs = new();
+    private readonly object jobLock = new();
+    private readonly Subject<Unit> blockFoundSubject = new();
 
-    protected async Task<RpcResponse<BlockTemplate>> GetBlockTemplateAsync(CancellationToken ct)
+    private ClusterConfig clusterConfig;
+    private PoolConfig poolConfig;
+    private ILogger logger;
+    private RpcClient rpc;
+    private BitcoinJob currentJob;
+    private int jobId;
+    private int maxActiveJobs = 4;
+    private bool hasInitialBlockTemplate;
+    private DateTime? lastJobRebroadcast;
+    private bool hasSubmitBlockMethod;
+    private TimeSpan jobRebroadcastTimeout;
+    private Network network;
+    private IDestination poolAddressDestination;
+
+    protected record SubmitResult(bool Accepted, string CoinbaseTx);
+
+    private static object[] GetBlockTemplateParams()
     {
-        var result = await rpc.ExecuteAsync<BlockTemplate>(logger,
-            BitcoinCommands.GetBlockTemplate, ct, extraPoolConfig?.GBTArgs ?? (object) GetBlockTemplateParams());
-
-        return result;
+        return new object[]
+        {
+            new
+            {
+                rules = new[] { "segwit" },
+            }
+        };
     }
 
-    protected RpcResponse<BlockTemplate> GetBlockTemplateFromJson(string json)
+    private string NextJobId()
+    {
+        Interlocked.Increment(ref jobId);
+        var value = Interlocked.CompareExchange(ref jobId, 0, int.MinValue);
+
+        return value.ToStringHex8();
+    }
+
+    private void OnBlockFound()
+    {
+        blockFoundSubject.OnNext(Unit.Default);
+    }
+
+    private Task<RpcResponse<BlockTemplate>> GetBlockTemplateAsync(CancellationToken ct)
+    {
+        return rpc.ExecuteAsync<BlockTemplate>(logger,
+            BitcoinCommands.GetBlockTemplate, ct, poolConfig.GBTArgs ?? (object) GetBlockTemplateParams());
+    }
+
+    private RpcResponse<BlockTemplate> GetBlockTemplateFromJson(string json)
     {
         var result = JsonSerializer.Deserialize<JsonRpcResponse>(json, serializerOptions);
 
         return new RpcResponse<BlockTemplate>(result!.ResultAs<BlockTemplate>()!);
     }
 
-    private BitcoinJob CreateJob()
-    {
-        return new();
-    }
-
-    protected override void PostChainIdentifyConfigure()
-    {
-        base.PostChainIdentifyConfigure();
-
-        if(coin.HeaderHasherValue is IHashAlgorithmInit hashInit)
-        {
-            if(!hashInit.DigestInit(poolConfig))
-                logger.Error(()=> $"{hashInit.GetType().Name} initialization failed");
-        }
-    }
-
-    protected override async Task<(bool IsNew, bool Force)> UpdateJob(CancellationToken ct, bool forceUpdate, string via = null, string json = null)
+    private async Task<(bool IsNew, bool Force)> UpdateJob(CancellationToken ct, bool forceUpdate, string via = null, string json = null)
     {
         try
         {
@@ -86,16 +129,14 @@ public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
                         blockTemplate.Height > job.BlockTemplate?.Height));
 
             if(isNew)
-                messageBus.NotifyChainHeight(poolConfig.Id, blockTemplate.Height, poolConfig.Template);
+                messageBus.NotifyChainHeight(poolConfig.Id, blockTemplate.Height);
 
             if(isNew || forceUpdate)
             {
-                job = CreateJob();
+                job = new BitcoinJob();
 
                 job.Init(blockTemplate, NextJobId(),
-                    poolConfig, extraPoolConfig, clusterConfig, clock, poolAddressDestination, network,
-                    ShareMultiplier, coin.CoinbaseHasherValue, coin.HeaderHasherValue,
-                    coin.BlockHasherValue);
+                    poolConfig, clusterConfig, clock, poolAddressDestination, network);
 
                 lock(jobLock)
                 {
@@ -148,47 +189,356 @@ public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
         return (false, forceUpdate);
     }
 
-    protected override object GetJobParamsForStratum(bool isNew)
+    private object GetJobParamsForStratum(bool isNew)
     {
-        var job = currentJob;
-        return job?.GetJobParams(isNew);
+        return currentJob?.GetJobParams(isNew);
+    }
+
+    private void SetupJobUpdates(CancellationToken ct)
+    {
+        jobRebroadcastTimeout = TimeSpan.FromSeconds(Math.Max(1, poolConfig.JobRebroadcastTimeout));
+        var blockFound = blockFoundSubject.Synchronize();
+
+        var triggers = new List<IObservable<(bool Force, string Via, string Data)>>
+        {
+            blockFound.Select(_ => (false, JobRefreshBy.BlockFound, (string) null))
+        };
+
+        if(poolConfig.BlockRefreshInterval > 0)
+        {
+            // periodically update block-template
+            var pollingInterval = poolConfig.BlockRefreshInterval;
+
+            triggers.Add(Observable.Timer(TimeSpan.FromMilliseconds(pollingInterval))
+                .TakeUntil(blockFound)
+                .Select(_ => (false, JobRefreshBy.Poll, (string) null))
+                .Repeat());
+        }
+
+        else
+        {
+            // get initial blocktemplate
+            triggers.Add(Observable.Interval(TimeSpan.FromMilliseconds(1000))
+                .Select(_ => (false, JobRefreshBy.Initial, (string) null))
+                .TakeWhile(_ => !hasInitialBlockTemplate));
+        }
+
+        // periodically update transactions for current template
+        if(poolConfig.JobRebroadcastTimeout > 0)
+        {
+            triggers.Add(Observable.Timer(jobRebroadcastTimeout)
+                .TakeUntil(blockFound)
+                .Select(_ => (true, JobRefreshBy.PollRefresh, (string) null))
+                .Repeat());
+        }
+
+        Jobs = triggers.Merge()
+            .Select(x => Observable.FromAsync(() => UpdateJob(ct, x.Force, x.Via, x.Data)))
+            .Concat()
+            .Where(x => x.IsNew || x.Force)
+            .Do(x =>
+            {
+                if(x.IsNew)
+                    hasInitialBlockTemplate = true;
+            })
+            .Select(x => GetJobParamsForStratum(x.IsNew))
+            .Publish()
+            .RefCount();
+    }
+
+    private async Task ShowDaemonSyncProgressAsync(CancellationToken ct)
+    {
+        var info = await rpc.ExecuteAsync<BlockchainInfo>(logger, BitcoinCommands.GetBlockchainInfo, ct);
+
+        if(info != null)
+        {
+            var blockCount = info.Response?.Blocks;
+
+            if(blockCount.HasValue)
+            {
+                // get list of peers and their highest block height to compare to ours
+                var peerInfo = await rpc.ExecuteAsync<PeerInfo[]>(logger, BitcoinCommands.GetPeerInfo, ct);
+                var peers = peerInfo.Response;
+
+                var totalBlocks = Math.Max(info.Response.Headers, peers.Any() ? peers.Max(y => y.StartingHeight) : 0);
+
+                var percent = totalBlocks > 0 ? (double) blockCount / totalBlocks * 100 : 0;
+                logger.Info(() => $"Daemon has downloaded {percent:0.00}% of blockchain from {peers.Length} peers");
+            }
+        }
+    }
+
+    private async Task UpdateNetworkStatsAsync(CancellationToken ct)
+    {
+        try
+        {
+            var results = await rpc.ExecuteBatchAsync(logger, ct,
+                new RpcRequest(BitcoinCommands.GetMiningInfo),
+                new RpcRequest(BitcoinCommands.GetNetworkInfo)
+            );
+
+            if(results.Any(x => x.Error != null))
+            {
+                var errors = results.Where(x => x.Error != null).ToArray();
+
+                if(errors.Any())
+                    logger.Warn(() => $"Error(s) refreshing network stats: {string.Join(", ", errors.Select(y => y.Error.Message))}");
+            }
+
+            var miningInfoResponse = results[0].Response!.Value.Deserialize<MiningInfo>(serializerOptions)!;
+            var networkInfoResponse = results[1].Response!.Value.Deserialize<NetworkInfo>(serializerOptions)!;
+
+            BlockchainStats.NetworkHashrate = miningInfoResponse.NetworkHashps;
+            BlockchainStats.ConnectedPeers = networkInfoResponse.Connections;
+        }
+
+        catch(Exception e)
+        {
+            logger.Error(e);
+        }
+    }
+
+    private async Task<SubmitResult> SubmitBlockAsync(Share share, string blockHex, CancellationToken ct)
+    {
+        var submitBlockRequest = hasSubmitBlockMethod
+            ? new RpcRequest(BitcoinCommands.SubmitBlock, new[] { blockHex })
+            : new RpcRequest(BitcoinCommands.GetBlockTemplate, new { mode = "submit", data = blockHex });
+
+        var batch = new[]
+        {
+            submitBlockRequest,
+            new RpcRequest(BitcoinCommands.GetBlock, new[] { share.BlockHash })
+        };
+
+        var results = await rpc.ExecuteBatchAsync(logger, ct, batch);
+
+        // did submission succeed?
+        var submitResult = results[0];
+        var submitError = submitResult.Error?.Message ??
+            submitResult.Error?.Code.ToString(CultureInfo.InvariantCulture) ??
+            submitResult.Response?.ToString();
+
+        if(!string.IsNullOrEmpty(submitError))
+        {
+            logger.Warn(() => $"Block {share.BlockHeight} submission failed with: {submitError}");
+            return new SubmitResult(false, null);
+        }
+
+        // was it accepted?
+        var acceptResult = results[1];
+        var block = acceptResult.Response?.Deserialize<DaemonResponses.Block>(serializerOptions);
+        var accepted = acceptResult.Error == null && block?.Hash == share.BlockHash;
+
+        if(!accepted)
+        {
+            logger.Warn(() => $"Block {share.BlockHeight} submission failed for pool {poolConfig.Id} because block was not found after submission");
+        }
+
+        return new SubmitResult(accepted, block?.Transactions.FirstOrDefault());
+    }
+
+    private async Task StartDaemonAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
+
+        while(!await AreDaemonsHealthyAsync(ct))
+        {
+            logger.Info(() => "Waiting for daemons to come online ...");
+
+            await timer.WaitForNextTickAsync(ct);
+        }
+
+        logger.Info(() => "All daemons online");
+
+        while(!await AreDaemonsConnectedAsync(ct))
+        {
+            logger.Info(() => "Waiting for daemon to connect to peers ...");
+
+            await timer.WaitForNextTickAsync(ct);
+        }
+    }
+
+    private async Task<bool> AreDaemonsHealthyAsync(CancellationToken ct)
+    {
+        var response = await rpc.ExecuteAsync<BlockchainInfo>(logger, BitcoinCommands.GetBlockchainInfo, ct);
+
+        return response.Error == null;
+    }
+
+    private async Task<bool> AreDaemonsConnectedAsync(CancellationToken ct)
+    {
+        var response = await rpc.ExecuteAsync<NetworkInfo>(logger, BitcoinCommands.GetNetworkInfo, ct);
+
+        return response.Error == null && response.Response?.Connections > 0;
+    }
+
+    private async Task EnsureDaemonsSynchedAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+
+        var syncPendingNotificationShown = false;
+
+        do
+        {
+            var response = await rpc.ExecuteAsync<BlockTemplate>(logger,
+                BitcoinCommands.GetBlockTemplate, ct, GetBlockTemplateParams());
+
+            var isSynched = response.Error == null;
+
+            if(isSynched)
+            {
+                logger.Info(() => "All daemons synched with blockchain");
+                break;
+            }
+
+            if(!syncPendingNotificationShown)
+            {
+                logger.Info(() => "Daemon is still syncing with network. Manager will be started once synced.");
+                syncPendingNotificationShown = true;
+            }
+
+            await ShowDaemonSyncProgressAsync(ct);
+        } while(await timer.WaitForNextTickAsync(ct));
+    }
+
+    private async Task PostStartInitAsync(CancellationToken ct)
+    {
+        var requests = new[]
+        {
+            new RpcRequest(BitcoinCommands.ValidateAddress, new[] { poolConfig.Address }),
+            new RpcRequest(BitcoinCommands.SubmitBlock),
+            new RpcRequest(BitcoinCommands.GetBlockchainInfo),
+            new RpcRequest(BitcoinCommands.GetAddressInfo, new[] { poolConfig.Address }),
+        };
+
+        var responses = await rpc.ExecuteBatchAsync(logger, ct, requests);
+
+        if(responses.Any(x => x.Error != null))
+        {
+            // filter out optional RPCs
+            var errors = responses
+                .Where((x, i) => x.Error != null &&
+                    requests[i].Method != BitcoinCommands.SubmitBlock &&
+                    requests[i].Method != BitcoinCommands.GetAddressInfo)
+                .ToArray();
+
+            if(errors.Any())
+                throw new PoolStartupException($"Init RPC failed: {string.Join(", ", errors.Select(y => y.Error.Message))}", poolConfig.Id);
+        }
+
+        // extract results
+        var validateAddressResponse = responses[0].Error == null ? responses[0].Response?.Deserialize<ValidateAddressResponse>(serializerOptions) : null;
+        var submitBlockResponse = responses[1];
+        var blockchainInfoResponse = responses[2].Response?.Deserialize<BlockchainInfo>(serializerOptions);
+        var addressInfoResponse = responses[3].Error == null ? responses[3].Response?.Deserialize<AddressInfo>(serializerOptions) : null;
+
+        // chain detection
+        network = Network.GetNetwork(blockchainInfoResponse!.Chain.ToLower());
+
+        // ensure pool owns wallet
+        if(validateAddressResponse is not { IsValid: true })
+            throw new PoolStartupException($"Daemon reports pool-address '{poolConfig.Address}' as invalid", poolConfig.Id);
+
+        // Create pool address script from response
+        if(poolConfig.AddressType != BitcoinAddressType.Legacy)
+            logger.Info(() => $"Interpreting pool address {poolConfig.Address} as type {poolConfig.AddressType}");
+
+        poolAddressDestination = AddressToDestination(poolConfig.Address, poolConfig.AddressType);
+
+        // Payment-processing setup
+        if(clusterConfig.PaymentProcessing?.Enabled == true && poolConfig.PaymentProcessing?.Enabled == true)
+        {
+            // ensure pool owns wallet
+            if(validateAddressResponse is { IsMine: false } && addressInfoResponse is { IsMine: false })
+                logger.Warn(() => $"Daemon does not own pool-address '{poolConfig.Address}'");
+        }
+
+        // update stats
+        BlockchainStats.NetworkType = network.Name;
+
+        // block submission RPC method
+        if(submitBlockResponse.Error?.Message?.ToLower() == "method not found")
+            hasSubmitBlockMethod = false;
+        else if(submitBlockResponse.Error?.Code == -1)
+            hasSubmitBlockMethod = true;
+        else
+            throw new PoolStartupException("Unable detect block submission RPC method", poolConfig.Id);
+
+        await UpdateNetworkStatsAsync(ct);
+
+        // Periodically update network stats
+        Observable.Interval(TimeSpan.FromMinutes(10))
+            .Select(_ => Observable.FromAsync(() =>
+                Guard(() => UpdateNetworkStatsAsync(ct),
+                    ex => logger.Error(ex))))
+            .Concat()
+            .Subscribe();
+
+        SetupJobUpdates(ct);
+    }
+
+    private IDestination AddressToDestination(string address, BitcoinAddressType addressType)
+    {
+        return addressType switch
+        {
+            BitcoinAddressType.BechSegwit => BitcoinUtils.BechSegwitAddressToDestination(address, network),
+            _ => BitcoinUtils.AddressToDestination(address, network)
+        };
     }
 
     #region API-Surface
 
-    public override void Configure(PoolConfig pc, ClusterConfig cc)
+    public Network Network => network;
+    public IObservable<object> Jobs { get; private set; }
+    public BlockchainStats BlockchainStats { get; } = new();
+    public double ShareMultiplier => BitcoinConstants.ShareMultiplier;
+
+    public void Configure(PoolConfig pc, ClusterConfig cc)
     {
-        coin = pc.Template.As<BitcoinTemplate>();
-        extraPoolConfig = pc.Extra.SafeExtensionDataAs<BitcoinPoolConfigExtra>();
-        extraPoolPaymentProcessingConfig = pc.PaymentProcessing?.Extra?.SafeExtensionDataAs<BitcoinPoolPaymentProcessingConfigExtra>();
+        Contract.RequiresNonNull(pc);
+        Contract.RequiresNonNull(cc);
 
-        if(extraPoolConfig?.MaxActiveJobs.HasValue == true)
-            maxActiveJobs = extraPoolConfig.MaxActiveJobs.Value;
+        logger = LogUtil.GetPoolScopedLogger(typeof(BitcoinJobManager), pc);
+        poolConfig = pc;
+        clusterConfig = cc;
 
-        base.Configure(pc, cc);
+        if(pc.MaxActiveJobs.HasValue)
+            maxActiveJobs = pc.MaxActiveJobs.Value;
+
+        rpc = new RpcClient(pc.Daemons.First(), serializerOptions, messageBus, pc.Id);
     }
 
-    public virtual object[] GetSubscriberData(StratumConnection worker)
+    public async Task StartAsync(CancellationToken ct)
+    {
+        Contract.RequiresNonNull(poolConfig);
+
+        logger.Info(() => "Starting Job Manager ...");
+
+        await StartDaemonAsync(ct);
+        await EnsureDaemonsSynchedAsync(ct);
+        await PostStartInitAsync(ct);
+
+        logger.Info(() => "Job Manager Online");
+    }
+
+    public object[] GetSubscriberData(StratumConnection worker)
     {
         Contract.RequiresNonNull(worker);
 
-        var context = worker.ContextAs<BitcoinWorkerContext>();
+        var context = worker.Context;
 
         // assign unique ExtraNonce1 to worker (miner)
         context.ExtraNonce1 = extraNonceProvider.Next();
 
         // setup response data
-        var responseData = new object[]
+        return new object[]
         {
             context.ExtraNonce1,
-            BitcoinConstants.ExtranoncePlaceHolderLength - ExtranonceBytes,
+            BitcoinConstants.ExtranoncePlaceHolderLength - BitcoinExtraNonceProvider.ByteSize,
         };
-
-        return responseData;
     }
 
-    public virtual async ValueTask<Share> SubmitShareAsync(StratumConnection worker, object submission,
-        CancellationToken ct)
+    public async ValueTask<Share> SubmitShareAsync(StratumConnection worker, object submission, CancellationToken ct)
     {
         Contract.RequiresNonNull(worker);
         Contract.RequiresNonNull(submission);
@@ -196,7 +546,7 @@ public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
         if(submission is not object[] submitParams)
             throw new StratumException(StratumError.Other, "invalid params");
 
-        var context = worker.ContextAs<BitcoinWorkerContext>();
+        var context = worker.Context;
 
         // extract params
         var workerValue = (submitParams[0] as string)?.Trim();
@@ -262,7 +612,15 @@ public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
         return share;
     }
 
-    public double ShareMultiplier => coin.ShareMultiplier;
+    public async Task<bool> ValidateAddressAsync(string address, CancellationToken ct)
+    {
+        if(string.IsNullOrEmpty(address))
+            return false;
+
+        var result = await rpc.ExecuteAsync<ValidateAddressResponse>(logger, BitcoinCommands.ValidateAddress, ct, new[] { address });
+
+        return result.Response is { IsValid: true };
+    }
 
     #endregion // API-Surface
 }

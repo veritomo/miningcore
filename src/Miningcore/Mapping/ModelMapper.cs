@@ -227,19 +227,12 @@ public static class ModelMapper
 
     // Persistence Model / Config -> API Responses
 
-    public static ApiResponses.ApiCoinConfig ToApiCoinConfig(CoinTemplate src) => new()
+    public static ApiResponses.ApiCoinConfig ToApiCoinConfig() => new()
     {
-        Type = src.Symbol,
-        Name = src.Name,
-        CanonicalName = src.CanonicalName,
-        Symbol = src.Symbol,
-        Website = src.Website,
-        Market = src.Market,
-        Family = src.Family.ToString().ToLowerInvariant(),
-        Algorithm = src.GetAlgorithmName(),
-        Twitter = src.Twitter,
-        Discord = src.Discord,
-        Telegram = src.Telegram
+        Type = Miningcore.Blockchain.Bitcoin.BitcoinConstants.CoinSymbol,
+        Name = Miningcore.Blockchain.Bitcoin.BitcoinConstants.CoinName,
+        Symbol = Miningcore.Blockchain.Bitcoin.BitcoinConstants.CoinSymbol,
+        Algorithm = Miningcore.Blockchain.Bitcoin.BitcoinConstants.CoinAlgorithm
     };
 
     public static ApiResponses.ApiPoolPaymentProcessingConfig? ToApiPaymentProcessingConfig(PoolPaymentProcessingConfig? src) => src == null
@@ -249,14 +242,13 @@ public static class ModelMapper
             Enabled = src.Enabled,
             MinimumPayment = src.MinimumPayment,
             PayoutScheme = src.PayoutScheme.ToString(),
-            PayoutSchemeConfig = src.PayoutSchemeConfig,
-            Extra = src.Extra
+            PayoutSchemeConfig = src.PayoutSchemeConfig
         };
 
     public static ApiResponses.PoolInfo ToApiPoolInfo(PoolConfig src) => new()
     {
         Id = src.Id,
-        Coin = ToApiCoinConfig(src.Template),
+        Coin = ToApiCoinConfig(),
         Ports = src.Ports,
         PaymentProcessing = ToApiPaymentProcessingConfig(src.PaymentProcessing),
         ClientConnectionTimeout = src.ClientConnectionTimeout,

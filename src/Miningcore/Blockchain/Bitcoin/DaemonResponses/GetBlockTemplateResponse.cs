@@ -87,7 +87,4 @@ public class BlockTemplate
     /// </summary>
     [JsonPropertyName("default_witness_commitment")]
     public string DefaultWitnessCommitment { get; set; }
-
-    [JsonExtensionData]
-    public IDictionary<string, object> Extra { get; set; }
 }

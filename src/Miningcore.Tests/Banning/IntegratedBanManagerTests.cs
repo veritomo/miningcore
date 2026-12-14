@@ -3,7 +3,6 @@ using System.Net;
 using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Miningcore.Banning;
-using Miningcore.Configuration;
 using Xunit;
 
 namespace Miningcore.Tests.Banning;
@@ -15,7 +14,7 @@ public class IntegratedBanManagerTests : TestBase
     [Fact]
     public void Ban_Valid_Address()
     {
-        var manager = ModuleInitializer.ServiceProvider.GetRequiredKeyedService<IBanManager>(BanManagerKind.Integrated);
+        var manager = ModuleInitializer.ServiceProvider.GetRequiredService<IntegratedBanManager>();
 
         Assert.False(manager.IsBanned(address));
         manager.Ban(address, TimeSpan.FromSeconds(1));
@@ -29,7 +28,7 @@ public class IntegratedBanManagerTests : TestBase
     [Fact]
     public void Throw_Invalid_Duration()
     {
-        var manager = ModuleInitializer.ServiceProvider.GetRequiredKeyedService<IBanManager>(BanManagerKind.Integrated);
+        var manager = ModuleInitializer.ServiceProvider.GetRequiredService<IntegratedBanManager>();
 
         Assert.ThrowsAny<ArgumentException>(() => manager.Ban(address, TimeSpan.Zero));
     }
@@ -37,7 +36,7 @@ public class IntegratedBanManagerTests : TestBase
     [Fact]
     public void Dont_Ban_Loopback()
     {
-        var manager = ModuleInitializer.ServiceProvider.GetRequiredKeyedService<IBanManager>(BanManagerKind.Integrated);
+        var manager = ModuleInitializer.ServiceProvider.GetRequiredService<IntegratedBanManager>();
 
         manager.Ban(IPAddress.Loopback, TimeSpan.FromSeconds(1));
         Assert.False(manager.IsBanned(address));

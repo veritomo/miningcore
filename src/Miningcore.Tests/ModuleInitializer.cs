@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
 using Miningcore.Banning;
-using Miningcore.Configuration;
 using Miningcore.Messaging;
 using Miningcore.Serialization;
 using Miningcore.Tests.Util;
@@ -15,10 +14,8 @@ public static class ModuleInitializer
 
     private static bool isInitialized;
     private static IServiceProvider serviceProvider = null!;
-    private static Dictionary<string, CoinTemplate> coinTemplates = null!;
 
     public static IServiceProvider ServiceProvider => serviceProvider;
-    public static Dictionary<string, CoinTemplate> CoinTemplates => coinTemplates;
 
     /// <summary>
     /// Initializes the module.
@@ -41,15 +38,9 @@ public static class ModuleInitializer
             services.AddSingleton<IMasterClock, MockMasterClock>();
 
             services.AddSingleton<IntegratedBanManager>();
-            services.AddSingleton<IBanManager>(sp => sp.GetRequiredService<IntegratedBanManager>());
-            services.AddKeyedSingleton<IBanManager>(BanManagerKind.Integrated, (sp, _) => sp.GetRequiredService<IntegratedBanManager>());
 
             serviceProvider = services.BuildServiceProvider();
             isInitialized = true;
-
-            // Load coin templates
-            var defaultDefinitions = Path.Combine(AppContext.BaseDirectory, "coins.json");
-            coinTemplates = CoinTemplateLoader.Load(new[] { defaultDefinitions });
         }
     }
 }

@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using Miningcore.Blockchain;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mapping;
@@ -24,7 +24,7 @@ public class ClusterApiController : ApiControllerBase
         IBlockRepository blocksRepo,
         IPaymentRepository paymentsRepo,
         IMasterClock clock,
-        ConcurrentDictionary<string, IMiningPool> pools) : base(clusterConfig, cf)
+        ConcurrentDictionary<string, BitcoinPool> pools) : base(clusterConfig, cf)
     {
         this.statsRepo = statsRepo;
         this.blocksRepo = blocksRepo;
@@ -38,7 +38,7 @@ public class ClusterApiController : ApiControllerBase
     private readonly IBlockRepository blocksRepo;
     private readonly IPaymentRepository paymentsRepo;
     private readonly IMasterClock clock;
-    private readonly ConcurrentDictionary<string, IMiningPool> pools;
+    private readonly ConcurrentDictionary<string, BitcoinPool> pools;
     private readonly HashSet<string> enabledPools;
 
     #region Actions
@@ -58,33 +58,10 @@ public class ClusterApiController : ApiControllerBase
             .ToArray();
 
         // enrich blocks
-        var blocksByPool = blocks.GroupBy(x => x.PoolId);
-
-        foreach(var poolBlocks in blocksByPool)
+        foreach(var block in blocks)
         {
-            var pool = GetPoolNoThrow(poolBlocks.Key);
-
-            if(pool == null)
-                continue;
-
-            var blockInfobaseDict = pool.Template.ExplorerBlockLinks;
-
-            // compute infoLink
-            if(blockInfobaseDict != null)
-            {
-                foreach(var block in poolBlocks)
-                {
-                    blockInfobaseDict.TryGetValue(!string.IsNullOrEmpty(block.Type) ? block.Type : "block", out var blockInfobaseUrl);
-
-                    if(!string.IsNullOrEmpty(blockInfobaseUrl))
-                    {
-                        if(blockInfobaseUrl.Contains(CoinMetaData.BlockHeightPH))
-                            block.InfoLink = blockInfobaseUrl.Replace(CoinMetaData.BlockHeightPH, block.BlockHeight.ToString(CultureInfo.InvariantCulture));
-                        else if(blockInfobaseUrl.Contains(CoinMetaData.BlockHashPH) && !string.IsNullOrEmpty(block.Hash))
-                            block.InfoLink = blockInfobaseUrl.Replace(CoinMetaData.BlockHashPH, block.Hash);
-                    }
-                }
-            }
+            if(!string.IsNullOrEmpty(block.Hash))
+                block.InfoLink = string.Format(BitcoinConstants.ExplorerBlockLink, block.Hash);
         }
 
         return blocks;

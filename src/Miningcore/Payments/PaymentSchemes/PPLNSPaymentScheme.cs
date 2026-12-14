@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using System.Net.Sockets;
 using System.Text.Json;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mining;
@@ -57,7 +58,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
     #region IPayoutScheme
 
-    public async Task UpdateBalancesAsync(IDbConnection con, IDbTransaction tx, IMiningPool pool, IPayoutHandler payoutHandler,
+    public async Task UpdateBalancesAsync(IDbConnection con, IDbTransaction tx, BitcoinPool pool, BitcoinPayoutHandler payoutHandler,
         Block block, decimal blockReward, CancellationToken ct)
     {
         var poolConfig = pool.Config;
@@ -153,7 +154,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
     #endregion // IPayoutScheme
 
-    private async Task<DateTime?> CalculateRewardsAsync(IMiningPool pool, IPayoutHandler payoutHandler,decimal window, Block block, decimal blockReward,
+    private async Task<DateTime?> CalculateRewardsAsync(BitcoinPool pool, BitcoinPayoutHandler payoutHandler, decimal window, Block block, decimal blockReward,
         Dictionary<string, double> shares, Dictionary<string, decimal> rewards, CancellationToken ct)
     {
         var poolConfig = pool.Config;

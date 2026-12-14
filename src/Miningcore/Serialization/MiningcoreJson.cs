@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Miningcore.Blockchain;
-using Miningcore.Blockchain.Bitcoin.Configuration;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.JsonRpc;
@@ -31,10 +31,7 @@ public static class MiningcoreJson
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(ClusterConfig))]
-[JsonSerializable(typeof(BitcoinTemplate))]
-[JsonSerializable(typeof(BitcoinPoolConfigExtra))]
-[JsonSerializable(typeof(BitcoinDaemonEndpointConfigExtra))]
-[JsonSerializable(typeof(BitcoinPoolPaymentProcessingConfigExtra))]
+[JsonSerializable(typeof(BitcoinAddressType))]
 [JsonSerializable(typeof(Share))]
 [JsonSerializable(typeof(JsonRpcRequest))]
 [JsonSerializable(typeof(JsonRpcRequest<object>))]

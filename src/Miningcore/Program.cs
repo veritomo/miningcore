@@ -16,6 +16,7 @@ using Microsoft.IO;
 using Miningcore.Api.Controllers;
 using Miningcore.Api.Middlewares;
 using Miningcore.Api.Responses;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mining;
@@ -245,7 +246,7 @@ public class Program : BackgroundService
     private static string? shareRecoveryFile;
     private static bool isShareRecoveryMode;
     private static ClusterConfig clusterConfig;
-    private static readonly ConcurrentDictionary<string, IMiningPool> pools = new();
+    private static readonly ConcurrentDictionary<string, BitcoinPool> pools = new();
     private static readonly AdminGcStats gcStats = new();
 
     public Program(IServiceProvider serviceProvider, IHostApplicationLifetime hal)
@@ -265,12 +266,9 @@ public class Program : BackgroundService
         if(clusterConfig.InstanceId.HasValue)
             logger.Info($"This is cluster node {clusterConfig.InstanceId.Value}{(!string.IsNullOrEmpty(clusterConfig.ClusterName) ? $" [{clusterConfig.ClusterName}]" : string.Empty)}");
 
-        var coinTemplates = LoadCoinTemplates();
-        logger.Info($"{coinTemplates.Keys.Count} coins loaded from '{string.Join(", ", clusterConfig.CoinTemplates)}'");
-
         var tasks = clusterConfig.Pools
             .Where(config => config.Enabled)
-            .Select(config => RunPool(config, coinTemplates, ct));
+            .Select(config => RunPool(config, ct));
 
         await Guard(() => Task.WhenAll(tasks), ex =>
         {
@@ -293,16 +291,10 @@ public class Program : BackgroundService
         });
     }
 
-    private async Task RunPool(PoolConfig poolConfig, Dictionary<string, CoinTemplate> coinTemplates, CancellationToken ct)
+    private async Task RunPool(PoolConfig poolConfig, CancellationToken ct)
     {
-        // Lookup coin
-        if(!coinTemplates.TryGetValue(poolConfig.Coin, out var template))
-            throw new PoolStartupException($"Pool {poolConfig.Id} references undefined coin '{poolConfig.Coin}'", poolConfig.Id);
-
-        poolConfig.Template = template;
-
         // configure
-        var pool = serviceProvider.GetRequiredService<IMiningPool>();
+        var pool = serviceProvider.GetRequiredService<BitcoinPool>();
         pool.Configure(poolConfig, clusterConfig);
         pools[poolConfig.Id] = pool;
 
@@ -650,21 +642,6 @@ public class Program : BackgroundService
         logger.Debug(() => $"Using postgres connection string: {connectionString}");
 
         return connectionString.ToString();
-    }
-
-    private static Dictionary<string, CoinTemplate> LoadCoinTemplates()
-    {
-        var defaultTemplates = Path.Combine(AppContext.BaseDirectory, "coins.json");
-
-        // make sure default templates are loaded first
-        clusterConfig.CoinTemplates = new[]
-        {
-            defaultTemplates
-        }
-        .Concat(clusterConfig.CoinTemplates != null ? clusterConfig.CoinTemplates.Where(x => x != defaultTemplates) : Array.Empty<string>())
-        .ToArray();
-
-        return CoinTemplateLoader.Load(clusterConfig.CoinTemplates);
     }
 
     private static void UseIpWhiteList(IApplicationBuilder app, bool defaultToLoopback, string[] locations, string[] whitelist)

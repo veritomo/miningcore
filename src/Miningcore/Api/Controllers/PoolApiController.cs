@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Miningcore.Api.Extensions;
 using Miningcore.Api.Responses;
 using Miningcore.Blockchain;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mapping;
@@ -34,7 +35,7 @@ public class PoolApiController : ApiControllerBase
         IShareRepository shareRepo,
         IPaymentRepository paymentsRepo,
         IMasterClock clock,
-        ConcurrentDictionary<string, IMiningPool> pools,
+        ConcurrentDictionary<string, BitcoinPool> pools,
         IActionDescriptorCollectionProvider _adcp) : base(clusterConfig, cf)
     {
         this.statsRepo = statsRepo;
@@ -54,7 +55,7 @@ public class PoolApiController : ApiControllerBase
     private readonly IShareRepository shareRepo;
     private readonly IMasterClock clock;
     private readonly IActionDescriptorCollectionProvider adcp;
-    private readonly ConcurrentDictionary<string, IMiningPool> pools;
+    private readonly ConcurrentDictionary<string, BitcoinPool> pools;
 
     private static readonly ILogger logger = LogManager.GetCurrentClassLogger();
 
@@ -236,23 +237,10 @@ public class PoolApiController : ApiControllerBase
             .ToArray();
 
         // enrich blocks
-        var blockInfobaseDict = pool.Template.ExplorerBlockLinks;
-
         foreach(var block in blocks)
         {
-            // compute infoLink
-            if(blockInfobaseDict != null)
-            {
-                blockInfobaseDict.TryGetValue(!string.IsNullOrEmpty(block.Type) ? block.Type : "block", out var blockInfobaseUrl);
-
-                if(!string.IsNullOrEmpty(blockInfobaseUrl))
-                {
-                    if(blockInfobaseUrl.Contains(CoinMetaData.BlockHeightPH))
-                        block.InfoLink = blockInfobaseUrl.Replace(CoinMetaData.BlockHeightPH, block.BlockHeight.ToString(CultureInfo.InvariantCulture));
-                    else if(blockInfobaseUrl.Contains(CoinMetaData.BlockHashPH) && !string.IsNullOrEmpty(block.Hash))
-                        block.InfoLink = blockInfobaseUrl.Replace(CoinMetaData.BlockHashPH, block.Hash);
-                }
-            }
+            if(!string.IsNullOrEmpty(block.Hash))
+                block.InfoLink = string.Format(BitcoinConstants.ExplorerBlockLink, block.Hash);
         }
 
         return blocks;
@@ -276,23 +264,10 @@ public class PoolApiController : ApiControllerBase
             .ToArray();
 
         // enrich blocks
-        var blockInfobaseDict = pool.Template.ExplorerBlockLinks;
-
         foreach(var block in blocks)
         {
-            // compute infoLink
-            if(blockInfobaseDict != null)
-            {
-                blockInfobaseDict.TryGetValue(!string.IsNullOrEmpty(block.Type) ? block.Type : "block", out var blockInfobaseUrl);
-
-                if(!string.IsNullOrEmpty(blockInfobaseUrl))
-                {
-                    if(blockInfobaseUrl.Contains(CoinMetaData.BlockHeightPH))
-                        block.InfoLink = blockInfobaseUrl.Replace(CoinMetaData.BlockHeightPH, block.BlockHeight.ToString(CultureInfo.InvariantCulture));
-                    else if(blockInfobaseUrl.Contains(CoinMetaData.BlockHashPH) && !string.IsNullOrEmpty(block.Hash))
-                        block.InfoLink = blockInfobaseUrl.Replace(CoinMetaData.BlockHashPH, block.Hash);
-                }
-            }
+            if(!string.IsNullOrEmpty(block.Hash))
+                block.InfoLink = string.Format(BitcoinConstants.ExplorerBlockLink, block.Hash);
         }
 
         var response = new PagedResultResponse<Responses.Block[]>(blocks, pageCount);
@@ -312,18 +287,10 @@ public class PoolApiController : ApiControllerBase
             .ToArray();
 
         // enrich payments
-        var txInfobaseUrl = pool.Template.ExplorerTxLink;
-        var addressInfobaseUrl = pool.Template.ExplorerAccountLink;
-
         foreach(var payment in payments)
         {
-            // compute transaction infoLink
-            if(!string.IsNullOrEmpty(txInfobaseUrl))
-                payment.TransactionInfoLink = string.Format(txInfobaseUrl, payment.TransactionConfirmationData);
-
-            // pool wallet link
-            if(!string.IsNullOrEmpty(addressInfobaseUrl))
-                payment.AddressInfoLink = string.Format(addressInfobaseUrl, payment.Address);
+            payment.TransactionInfoLink = string.Format(BitcoinConstants.ExplorerTxLink, payment.TransactionConfirmationData);
+            payment.AddressInfoLink = string.Format(BitcoinConstants.ExplorerAccountLink, payment.Address);
         }
 
         return payments;
@@ -344,18 +311,10 @@ public class PoolApiController : ApiControllerBase
             .ToArray();
 
         // enrich payments
-        var txInfobaseUrl = pool.Template.ExplorerTxLink;
-        var addressInfobaseUrl = pool.Template.ExplorerAccountLink;
-
         foreach(var payment in payments)
         {
-            // compute transaction infoLink
-            if(!string.IsNullOrEmpty(txInfobaseUrl))
-                payment.TransactionInfoLink = string.Format(txInfobaseUrl, payment.TransactionConfirmationData);
-
-            // pool wallet link
-            if(!string.IsNullOrEmpty(addressInfobaseUrl))
-                payment.AddressInfoLink = string.Format(addressInfobaseUrl, payment.Address);
+            payment.TransactionInfoLink = string.Format(BitcoinConstants.ExplorerTxLink, payment.TransactionConfirmationData);
+            payment.AddressInfoLink = string.Format(BitcoinConstants.ExplorerAccountLink, payment.Address);
         }
 
         var response = new PagedResultResponse<Responses.Payment[]>(payments, pageCount);
@@ -381,10 +340,6 @@ public class PoolApiController : ApiControllerBase
         {
             stats = ModelMapper.ToApiMinerStats(statsResult);
 
-            // pre-multiply pending shares to cause less confusion with users
-            if(pool.Template.Family == CoinFamily.Bitcoin)
-                stats.PendingShares *= pool.Template.As<BitcoinTemplate>().ShareMultiplier;
-
             // optional fields
             if(statsResult.LastPayment != null)
             {
@@ -392,9 +347,7 @@ public class PoolApiController : ApiControllerBase
                 stats.LastPayment = statsResult.LastPayment.Created;
 
                 // Compute info link
-                var baseUrl = pool.Template.ExplorerTxLink;
-                if(!string.IsNullOrEmpty(baseUrl))
-                    stats.LastPaymentLink = string.Format(baseUrl, statsResult.LastPayment.TransactionConfirmationData);
+                stats.LastPaymentLink = string.Format(BitcoinConstants.ExplorerTxLink, statsResult.LastPayment.TransactionConfirmationData);
             }
 
             stats.PerformanceSamples = await GetMinerPerformanceInternal(perfMode, pool, address, ct);
@@ -419,18 +372,10 @@ public class PoolApiController : ApiControllerBase
             .ToArray();
 
         // enrich payments
-        var txInfobaseUrl = pool.Template.ExplorerTxLink;
-        var addressInfobaseUrl = pool.Template.ExplorerAccountLink;
-
         foreach(var payment in payments)
         {
-            // compute transaction infoLink
-            if(!string.IsNullOrEmpty(txInfobaseUrl))
-                payment.TransactionInfoLink = string.Format(txInfobaseUrl, payment.TransactionConfirmationData);
-
-            // pool wallet link
-            if(!string.IsNullOrEmpty(addressInfobaseUrl))
-                payment.AddressInfoLink = string.Format(addressInfobaseUrl, payment.Address);
+            payment.TransactionInfoLink = string.Format(BitcoinConstants.ExplorerTxLink, payment.TransactionConfirmationData);
+            payment.AddressInfoLink = string.Format(BitcoinConstants.ExplorerAccountLink, payment.Address);
         }
 
         return payments;
@@ -454,18 +399,10 @@ public class PoolApiController : ApiControllerBase
             .ToArray();
 
         // enrich payments
-        var txInfobaseUrl = pool.Template.ExplorerTxLink;
-        var addressInfobaseUrl = pool.Template.ExplorerAccountLink;
-
         foreach(var payment in payments)
         {
-            // compute transaction infoLink
-            if(!string.IsNullOrEmpty(txInfobaseUrl))
-                payment.TransactionInfoLink = string.Format(txInfobaseUrl, payment.TransactionConfirmationData);
-
-            // pool wallet link
-            if(!string.IsNullOrEmpty(addressInfobaseUrl))
-                payment.AddressInfoLink = string.Format(addressInfobaseUrl, payment.Address);
+            payment.TransactionInfoLink = string.Format(BitcoinConstants.ExplorerTxLink, payment.TransactionConfirmationData);
+            payment.AddressInfoLink = string.Format(BitcoinConstants.ExplorerAccountLink, payment.Address);
         }
 
         var response = new PagedResultResponse<Responses.Payment[]>(payments, pageCount);

@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
@@ -8,10 +10,7 @@ using Miningcore.Crypto.Hashing.Algorithms;
 using Miningcore.Extensions;
 using Miningcore.Stratum;
 using Miningcore.Util;
-using NBitcoin;
-using NBitcoin.DataEncoders;
 using Contract = Miningcore.Contracts.Contract;
-using Transaction = NBitcoin.Transaction;
 
 namespace Miningcore.Blockchain.Bitcoin;
 
@@ -20,10 +19,11 @@ public class BitcoinJob
     protected TimeProvider clock;
     protected int extraNoncePlaceHolderLength;
 
-    protected Network network;
-    protected IDestination poolAddressDestination;
+    protected byte[] poolScriptPubKey;
     protected readonly ConcurrentDictionary<string, bool> submissions = new(StringComparer.OrdinalIgnoreCase);
-    protected uint256 blockTargetValue;
+    protected byte[] blockTargetBytes;
+    protected byte[] previousBlockHashInternal;
+    protected uint bitsCompact;
     protected byte[] coinbaseFinal;
     protected string coinbaseFinalHex;
     protected byte[] coinbaseInitial;
@@ -36,19 +36,18 @@ public class BitcoinJob
 
     protected object[] jobParams;
     protected string previousBlockHashReversedHex;
-    protected Money rewardToPool;
-    protected Transaction txOut;
+    protected long rewardToPoolSatoshi;
 
     // serialization constants
     protected byte[] scriptSigFinalBytes;
 
-    protected static byte[] sha256Empty = new byte[32];
+    protected static readonly byte[] sha256Empty = new byte[32];
     protected uint txVersion = 1u; // transaction version (currently 1) - see https://en.bitcoin.it/wiki/Transaction
 
-    protected static uint txInputCount = 1u;
-    protected static uint txInPrevOutIndex = (uint) (Math.Pow(2, 32) - 1);
-    protected static uint txInSequence;
-    protected static uint txLockTime;
+    protected static readonly uint txInputCount = 1u;
+    protected static readonly uint txInPrevOutIndex = uint.MaxValue;
+    protected static readonly uint txInSequence = 0u;
+    protected static readonly uint txLockTime = 0u;
 
     protected virtual void BuildMerkleBranches()
     {
@@ -67,140 +66,69 @@ public class BitcoinJob
 
     protected virtual void BuildCoinbase()
     {
-        // generate script parts
         var sigScriptInitial = GenerateScriptSigInitial();
-        var sigScriptInitialBytes = sigScriptInitial.ToBytes();
 
         var sigScriptLength = (uint) (
             sigScriptInitial.Length +
             extraNoncePlaceHolderLength +
             scriptSigFinalBytes.Length);
 
-        // output transaction
-        txOut = CreateOutputTransaction();
+        rewardToPoolSatoshi = BlockTemplate.CoinbaseValue;
+
+        var writer = new ArrayBufferWriter<byte>(256);
 
         // build coinbase initial
-        using(var stream = new MemoryStream())
-        {
-            var bs = new BitcoinStream(stream, true);
+        BitcoinUtils.WriteUInt32LE(writer, txVersion);
+        BitcoinUtils.WriteVarInt(writer, txInputCount);
+        writer.Write(sha256Empty);
+        BitcoinUtils.WriteUInt32LE(writer, txInPrevOutIndex);
+        BitcoinUtils.WriteVarInt(writer, sigScriptLength);
+        writer.Write(sigScriptInitial);
 
-            // version
-            bs.ReadWrite(ref txVersion);
-
-            // serialize (simulated) input transaction
-            bs.ReadWriteAsVarInt(ref txInputCount);
-            stream.Write(sha256Empty);
-            bs.ReadWrite(ref txInPrevOutIndex);
-
-            // signature script initial part
-            bs.ReadWriteAsVarInt(ref sigScriptLength);
-            stream.Write(sigScriptInitialBytes);
-
-            // done
-            coinbaseInitial = stream.ToArray();
-            coinbaseInitialHex = coinbaseInitial.ToHexString();
-        }
+        coinbaseInitial = writer.WrittenSpan.ToArray();
+        coinbaseInitialHex = coinbaseInitial.ToHexString();
 
         // build coinbase final
-        using(var stream = new MemoryStream())
-        {
-            var bs = new BitcoinStream(stream, true);
+        writer.ResetWrittenCount();
+        writer.Write(scriptSigFinalBytes);
+        BitcoinUtils.WriteUInt32LE(writer, txInSequence);
+        WriteOutputs(writer);
+        BitcoinUtils.WriteUInt32LE(writer, txLockTime);
 
-            // signature script final part
-            stream.Write(scriptSigFinalBytes);
-
-            // tx in sequence
-            bs.ReadWrite(ref txInSequence);
-
-            // serialize output transaction
-            var txOutBytes = SerializeOutputTransaction(txOut);
-            stream.Write(txOutBytes);
-
-            // misc
-            bs.ReadWrite(ref txLockTime);
-
-            // done
-            coinbaseFinal = stream.ToArray();
-            coinbaseFinalHex = coinbaseFinal.ToHexString();
-        }
+        coinbaseFinal = writer.WrittenSpan.ToArray();
+        coinbaseFinalHex = coinbaseFinal.ToHexString();
     }
 
-    protected virtual byte[] SerializeOutputTransaction(Transaction tx)
+    protected virtual void WriteOutputs(IBufferWriter<byte> writer)
     {
         var withDefaultWitnessCommitment = !string.IsNullOrEmpty(BlockTemplate.DefaultWitnessCommitment);
+        ulong outputCount = withDefaultWitnessCommitment ? 2u : 1u;
 
-        var outputCount = (uint) tx.Outputs.Count;
+        BitcoinUtils.WriteVarInt(writer, outputCount);
+
         if(withDefaultWitnessCommitment)
-            outputCount++;
-
-        using(var stream = new MemoryStream())
         {
-            var bs = new BitcoinStream(stream, true);
-
-            // write output count
-            bs.ReadWriteAsVarInt(ref outputCount);
-
-            long amount;
-            byte[] raw;
-            uint rawLength;
-
-            // serialize witness (segwit)
-            if(withDefaultWitnessCommitment)
-            {
-                amount = 0;
-                raw = BlockTemplate.DefaultWitnessCommitment.HexToByteArray();
-                rawLength = (uint) raw.Length;
-
-                bs.ReadWrite(ref amount);
-                bs.ReadWriteAsVarInt(ref rawLength);
-                stream.Write(raw);
-            }
-
-            // serialize outputs
-            foreach(var output in tx.Outputs)
-            {
-                amount = output.Value.Satoshi;
-                var outScript = output.ScriptPubKey;
-                raw = outScript.ToBytes(true);
-                rawLength = (uint) raw.Length;
-
-                bs.ReadWrite(ref amount);
-                bs.ReadWriteAsVarInt(ref rawLength);
-                stream.Write(raw);
-            }
-
-            return stream.ToArray();
+            var raw = Convert.FromHexString(BlockTemplate.DefaultWitnessCommitment!);
+            BitcoinUtils.WriteInt64LE(writer, 0);
+            BitcoinUtils.WriteVarInt(writer, (ulong) raw.Length);
+            writer.Write(raw);
         }
+
+        BitcoinUtils.WriteInt64LE(writer, rewardToPoolSatoshi);
+        BitcoinUtils.WriteVarInt(writer, (ulong) poolScriptPubKey.Length);
+        writer.Write(poolScriptPubKey);
     }
 
-    protected virtual Script GenerateScriptSigInitial()
+    protected virtual byte[] GenerateScriptSigInitial()
     {
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
+        var writer = new ArrayBufferWriter<byte>(32);
 
-        // script ops
-        var ops = new List<Op>
-        {
-            // push block height
-            Op.GetPushOp(BlockTemplate.Height),
+        BitcoinUtils.WriteScriptPushInt(writer, BlockTemplate.Height);
+        BitcoinUtils.WriteScriptPushInt(writer, now);
+        BitcoinUtils.WriteScriptPushInt(writer, 0);
 
-            // push timestamp
-            Op.GetPushOp(now),
-
-            // push placeholder
-            Op.GetPushOp(0)
-        };
-
-        return new Script(ops);
-    }
-
-    protected virtual Transaction CreateOutputTransaction()
-    {
-        rewardToPool = new Money(BlockTemplate.CoinbaseValue, MoneyUnit.Satoshi);
-        var tx = Transaction.Create(network);
-
-        tx.Outputs.Add(rewardToPool, poolAddressDestination);
-
-        return tx;
+        return writer.WrittenSpan.ToArray();
     }
 
     protected bool RegisterSubmit(string extraNonce1, string extraNonce2, string nTime, string nonce)
@@ -215,31 +143,22 @@ public class BitcoinJob
         return submissions.TryAdd(key, true);
     }
 
-    protected byte[] SerializeHeader(Span<byte> coinbaseHash, uint nTime, uint nonce, uint? versionMask, uint? versionBits)
+    protected void SerializeHeader(ReadOnlySpan<byte> coinbaseHash, uint nTime, uint nonce, uint? versionMask, uint? versionBits, Span<byte> destination)
     {
-        // build merkle-root
         var merkleRoot = mt.WithFirst(coinbaseHash.ToArray());
 
-        // Build version
         var version = BlockTemplate.Version;
 
         // Overt-ASIC boost
         if(versionMask.HasValue && versionBits.HasValue)
             version = (version & ~versionMask.Value) | (versionBits.Value & versionMask.Value);
 
-#pragma warning disable 618
-        var blockHeader = new BlockHeader
-#pragma warning restore 618
-        {
-            Version = unchecked((int) version),
-            Bits = new Target(Encoders.Hex.DecodeData(BlockTemplate.Bits)),
-            HashPrevBlock = uint256.Parse(BlockTemplate.PreviousBlockhash),
-            HashMerkleRoot = new uint256(merkleRoot),
-            BlockTime = DateTimeOffset.FromUnixTimeSeconds(nTime),
-            Nonce = nonce
-        };
-
-        return blockHeader.ToBytes();
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[0..4], version);
+        previousBlockHashInternal.CopyTo(destination[4..36]);
+        merkleRoot.CopyTo(destination[36..68]);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[68..72], nTime);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[72..76], bitsCompact);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[76..80], nonce);
     }
 
     protected virtual (Share Share, string? BlockHex) ProcessShareInternal(
@@ -254,10 +173,10 @@ public class BitcoinJob
         Sha256D.Digest(coinbase, coinbaseHash);
 
         // hash block-header
-        var headerBytes = SerializeHeader(coinbaseHash, nTime, nonce, context.VersionRollingMask, versionBits);
+        Span<byte> headerBytes = stackalloc byte[80];
+        SerializeHeader(coinbaseHash, nTime, nonce, context.VersionRollingMask, versionBits, headerBytes);
         Span<byte> headerHash = stackalloc byte[32];
         Sha256D.Digest(headerBytes, headerHash);
-        var headerValue = new uint256(headerHash);
 
         // calc share-diff
         var shareDiff = (double) new BigRational(BitcoinConstants.Diff1, headerHash.ToBigInteger()) * BitcoinConstants.ShareMultiplier;
@@ -265,7 +184,7 @@ public class BitcoinJob
         var ratio = shareDiff / stratumDifficulty;
 
         // check if the share meets the much harder block difficulty (block candidate)
-        var isBlockCandidate = headerValue <= blockTargetValue;
+        var isBlockCandidate = BitcoinUtils.IsLessThanOrEqual256(headerHash, blockTargetBytes);
 
         // test if share meets at least workers current difficulty
         if(!isBlockCandidate && ratio < 0.99)
@@ -315,48 +234,32 @@ public class BitcoinJob
         var extraNonce1Bytes = extraNonce1.HexToByteArray();
         var extraNonce2Bytes = extraNonce2.HexToByteArray();
 
-        using(var stream = new MemoryStream())
-        {
-            stream.Write(coinbaseInitial);
-            stream.Write(extraNonce1Bytes);
-            stream.Write(extraNonce2Bytes);
-            stream.Write(coinbaseFinal);
+        var totalLength = coinbaseInitial.Length + extraNonce1Bytes.Length + extraNonce2Bytes.Length + coinbaseFinal.Length;
+        var result = new byte[totalLength];
+        var span = result.AsSpan();
 
-            return stream.ToArray();
-        }
+        coinbaseInitial.CopyTo(span);
+        span = span[coinbaseInitial.Length..];
+        extraNonce1Bytes.CopyTo(span);
+        span = span[extraNonce1Bytes.Length..];
+        extraNonce2Bytes.CopyTo(span);
+        span = span[extraNonce2Bytes.Length..];
+        coinbaseFinal.CopyTo(span);
+
+        return result;
     }
 
-    protected virtual byte[] SerializeBlock(byte[] header, byte[] coinbase)
+    protected virtual byte[] SerializeBlock(ReadOnlySpan<byte> header, ReadOnlySpan<byte> coinbase)
     {
-        var rawTransactionBuffer = BuildRawTransactionBuffer();
-        var transactionCount = (uint) BlockTemplate.Transactions.Length + 1; // +1 for prepended coinbase tx
+        var writer = new ArrayBufferWriter<byte>(header.Length + 9 + coinbase.Length);
+        writer.Write(header);
+        BitcoinUtils.WriteVarInt(writer, (ulong) BlockTemplate.Transactions.Length + 1);
+        writer.Write(coinbase);
 
-        using(var stream = new MemoryStream())
-        {
-            var bs = new BitcoinStream(stream, true);
+        foreach(var tx in BlockTemplate.Transactions)
+            writer.Write(Convert.FromHexString(tx.Data));
 
-            stream.Write(header);
-            bs.ReadWriteAsVarInt(ref transactionCount);
-
-            stream.Write(coinbase);
-            stream.Write(rawTransactionBuffer);
-
-            return stream.ToArray();
-        }
-    }
-
-    protected virtual byte[] BuildRawTransactionBuffer()
-    {
-        using(var stream = new MemoryStream())
-        {
-            foreach(var tx in BlockTemplate.Transactions)
-            {
-                var txRaw = tx.Data.HexToByteArray();
-                stream.Write(txRaw);
-            }
-
-            return stream.ToArray();
-        }
+        return writer.WrittenSpan.ToArray();
     }
 
     #region API-Surface
@@ -368,38 +271,47 @@ public class BitcoinJob
 
     public void Init(BlockTemplate blockTemplate, string jobId,
         PoolConfig pc, ClusterConfig cc, TimeProvider clock,
-        IDestination poolAddressDestination, Network network)
+        byte[] poolScriptPubKey)
     {
         Contract.RequiresNonNull(blockTemplate);
         Contract.RequiresNonNull(pc);
         Contract.RequiresNonNull(cc);
         Contract.RequiresNonNull(clock);
-        Contract.RequiresNonNull(poolAddressDestination);
+        Contract.RequiresNonNull(poolScriptPubKey);
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(jobId));
 
         txVersion = BitcoinConstants.CoinbaseTxVersion;
-        this.network = network;
         this.clock = clock;
-        this.poolAddressDestination = poolAddressDestination;
+        this.poolScriptPubKey = poolScriptPubKey;
         BlockTemplate = blockTemplate;
         JobId = jobId;
 
         var coinbaseString = !string.IsNullOrEmpty(cc.PaymentProcessing?.CoinbaseString) ?
             cc.PaymentProcessing?.CoinbaseString.Trim() : "Miningcore";
 
-        scriptSigFinalBytes = new Script(Op.GetPushOp(Encoding.UTF8.GetBytes(coinbaseString))).ToBytes();
+        var coinbaseWriter = new ArrayBufferWriter<byte>(coinbaseString.Length + 5);
+        BitcoinUtils.WriteScriptPushData(coinbaseWriter, Encoding.UTF8.GetBytes(coinbaseString));
+        scriptSigFinalBytes = coinbaseWriter.WrittenSpan.ToArray();
 
-        Difficulty = new Target(System.Numerics.BigInteger.Parse(BlockTemplate.Target, NumberStyles.HexNumber)).Difficulty;
-
-        extraNoncePlaceHolderLength = BitcoinConstants.ExtranoncePlaceHolderLength;
+        bitsCompact = uint.Parse(BlockTemplate.Bits, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
         if(!string.IsNullOrEmpty(BlockTemplate.Target))
-            blockTargetValue = new uint256(BlockTemplate.Target);
+        {
+            var target = BitcoinUtils.ParseUnsignedBigEndianHex(BlockTemplate.Target);
+            Difficulty = BitcoinUtils.TargetToDifficulty(target);
+            blockTargetBytes = BitcoinUtils.HexTargetToLittleEndianBytes32(BlockTemplate.Target);
+        }
         else
         {
-            var tmp = new Target(BlockTemplate.Bits.HexToByteArray());
-            blockTargetValue = tmp.ToUInt256();
+            var target = BitcoinUtils.CompactBitsToTarget(bitsCompact);
+            Difficulty = BitcoinUtils.TargetToDifficulty(target);
+            blockTargetBytes = BitcoinUtils.TargetToLittleEndianBytes32(target);
         }
+
+        previousBlockHashInternal = Convert.FromHexString(BlockTemplate.PreviousBlockhash);
+        Array.Reverse(previousBlockHashInternal);
+
+        extraNoncePlaceHolderLength = BitcoinConstants.ExtranoncePlaceHolderLength;
 
         previousBlockHashReversedHex = BlockTemplate.PreviousBlockhash
             .HexToByteArray()

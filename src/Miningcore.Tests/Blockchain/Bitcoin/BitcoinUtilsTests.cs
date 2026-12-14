@@ -1,0 +1,88 @@
+using System;
+using System.Buffers;
+using System.Numerics;
+using Miningcore.Blockchain.Bitcoin;
+using Miningcore.Extensions;
+using Xunit;
+
+namespace Miningcore.Tests.Blockchain.Bitcoin;
+
+public class BitcoinUtilsTests : TestBase
+{
+    [Theory]
+    [InlineData("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", BitcoinNetwork.Main, "76a91462e907b15cbf27d5425399ebf6f0fb50ebb88f1888ac")]
+    [InlineData("3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", BitcoinNetwork.Main, "a914b472a266d0bd89c13706a4132ccfb16f7c3b9fcb87")]
+    [InlineData("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", BitcoinNetwork.Main, "0014751e76e8199196d454941c45d1b3a323f1433bd6")]
+    [InlineData("BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4", BitcoinNetwork.Main, "0014751e76e8199196d454941c45d1b3a323f1433bd6")]
+    [InlineData("bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3", BitcoinNetwork.Main, "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262")]
+    [InlineData("bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0", BitcoinNetwork.Main, "512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")]
+    [InlineData("tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", BitcoinNetwork.Test, "0014751e76e8199196d454941c45d1b3a323f1433bd6")]
+    public void AddressToScriptPubKey_Decodes_Valid_Addresses(string address, BitcoinNetwork network, string expectedHex)
+    {
+        var scriptPubKey = BitcoinUtils.AddressToScriptPubKey(address, network);
+        Assert.Equal(expectedHex, scriptPubKey.ToHexString());
+    }
+
+    [Theory]
+    [InlineData("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb", BitcoinNetwork.Main)] // bad Base58Check checksum
+    [InlineData("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", BitcoinNetwork.Test)] // mainnet address on testnet
+    [InlineData("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5", BitcoinNetwork.Main)] // bad Bech32 checksum
+    [InlineData("Bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", BitcoinNetwork.Main)] // mixed case Bech32
+    [InlineData("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", BitcoinNetwork.Test)] // wrong HRP for network
+    [InlineData("bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj1", BitcoinNetwork.Main)] // bad Bech32m checksum
+    public void AddressToScriptPubKey_Rejects_Invalid_Addresses(string address, BitcoinNetwork network)
+    {
+        Assert.ThrowsAny<Exception>(() => BitcoinUtils.AddressToScriptPubKey(address, network));
+    }
+
+    [Theory]
+    [InlineData("main", BitcoinNetwork.Main)]
+    [InlineData("test", BitcoinNetwork.Test)]
+    [InlineData("testnet4", BitcoinNetwork.Test)]
+    [InlineData("regtest", BitcoinNetwork.RegTest)]
+    [InlineData("signet", BitcoinNetwork.Signet)]
+    public void ParseNetwork_Maps_Chain_Names(string chain, BitcoinNetwork expected)
+    {
+        Assert.Equal(expected, BitcoinUtils.ParseNetwork(chain));
+    }
+
+    [Fact]
+    public void WriteVarInt_And_WriteScriptPushInt_Encode_Consensus_Bytes()
+    {
+        var writer = new ArrayBufferWriter<byte>();
+        BitcoinUtils.WriteVarInt(writer, 0xfcu);
+        BitcoinUtils.WriteVarInt(writer, 0xfdu);
+        BitcoinUtils.WriteVarInt(writer, 0x1234u);
+        BitcoinUtils.WriteVarInt(writer, 0x10000u);
+        Assert.Equal("fcfdfd00fd3412fe00000100", Convert.ToHexStringLower(writer.WrittenSpan));
+
+        writer.ResetWrittenCount();
+        BitcoinUtils.WriteScriptPushInt(writer, 0);
+        BitcoinUtils.WriteScriptPushInt(writer, 1);
+        BitcoinUtils.WriteScriptPushInt(writer, 16);
+        BitcoinUtils.WriteScriptPushInt(writer, 813750);
+        BitcoinUtils.WriteScriptPushInt(writer, 0x80); // needs sign-extension byte
+        Assert.Equal("00516003b66a0c028000", Convert.ToHexStringLower(writer.WrittenSpan));
+    }
+
+    [Fact]
+    public void Target_And_256Bit_Comparison_Match_Expected_Values()
+    {
+        var diff1Target = BitcoinUtils.CompactBitsToTarget(0x1d00ffffu);
+        Assert.Equal(BitcoinConstants.Diff1, diff1Target);
+        Assert.Equal(1.0d, BitcoinUtils.TargetToDifficulty(diff1Target), 6);
+
+        var targetHex = "0000ffff00000000000000000000000000000000000000000000000000000000";
+        var targetLe = BitcoinUtils.HexTargetToLittleEndianBytes32(targetHex);
+        var equalLe = (byte[]) targetLe.Clone();
+        var smallerLe = (byte[]) targetLe.Clone();
+        smallerLe[30] = 0x00;
+        smallerLe[29] = 0xfe;
+        var largerLe = (byte[]) targetLe.Clone();
+        largerLe[30] = 0x01;
+
+        Assert.True(BitcoinUtils.IsLessThanOrEqual256(targetLe, equalLe));
+        Assert.True(BitcoinUtils.IsLessThanOrEqual256(smallerLe, targetLe));
+        Assert.False(BitcoinUtils.IsLessThanOrEqual256(largerLe, targetLe));
+    }
+}

@@ -12,7 +12,6 @@ using Miningcore.Notifications;
 using Miningcore.Rpc;
 using Miningcore.Serialization;
 using Miningcore.Stratum;
-using NBitcoin;
 using Contract = Miningcore.Contracts.Contract;
 using static Miningcore.Util.ActionUtils;
 
@@ -70,8 +69,8 @@ public class BitcoinJobManager
     private DateTime? lastJobRebroadcast;
     private bool hasSubmitBlockMethod;
     private TimeSpan jobRebroadcastTimeout;
-    private Network network;
-    private IDestination poolAddressDestination;
+    private BitcoinNetwork network;
+    private byte[] poolScriptPubKey;
 
     protected record SubmitResult(bool Accepted, string CoinbaseTx);
 
@@ -143,7 +142,7 @@ public class BitcoinJobManager
                 job = new BitcoinJob();
 
                 job.Init(blockTemplate, NextJobId(),
-                    poolConfig, clusterConfig, clock, poolAddressDestination, network);
+                    poolConfig, clusterConfig, clock, poolScriptPubKey);
 
                 lock(jobLock)
                 {
@@ -517,7 +516,7 @@ public class BitcoinJobManager
         var blockchainInfoResponse = responses[2].Response?.Deserialize<BlockchainInfo>(serializerOptions);
         var addressInfoResponse = responses[3].Error == null ? responses[3].Response?.Deserialize<AddressInfo>(serializerOptions) : null;
 
-        network = Network.GetNetwork(blockchainInfoResponse!.Chain.ToLower());
+        network = BitcoinUtils.ParseNetwork(blockchainInfoResponse!.Chain);
 
         if(validateAddressResponse is not { IsValid: true })
             throw new PoolStartupException($"Daemon reports pool-address '{poolConfig.Address}' as invalid", poolConfig.Id);
@@ -525,7 +524,7 @@ public class BitcoinJobManager
         if(poolConfig.AddressType != BitcoinAddressType.Legacy)
             logger.LogInformation("Interpreting pool address {Address} as type {AddressType}", poolConfig.Address, poolConfig.AddressType);
 
-        poolAddressDestination = AddressToDestination(poolConfig.Address, poolConfig.AddressType);
+        poolScriptPubKey = BitcoinUtils.AddressToScriptPubKey(poolConfig.Address, network);
 
         if(clusterConfig.PaymentProcessing?.Enabled == true && poolConfig.PaymentProcessing?.Enabled == true)
         {
@@ -533,7 +532,7 @@ public class BitcoinJobManager
                 logger.LogWarning("Daemon does not own pool-address '{Address}'", poolConfig.Address);
         }
 
-        BlockchainStats.NetworkType = network.Name;
+        BlockchainStats.NetworkType = network.ToString();
 
         if(submitBlockResponse.Error?.Message?.ToLower() == "method not found")
             hasSubmitBlockMethod = false;
@@ -552,18 +551,9 @@ public class BitcoinJobManager
         _ = RunJobUpdatesAsync(ct);
     }
 
-    private IDestination AddressToDestination(string address, BitcoinAddressType addressType)
-    {
-        return addressType switch
-        {
-            BitcoinAddressType.BechSegwit => BitcoinUtils.BechSegwitAddressToDestination(address, network),
-            _ => BitcoinUtils.AddressToDestination(address, network)
-        };
-    }
-
     #region API-Surface
 
-    public Network Network => network;
+    public BitcoinNetwork Network => network;
     public ChannelReader<object> Jobs => jobChannel.Reader;
     public BlockchainStats BlockchainStats { get; } = new();
     public double ShareMultiplier => BitcoinConstants.ShareMultiplier;

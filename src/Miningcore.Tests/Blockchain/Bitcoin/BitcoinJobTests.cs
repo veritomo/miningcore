@@ -5,7 +5,6 @@ using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Stratum;
 using Miningcore.Tests.Util;
-using NBitcoin;
 using Xunit;
 #pragma warning disable 8974
 
@@ -95,8 +94,7 @@ public class BitcoinJobTests : TestBase
 
         var blockTemplate = JsonSerializer.Deserialize<Miningcore.Blockchain.Bitcoin.DaemonResponses.BlockTemplate>("{\"version\":536870912,\"previousBlockhash\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609\",\"coinbaseValue\":625000000,\"target\":\"0000ffff00000000000000000000000000000000000000000000000000000000\",\"nonceRange\":\"00000000ffffffff\",\"curTime\":1665423220,\"bits\":\"1f00ffff\",\"height\":813750,\"transactions\":[],\"coinbaseAux\":{\"flags\":null},\"default_witness_commitment\":null,\"capabilities\":[\"proposal\"],\"rules\":[\"csv\",\"segwit\"],\"vbavailable\":{},\"vbrequired\":0,\"longpollid\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609814670\",\"mintime\":1665422408,\"mutable\":[\"time\",\"transactions\",\"prevblock\"],\"sigoplimit\":80000,\"sizelimit\":4000000}", jsonSerializerOptions);
         var clock = MockMasterClock.FromTicks(638010200200475015);
-        var poolAddressDestination = BitcoinUtils.AddressToDestination("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", Network.Main);
-        var network = Network.Main;
+        var poolScriptPubKey = BitcoinUtils.AddressToScriptPubKey("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", BitcoinNetwork.Main);
 
         var context = new BitcoinWorkerContext
         {
@@ -109,7 +107,7 @@ public class BitcoinJobTests : TestBase
         var worker = new StratumConnection(NullLogger.Instance, clock, "1", false);
         worker.SetContext(context);
 
-        job.Init(blockTemplate, "1", pc, new ClusterConfig(), clock, poolAddressDestination, network);
+        job.Init(blockTemplate, "1", pc, new ClusterConfig(), clock, poolScriptPubKey);
 
         return (job, worker);
     }

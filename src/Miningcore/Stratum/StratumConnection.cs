@@ -324,7 +324,7 @@ public class StratumConnection
 
         using(var writer = new Utf8JsonWriter(sendBuffer))
         {
-            JsonSerializer.Serialize(writer, msg, msg.GetType(), MiningcoreJson.Options);
+            JsonSerializer.Serialize(writer, msg, MiningcoreJson.GetTypeInfo(msg.GetType()));
         }
 
         if(logger.IsEnabled(LogLevel.Debug))

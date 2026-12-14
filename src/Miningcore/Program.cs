@@ -354,7 +354,7 @@ public class Program : BackgroundService
     {
         Console.WriteLine("\nCurrent configuration as parsed from config file:");
 
-        Console.WriteLine(JsonSerializer.Serialize(config, MiningcoreJson.IndentedOptions));
+        Console.WriteLine(JsonSerializer.Serialize(config, MiningcoreIndentedJsonContext.Default.ClusterConfig));
     }
 
     private static CliOptions ParseCommandLine(string[] args)
@@ -427,7 +427,7 @@ public class Program : BackgroundService
             Console.WriteLine($"Using configuration file '{file}'");
 
             using var stream = File.OpenRead(file);
-            return JsonSerializer.Deserialize<ClusterConfig>(stream, MiningcoreJson.Options)!;
+            return JsonSerializer.Deserialize(stream, MiningcoreJsonContext.Default.ClusterConfig)!;
         }
 
         catch(JsonException ex)

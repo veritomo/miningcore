@@ -59,7 +59,7 @@ public class JsonRpcResponse<T>
     public TParam? ResultAs<TParam>() where TParam : class
     {
         if(Result is JsonElement element)
-            return element.Deserialize<TParam>(MiningcoreJson.Options);
+            return element.Deserialize(MiningcoreJson.GetTypeInfo<TParam>());
 
         return (TParam?) Result;
     }

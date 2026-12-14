@@ -73,16 +73,15 @@ public class BitcoinJobManager
     private byte[] poolScriptPubKey;
 
     protected record SubmitResult(bool Accepted, string CoinbaseTx);
+    public sealed record GbtRulesRequest(string[] Rules);
+    public sealed record GbtSubmitRequest(string Mode, string Data);
 
     private static object[] GetBlockTemplateParams()
     {
-        return new object[]
-        {
-            new
-            {
-                rules = new[] { "segwit" },
-            }
-        };
+        return
+        [
+            new GbtRulesRequest(["segwit"])
+        ];
     }
 
     private string NextJobId()
@@ -106,7 +105,7 @@ public class BitcoinJobManager
 
     private RpcResponse<BlockTemplate> GetBlockTemplateFromJson(string json)
     {
-        var result = JsonSerializer.Deserialize<JsonRpcResponse>(json, serializerOptions);
+        var result = JsonSerializer.Deserialize(json, MiningcoreJsonContext.Default.JsonRpcResponse);
 
         return new RpcResponse<BlockTemplate>(result!.ResultAs<BlockTemplate>()!);
     }
@@ -372,8 +371,8 @@ public class BitcoinJobManager
                     logger.LogWarning("Error(s) refreshing network stats: {Errors}", string.Join(", ", errors.Select(y => y.Error.Message)));
             }
 
-            var miningInfoResponse = results[0].Response!.Value.Deserialize<MiningInfo>(serializerOptions)!;
-            var networkInfoResponse = results[1].Response!.Value.Deserialize<NetworkInfo>(serializerOptions)!;
+            var miningInfoResponse = results[0].Response!.Value.Deserialize(MiningcoreJsonContext.Default.MiningInfo)!;
+            var networkInfoResponse = results[1].Response!.Value.Deserialize(MiningcoreJsonContext.Default.NetworkInfo)!;
 
             BlockchainStats.NetworkHashrate = miningInfoResponse.NetworkHashps;
             BlockchainStats.ConnectedPeers = networkInfoResponse.Connections;
@@ -389,7 +388,7 @@ public class BitcoinJobManager
     {
         var submitBlockRequest = hasSubmitBlockMethod
             ? new RpcRequest(BitcoinCommands.SubmitBlock, new[] { blockHex })
-            : new RpcRequest(BitcoinCommands.GetBlockTemplate, new { mode = "submit", data = blockHex });
+            : new RpcRequest(BitcoinCommands.GetBlockTemplate, new GbtSubmitRequest("submit", blockHex));
 
         var batch = new[]
         {
@@ -411,7 +410,7 @@ public class BitcoinJobManager
         }
 
         var acceptResult = results[1];
-        var block = acceptResult.Response?.Deserialize<DaemonResponses.Block>(serializerOptions);
+        var block = acceptResult.Response?.Deserialize(MiningcoreJsonContext.Default.DaemonBlock);
         var accepted = acceptResult.Error == null && block?.Hash == share.BlockHash;
 
         if(!accepted)
@@ -511,10 +510,10 @@ public class BitcoinJobManager
                 throw new PoolStartupException($"Init RPC failed: {string.Join(", ", errors.Select(y => y.Error.Message))}", poolConfig.Id);
         }
 
-        var validateAddressResponse = responses[0].Error == null ? responses[0].Response?.Deserialize<ValidateAddressResponse>(serializerOptions) : null;
+        var validateAddressResponse = responses[0].Error == null ? responses[0].Response?.Deserialize(MiningcoreJsonContext.Default.ValidateAddressResponse) : null;
         var submitBlockResponse = responses[1];
-        var blockchainInfoResponse = responses[2].Response?.Deserialize<BlockchainInfo>(serializerOptions);
-        var addressInfoResponse = responses[3].Error == null ? responses[3].Response?.Deserialize<AddressInfo>(serializerOptions) : null;
+        var blockchainInfoResponse = responses[2].Response?.Deserialize(MiningcoreJsonContext.Default.BlockchainInfo);
+        var addressInfoResponse = responses[3].Error == null ? responses[3].Response?.Deserialize(MiningcoreJsonContext.Default.AddressInfo) : null;
 
         network = BitcoinUtils.ParseNetwork(blockchainInfoResponse!.Chain);
 

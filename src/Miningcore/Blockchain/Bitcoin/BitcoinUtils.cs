@@ -1,37 +1,489 @@
-using System.Diagnostics;
-using NBitcoin;
-using NBitcoin.DataEncoders;
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Numerics;
+using System.Security.Cryptography;
+using Miningcore.Util;
 
 namespace Miningcore.Blockchain.Bitcoin;
 
+public enum BitcoinNetwork
+{
+    Main,
+    Test,
+    RegTest,
+    Signet
+}
+
 public static class BitcoinUtils
 {
-    /// <summary>
-    /// Bitcoin addresses are implemented using the Base58Check encoding of the hash of either:
-    /// Pay-to-script-hash(p2sh): payload is: RIPEMD160(SHA256(redeemScript)) where redeemScript is a
-    /// script the wallet knows how to spend; version byte = 0x05 (these addresses begin with the digit '3')
-    /// Pay-to-pubkey-hash(p2pkh): payload is RIPEMD160(SHA256(ECDSA_publicKey)) where
-    /// ECDSA_publicKey is a public key the wallet knows the private key for; version byte = 0x00
-    /// (these addresses begin with the digit '1')
-    /// The resulting hash in both of these cases is always exactly 20 bytes.
-    /// </summary>
-    public static IDestination AddressToDestination(string address, Network expectedNetwork)
-    {
-        var decoded = Encoders.Base58Check.DecodeData(address);
-        var networkVersionBytes = expectedNetwork.GetVersionBytes(Base58Type.PUBKEY_ADDRESS, true);
-        decoded = decoded.Skip(networkVersionBytes.Length).ToArray();
-        var result = new KeyId(decoded);
+    private const string Base58Alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    private const string Bech32Charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    private const uint Bech32Const = 1u;
+    private const uint Bech32mConst = 0x2bc830a3u;
+    private static readonly uint[] Bech32Generator = [0x3b6a57b2u, 0x26508e6du, 0x1ea119fau, 0x3d4233ddu, 0x2a1462b3u];
 
+    public static BitcoinNetwork ParseNetwork(string chain)
+    {
+        if(string.IsNullOrWhiteSpace(chain))
+            throw new ArgumentException("Chain name must not be empty", nameof(chain));
+
+        return chain.Trim().ToLowerInvariant() switch
+        {
+            "main" or "mainnet" => BitcoinNetwork.Main,
+            "test" or "testnet" or "testnet3" or "testnet4" => BitcoinNetwork.Test,
+            "regtest" => BitcoinNetwork.RegTest,
+            "signet" => BitcoinNetwork.Signet,
+            _ => throw new ArgumentException($"Unsupported Bitcoin network chain '{chain}'", nameof(chain))
+        };
+    }
+
+    /// <summary>
+    /// Converts a Bitcoin address (P2PKH Base58Check, P2SH Base58Check, SegWit v0 Bech32, or Taproot/witness v1+ Bech32m)
+    /// into its consensus scriptPubKey bytes for the specified network.
+    /// </summary>
+    public static byte[] AddressToScriptPubKey(string address, BitcoinNetwork network)
+    {
+        if(string.IsNullOrWhiteSpace(address))
+            throw new ArgumentException("Bitcoin address must not be empty", nameof(address));
+
+        var expectedHrp = network switch
+        {
+            BitcoinNetwork.Main => "bc",
+            BitcoinNetwork.Test or BitcoinNetwork.Signet => "tb",
+            BitcoinNetwork.RegTest => "bcrt",
+            _ => throw new ArgumentOutOfRangeException(nameof(network))
+        };
+
+        var sepIndex = address.LastIndexOf('1');
+        if(sepIndex > 0 && address[..sepIndex].Equals(expectedHrp, StringComparison.OrdinalIgnoreCase))
+            return DecodeSegwitAddressToScriptPubKey(address, expectedHrp);
+
+        return DecodeBase58AddressToScriptPubKey(address, network);
+    }
+
+    private static byte[] DecodeBase58AddressToScriptPubKey(string address, BitcoinNetwork network)
+    {
+        var payload = DecodeBase58Check(address);
+        if(payload.Length != 21)
+            throw new FormatException($"Invalid Base58Check payload length {payload.Length} for address '{address}'");
+
+        var version = payload[0];
+        var hash = payload.AsSpan(1, 20);
+
+        byte p2pkhVersion = network == BitcoinNetwork.Main ? (byte) 0x00 : (byte) 0x6f;
+        byte p2shVersion = network == BitcoinNetwork.Main ? (byte) 0x05 : (byte) 0xc4;
+
+        if(version == p2pkhVersion)
+        {
+            // OP_DUP OP_HASH160 <20> <hash20> OP_EQUALVERIFY OP_CHECKSIG
+            var script = new byte[25];
+            script[0] = 0x76;
+            script[1] = 0xa9;
+            script[2] = 0x14;
+            hash.CopyTo(script.AsSpan(3, 20));
+            script[23] = 0x88;
+            script[24] = 0xac;
+            return script;
+        }
+
+        if(version == p2shVersion)
+        {
+            // OP_HASH160 <20> <hash20> OP_EQUAL
+            var script = new byte[23];
+            script[0] = 0xa9;
+            script[1] = 0x14;
+            hash.CopyTo(script.AsSpan(2, 20));
+            script[22] = 0x87;
+            return script;
+        }
+
+        throw new FormatException($"Address version byte 0x{version:x2} does not match network {network}");
+    }
+
+    private static byte[] DecodeBase58Check(string input)
+    {
+        var value = BigInteger.Zero;
+        foreach(var c in input)
+        {
+            var digit = Base58Alphabet.IndexOf(c);
+            if(digit < 0)
+                throw new FormatException($"Invalid Base58 character '{c}'");
+
+            value = value * 58 + digit;
+        }
+
+        var leadingZeros = 0;
+        while(leadingZeros < input.Length && input[leadingZeros] == '1')
+            leadingZeros++;
+
+        var raw = value.IsZero
+            ? Array.Empty<byte>()
+            : value.ToByteArray(isUnsigned: true, isBigEndian: true);
+
+        var totalLength = leadingZeros + raw.Length;
+        if(totalLength < 5)
+            throw new FormatException("Base58Check data too short");
+
+        var decoded = new byte[totalLength];
+        raw.CopyTo(decoded, leadingZeros);
+
+        var dataLen = decoded.Length - 4;
+        Span<byte> hash1 = stackalloc byte[32];
+        Span<byte> hash2 = stackalloc byte[32];
+        SHA256.HashData(decoded.AsSpan(0, dataLen), hash1);
+        SHA256.HashData(hash1, hash2);
+
+        if(!hash2[..4].SequenceEqual(decoded.AsSpan(dataLen, 4)))
+            throw new FormatException("Invalid Base58Check checksum");
+
+        return decoded[..dataLen];
+    }
+
+    private static byte[] DecodeSegwitAddressToScriptPubKey(string address, string expectedHrp)
+    {
+        if(address.Length is < 8 or > 90)
+            throw new FormatException("Invalid Bech32/Bech32m address length");
+
+        bool hasLower = false, hasUpper = false;
+        foreach(var c in address)
+        {
+            if(c is < (char) 33 or > (char) 126)
+                throw new FormatException("Invalid character in Bech32 address");
+
+            if(c is >= 'a' and <= 'z')
+                hasLower = true;
+            else if(c is >= 'A' and <= 'Z')
+                hasUpper = true;
+        }
+
+        if(hasLower && hasUpper)
+            throw new FormatException("Mixed case is not allowed in Bech32/Bech32m addresses");
+
+        var lower = address.ToLowerInvariant();
+        var sep = lower.LastIndexOf('1');
+        if(sep < 1 || sep + 7 > lower.Length)
+            throw new FormatException("Invalid Bech32 separator position");
+
+        var hrp = lower[..sep];
+        if(!hrp.Equals(expectedHrp, StringComparison.Ordinal))
+            throw new FormatException($"Bech32 HRP '{hrp}' does not match expected '{expectedHrp}'");
+
+        var dataLen = lower.Length - sep - 1;
+        var data = new int[dataLen];
+        for(var i = 0; i < dataLen; i++)
+        {
+            var idx = Bech32Charset.IndexOf(lower[sep + 1 + i]);
+            if(idx < 0)
+                throw new FormatException($"Invalid Bech32 data character '{lower[sep + 1 + i]}'");
+
+            data[i] = idx;
+        }
+
+        var polymod = Bech32Polymod(hrp, data);
+        var witnessVersion = data[0];
+        if(witnessVersion > 16)
+            throw new FormatException($"Unsupported witness version {witnessVersion}");
+
+        var expectedConst = witnessVersion == 0 ? Bech32Const : Bech32mConst;
+        if(polymod != expectedConst)
+            throw new FormatException("Invalid Bech32/Bech32m checksum");
+
+        var program = ConvertBits(data.AsSpan(1, data.Length - 7), 5, 8, pad: false);
+        if(program.Length is < 2 or > 40)
+            throw new FormatException($"Invalid witness program length {program.Length}");
+
+        if(witnessVersion == 0 && program.Length != 20 && program.Length != 32)
+            throw new FormatException($"Invalid v0 witness program length {program.Length}");
+
+        var script = new byte[2 + program.Length];
+        script[0] = witnessVersion == 0 ? (byte) 0x00 : (byte) (0x50 + witnessVersion);
+        script[1] = (byte) program.Length;
+        program.CopyTo(script.AsSpan(2));
+        return script;
+    }
+
+    private static uint Bech32Polymod(string hrp, ReadOnlySpan<int> data)
+    {
+        uint chk = 1;
+        foreach(var c in hrp)
+            chk = Bech32PolymodStep(chk, (uint) (c >> 5));
+
+        chk = Bech32PolymodStep(chk, 0);
+
+        foreach(var c in hrp)
+            chk = Bech32PolymodStep(chk, (uint) (c & 31));
+
+        foreach(var v in data)
+            chk = Bech32PolymodStep(chk, (uint) v);
+
+        return chk;
+    }
+
+    private static uint Bech32PolymodStep(uint chk, uint value)
+    {
+        var top = chk >> 25;
+        chk = ((chk & 0x1ffffffu) << 5) ^ value;
+        for(var i = 0; i < 5; i++)
+        {
+            if(((top >> i) & 1) != 0)
+                chk ^= Bech32Generator[i];
+        }
+
+        return chk;
+    }
+
+    private static byte[] ConvertBits(ReadOnlySpan<int> data, int fromBits, int toBits, bool pad)
+    {
+        var acc = 0;
+        var bits = 0;
+        var maxV = (1 << toBits) - 1;
+        var maxAcc = (1 << (fromBits + toBits - 1)) - 1;
+        var result = new List<byte>((data.Length * fromBits + toBits - 1) / toBits);
+
+        foreach(var value in data)
+        {
+            acc = ((acc << fromBits) | value) & maxAcc;
+            bits += fromBits;
+            while(bits >= toBits)
+            {
+                bits -= toBits;
+                result.Add((byte) ((acc >> bits) & maxV));
+            }
+        }
+
+        if(pad)
+        {
+            if(bits > 0)
+                result.Add((byte) ((acc << (toBits - bits)) & maxV));
+        }
+        else if(bits >= fromBits || ((acc << (toBits - bits)) & maxV) != 0)
+        {
+            throw new FormatException("Invalid Bech32 padding bits");
+        }
+
+        return result.ToArray();
+    }
+
+    public static void WriteVarInt(IBufferWriter<byte> writer, ulong value)
+    {
+        if(value < 0xfd)
+        {
+            var span = writer.GetSpan(1);
+            span[0] = (byte) value;
+            writer.Advance(1);
+        }
+        else if(value <= 0xffff)
+        {
+            var span = writer.GetSpan(3);
+            span[0] = 0xfd;
+            BinaryPrimitives.WriteUInt16LittleEndian(span[1..], (ushort) value);
+            writer.Advance(3);
+        }
+        else if(value <= 0xffffffff)
+        {
+            var span = writer.GetSpan(5);
+            span[0] = 0xfe;
+            BinaryPrimitives.WriteUInt32LittleEndian(span[1..], (uint) value);
+            writer.Advance(5);
+        }
+        else
+        {
+            var span = writer.GetSpan(9);
+            span[0] = 0xff;
+            BinaryPrimitives.WriteUInt64LittleEndian(span[1..], value);
+            writer.Advance(9);
+        }
+    }
+
+    public static void WriteUInt32LE(IBufferWriter<byte> writer, uint value)
+    {
+        var span = writer.GetSpan(4);
+        BinaryPrimitives.WriteUInt32LittleEndian(span, value);
+        writer.Advance(4);
+    }
+
+    public static void WriteInt64LE(IBufferWriter<byte> writer, long value)
+    {
+        var span = writer.GetSpan(8);
+        BinaryPrimitives.WriteInt64LittleEndian(span, value);
+        writer.Advance(8);
+    }
+
+    public static void WriteScriptPushInt(IBufferWriter<byte> writer, long value)
+    {
+        if(value == 0)
+        {
+            var s = writer.GetSpan(1);
+            s[0] = 0x00;
+            writer.Advance(1);
+            return;
+        }
+
+        if(value == -1)
+        {
+            var s = writer.GetSpan(1);
+            s[0] = 0x4f;
+            writer.Advance(1);
+            return;
+        }
+
+        if(value is >= 1 and <= 16)
+        {
+            var s = writer.GetSpan(1);
+            s[0] = (byte) (0x50 + value);
+            writer.Advance(1);
+            return;
+        }
+
+        Span<byte> buf = stackalloc byte[9];
+        var negative = value < 0;
+        var absValue = negative ? unchecked((ulong) -value) : (ulong) value;
+
+        var len = 0;
+        while(absValue > 0)
+        {
+            buf[len++] = (byte) (absValue & 0xff);
+            absValue >>= 8;
+        }
+
+        if((buf[len - 1] & 0x80) != 0)
+            buf[len++] = negative ? (byte) 0x80 : (byte) 0x00;
+        else if(negative)
+            buf[len - 1] |= 0x80;
+
+        var outSpan = writer.GetSpan(1 + len);
+        outSpan[0] = (byte) len;
+        buf[..len].CopyTo(outSpan[1..]);
+        writer.Advance(1 + len);
+    }
+
+    public static void WriteScriptPushData(IBufferWriter<byte> writer, ReadOnlySpan<byte> data)
+    {
+        if(data.IsEmpty)
+        {
+            var s = writer.GetSpan(1);
+            s[0] = 0x00;
+            writer.Advance(1);
+            return;
+        }
+
+        if(data.Length == 1)
+        {
+            var b = data[0];
+            if(b is >= 1 and <= 16)
+            {
+                var s = writer.GetSpan(1);
+                s[0] = (byte) (0x50 + b);
+                writer.Advance(1);
+                return;
+            }
+
+            if(b == 0x81)
+            {
+                var s = writer.GetSpan(1);
+                s[0] = 0x4f;
+                writer.Advance(1);
+                return;
+            }
+        }
+
+        if(data.Length <= 0x4b)
+        {
+            var s = writer.GetSpan(1 + data.Length);
+            s[0] = (byte) data.Length;
+            data.CopyTo(s[1..]);
+            writer.Advance(1 + data.Length);
+        }
+        else if(data.Length <= 0xff)
+        {
+            var s = writer.GetSpan(2 + data.Length);
+            s[0] = 0x4c;
+            s[1] = (byte) data.Length;
+            data.CopyTo(s[2..]);
+            writer.Advance(2 + data.Length);
+        }
+        else if(data.Length <= 0xffff)
+        {
+            var s = writer.GetSpan(3 + data.Length);
+            s[0] = 0x4d;
+            BinaryPrimitives.WriteUInt16LittleEndian(s[1..], (ushort) data.Length);
+            data.CopyTo(s[3..]);
+            writer.Advance(3 + data.Length);
+        }
+        else
+        {
+            var s = writer.GetSpan(5 + data.Length);
+            s[0] = 0x4e;
+            BinaryPrimitives.WriteUInt32LittleEndian(s[1..], (uint) data.Length);
+            data.CopyTo(s[5..]);
+            writer.Advance(5 + data.Length);
+        }
+    }
+
+    public static BigInteger CompactBitsToTarget(uint compactBits)
+    {
+        var size = (int) (compactBits >> 24);
+        var word = compactBits & 0x007fffffu;
+
+        if((compactBits & 0x00800000u) != 0)
+            return BigInteger.Zero;
+
+        return size <= 3
+            ? new BigInteger(word >> (8 * (3 - size)))
+            : new BigInteger(word) << (8 * (size - 3));
+    }
+
+    public static byte[] TargetToLittleEndianBytes32(BigInteger target)
+    {
+        if(target.Sign < 0)
+            throw new ArgumentOutOfRangeException(nameof(target));
+
+        var raw = target.ToByteArray(isUnsigned: true, isBigEndian: false);
+        if(raw.Length > 32)
+            throw new ArgumentOutOfRangeException(nameof(target), "Target exceeds 256 bits");
+
+        var result = new byte[32];
+        raw.CopyTo(result, 0);
         return result;
     }
 
-    public static IDestination BechSegwitAddressToDestination(string address, Network expectedNetwork)
+    public static byte[] HexTargetToLittleEndianBytes32(string targetHex)
     {
-        var encoder = expectedNetwork.GetBech32Encoder(Bech32Type.WITNESS_PUBKEY_ADDRESS, true);
-        var decoded = encoder.Decode(address, out var witVersion);
-        var result = new WitKeyId(decoded);
+        var bytes = Convert.FromHexString(targetHex);
+        if(bytes.Length != 32)
+            throw new ArgumentException($"Expected 32-byte hex target, got {bytes.Length} bytes", nameof(targetHex));
 
-        Debug.Assert(result.GetAddress(expectedNetwork).ToString() == address);
-        return result;
+        Array.Reverse(bytes);
+        return bytes;
+    }
+
+    public static BigInteger ParseUnsignedBigEndianHex(string hex)
+    {
+        var bytes = Convert.FromHexString(hex);
+        return new BigInteger(bytes, isUnsigned: true, isBigEndian: true);
+    }
+
+    public static double TargetToDifficulty(BigInteger target)
+    {
+        if(target.Sign <= 0)
+            return 0d;
+
+        return (double) new BigRational(BitcoinConstants.Diff1, target);
+    }
+
+    public static bool IsLessThanOrEqual256(ReadOnlySpan<byte> aLittleEndian, ReadOnlySpan<byte> bLittleEndian)
+    {
+        for(var offset = 24; offset >= 0; offset -= 8)
+        {
+            var aw = BinaryPrimitives.ReadUInt64LittleEndian(aLittleEndian.Slice(offset, 8));
+            var bw = BinaryPrimitives.ReadUInt64LittleEndian(bLittleEndian.Slice(offset, 8));
+            if(aw < bw)
+                return true;
+            if(aw > bw)
+                return false;
+        }
+
+        return true;
     }
 }

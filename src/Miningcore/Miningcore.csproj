@@ -21,7 +21,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="NBitcoin" />
         <PackageReference Include="Npgsql" />
     </ItemGroup>
 </Project>

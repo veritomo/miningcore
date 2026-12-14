@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Data;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Contracts;
@@ -11,7 +12,6 @@ using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
 using Miningcore.Util;
-using NLog;
 
 namespace Miningcore.Mining;
 
@@ -24,7 +24,8 @@ public class StatsRecorder : BackgroundService
         ClusterConfig clusterConfig,
         ConcurrentDictionary<string, BitcoinPool> pools,
         IShareRepository shareRepo,
-        IStatsRepository statsRepo)
+        IStatsRepository statsRepo,
+        ILogger<StatsRecorder> logger)
     {
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(cf);
@@ -32,6 +33,7 @@ public class StatsRecorder : BackgroundService
         Contract.RequiresNonNull(pools);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(statsRepo);
+        Contract.RequiresNonNull(logger);
 
         this.clock = clock;
         this.cf = cf;
@@ -40,6 +42,7 @@ public class StatsRecorder : BackgroundService
         this.shareRepo = shareRepo;
         this.statsRepo = statsRepo;
         this.clusterConfig = clusterConfig;
+        this.logger = logger;
 
         updateInterval = TimeSpan.FromSeconds(clusterConfig.Statistics?.UpdateInterval ?? 120);
         gcInterval = TimeSpan.FromHours(clusterConfig.Statistics?.GcInterval ?? 4);
@@ -47,6 +50,7 @@ public class StatsRecorder : BackgroundService
         cleanupDays = TimeSpan.FromDays(clusterConfig.Statistics?.CleanupDays ?? 180);
     }
 
+    private readonly ILogger<StatsRecorder> logger;
     private readonly TimeProvider clock;
     private readonly IStatsRepository statsRepo;
     private readonly IConnectionFactory cf;
@@ -59,8 +63,6 @@ public class StatsRecorder : BackgroundService
     private readonly TimeSpan gcInterval;
     private readonly TimeSpan hashrateCalculationWindow;
     private const int RetryCount = 4;
-
-    private static readonly ILogger logger = LogManager.GetCurrentClassLogger();
 
     private async Task UpdatePoolHashratesAsync(CancellationToken ct)
     {
@@ -79,7 +81,7 @@ public class StatsRecorder : BackgroundService
 
             stats.PoolId = poolId;
 
-            logger.Info(() => $"[{poolId}] Updating Statistics for pool");
+            logger.LogInformation("[{PoolId}] Updating Statistics for pool", poolId);
 
             var pool = pools[poolId];
 
@@ -118,7 +120,7 @@ public class StatsRecorder : BackgroundService
 
                 metrics.RecordPoolHashrate(pool.Config.Id, 0);
 
-                logger.Info(() => $"[{poolId}] Reset performance stats for pool");
+                logger.LogInformation("[{PoolId}] Reset performance stats for pool", poolId);
             }
 
             await cf.RunTx(async (con, tx) =>
@@ -188,13 +190,17 @@ public class StatsRecorder : BackgroundService
 
                         await statsRepo.InsertMinerWorkerPerformanceStatsAsync(con, tx, stats, ct);
 
-                        logger.Info(() => $"[{poolId}] Worker {stats.Miner}{(!string.IsNullOrEmpty(stats.Worker) ? $".{stats.Worker}" : string.Empty)}: {FormatUtil.FormatHashrate(minerHashrate)}, {stats.SharesPerSecond} shares/sec");
+                        logger.LogInformation("[{PoolId}] Worker {WorkerKey}: {Hashrate}, {SharesPerSec} shares/sec",
+                            poolId,
+                            !string.IsNullOrEmpty(stats.Worker) ? $"{stats.Miner}.{stats.Worker}" : stats.Miner,
+                            FormatUtil.FormatHashrate(minerHashrate),
+                            stats.SharesPerSecond);
 
                         currentNonZeroMinerWorkers.Add(BuildKey(stats.Miner, stats.Worker));
                     }
                 });
 
-                logger.Info(() => $"[{poolId}] Miner {stats.Miner}: {FormatUtil.FormatHashrate(minerTotalHashrate)}");
+                logger.LogInformation("[{PoolId}] Miner {Miner}: {Hashrate}", poolId, stats.Miner, FormatUtil.FormatHashrate(minerTotalHashrate));
             }
 
             var orphanedHashrateForMinerWorker = previousNonZeroMinerWorkers.Except(currentNonZeroMinerWorkers).ToArray();
@@ -218,9 +224,9 @@ public class StatsRecorder : BackgroundService
                         await statsRepo.InsertMinerWorkerPerformanceStatsAsync(con, tx, stats, ct);
 
                         if(string.IsNullOrEmpty(stats.Worker))
-                            logger.Info(() => $"[{poolId}] Reset performance stats for miner {stats.Miner}");
+                            logger.LogInformation("[{PoolId}] Reset performance stats for miner {Miner}", poolId, stats.Miner);
                         else
-                            logger.Info(() => $"[{poolId}] Reset performance stats for miner {stats.Miner}.{stats.Worker}");
+                            logger.LogInformation("[{PoolId}] Reset performance stats for miner {Miner}.{Worker}", poolId, stats.Miner, stats.Worker);
                     }
                 }
 
@@ -231,7 +237,7 @@ public class StatsRecorder : BackgroundService
 
     private async Task StatsGcAsync(CancellationToken ct)
     {
-        logger.Info(() => "Performing Stats GC");
+        logger.LogInformation("Performing Stats GC");
 
         await cf.Run(async con =>
         {
@@ -239,14 +245,14 @@ public class StatsRecorder : BackgroundService
 
             var rowCount = await statsRepo.DeletePoolStatsBeforeAsync(con, cutOff, ct);
             if(rowCount > 0)
-                logger.Info(() => $"Deleted {rowCount} old poolstats records");
+                logger.LogInformation("Deleted {RowCount} old poolstats records", rowCount);
 
             rowCount = await statsRepo.DeleteMinerStatsBeforeAsync(con, cutOff, ct);
             if(rowCount > 0)
-                logger.Info(() => $"Deleted {rowCount} old minerstats records");
+                logger.LogInformation("Deleted {RowCount} old minerstats records", rowCount);
         });
 
-        logger.Info(() => "Stats GC complete");
+        logger.LogInformation("Stats GC complete");
     }
 
     private async Task UpdateAsync(CancellationToken ct)
@@ -267,7 +273,7 @@ public class StatsRecorder : BackgroundService
 
             catch(Exception ex)
             {
-                logger.Error(ex);
+                logger.LogError(ex, "Unhandled error updating pool hashrates");
             }
         } while(await timer.WaitForNextTickAsync(ct));
     }
@@ -290,19 +296,19 @@ public class StatsRecorder : BackgroundService
 
             catch(Exception ex)
             {
-                logger.Error(ex);
+                logger.LogError(ex, "Unhandled error during stats GC");
             }
         } while(await timer.WaitForNextTickAsync(ct));
     }
 
-    private static void OnPolicyRetry(Exception ex, TimeSpan _, int retry)
+    private void OnPolicyRetry(Exception ex, TimeSpan _, int retry)
     {
-        logger.Warn(() => $"Retry {retry} due to {ex.Source}: {ex.GetType().Name} ({ex.Message})");
+        logger.LogWarning(ex, "Retry {Retry} due to {Source}: {ExceptionType} ({Message})", retry, ex.Source, ex.GetType().Name, ex.Message);
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        logger.Info(() => "Online");
+        logger.LogInformation("Online");
 
         // warm-up delay
         await Task.Delay(TimeSpan.FromSeconds(15), ct);
@@ -311,6 +317,6 @@ public class StatsRecorder : BackgroundService
             UpdateAsync(ct),
             GcAsync(ct));
 
-        logger.Info(() => "Offline");
+        logger.LogInformation("Offline");
     }
 }

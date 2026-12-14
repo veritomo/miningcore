@@ -8,6 +8,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Microsoft.IO;
 using Miningcore.Banning;
 using Miningcore.Configuration;
@@ -15,7 +16,6 @@ using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Notifications;
 using Miningcore.Util;
-using NLog;
 using Contract = Miningcore.Contracts.Contract;
 using static Miningcore.Util.ActionUtils;
 
@@ -88,7 +88,7 @@ public abstract class StratumServer
     {
         Contract.RequiresNonNull(endpoints);
 
-        logger.Info(() => $"Stratum ports {string.Join(", ", endpoints.Select(x => $"{x.IPEndPoint.Address}:{x.IPEndPoint.Port}").ToArray())} online");
+        logger.LogInformation("Stratum ports {Endpoints} online", string.Join(", ", endpoints.Select(x => $"{x.IPEndPoint.Address}:{x.IPEndPoint.Port}")));
 
         var tasks = endpoints.Select(port =>
         {
@@ -128,7 +128,7 @@ public abstract class StratumServer
 
             catch(Exception ex)
             {
-                logger.Error(ex);
+                logger.LogError(ex, "Error accepting Stratum socket connection");
             }
         }
     }
@@ -150,13 +150,14 @@ public abstract class StratumServer
 
             var connection = new StratumConnection(logger, rmsm, clock, CorrelationIdGenerator.GetNextId(), clusterConfig.Logging.GPDRCompliant);
 
-            logger.Info(() => $"[{connection.ConnectionId}] Accepting connection from {remoteEndpoint.Address.CensorOrReturn(clusterConfig.Logging.GPDRCompliant)}:{remoteEndpoint.Port} ...");
+            logger.LogInformation("[{ConnectionId}] Accepting connection from {RemoteAddress}:{RemotePort} ...",
+                connection.ConnectionId, remoteEndpoint.Address.CensorOrReturn(clusterConfig.Logging.GPDRCompliant), remoteEndpoint.Port);
 
             RegisterConnection(connection);
             OnConnect(connection, port.IPEndPoint);
 
             connection.DispatchAsync(socket, ct, port, remoteEndpoint, cert, OnRequestAsync, OnConnectionComplete, OnConnectionError);
-        }, ex => logger.Error(ex)), ct);
+        }, ex => logger.LogError(ex, "Error dispatching Stratum connection")), ct);
     }
 
     protected void RegisterConnection(StratumConnection connection)
@@ -181,12 +182,12 @@ public abstract class StratumServer
     {
         if(banManager?.IsBanned(connection.RemoteEndpoint.Address) == true)
         {
-            logger.Info(() => $"[{connection.ConnectionId}] Disconnecting banned client @ {connection.RemoteEndpoint.Address}");
+            logger.LogInformation("[{ConnectionId}] Disconnecting banned client @ {RemoteAddress}", connection.ConnectionId, connection.RemoteEndpoint.Address);
             Disconnect(connection);
             return;
         }
 
-        logger.Debug(() => $"[{connection.ConnectionId}] Dispatching request '{request.Method}' [{request.Id}]");
+        logger.LogDebug("[{ConnectionId}] Dispatching request '{Method}' [{RequestId}]", connection.ConnectionId, request.Method, request.Id);
 
         var tsRequest = new TimestampedRequest(request, clock.GetUtcNow());
 
@@ -207,41 +208,41 @@ public abstract class StratumServer
         {
             case SocketException sockEx:
                 if(!ignoredSocketErrors.Contains(sockEx.ErrorCode))
-                    logger.Error(() => $"[{connection.ConnectionId}] Connection error: {ex}");
+                    logger.LogError(ex, "[{ConnectionId}] Connection error", connection.ConnectionId);
                 break;
 
-            case InvalidDataException idEx:
-                logger.Error(() => $"[{connection.ConnectionId}] Connection error: {idEx}");
+            case InvalidDataException:
+                logger.LogError(ex, "[{ConnectionId}] Connection error", connection.ConnectionId);
                 break;
 
             case JsonException jsonEx:
-                logger.Error(() => $"[{connection.ConnectionId}] Connection json error: {jsonEx.Message}");
+                logger.LogError("[{ConnectionId}] Connection json error: {Message}", connection.ConnectionId, jsonEx.Message);
 
                 if(clusterConfig.Banning?.BanOnJunkReceive.HasValue == false || clusterConfig.Banning?.BanOnJunkReceive == true)
                 {
-                    logger.Info(() => $"[{connection.ConnectionId}] Banning client for sending junk");
+                    logger.LogInformation("[{ConnectionId}] Banning client for sending junk", connection.ConnectionId);
                     banManager?.Ban(connection.RemoteEndpoint.Address, TimeSpan.FromMinutes(3));
                 }
                 break;
 
             case AuthenticationException authEx:
-                logger.Error(() => $"[{connection.ConnectionId}] Connection json error: {authEx.Message}");
+                logger.LogError("[{ConnectionId}] Connection json error: {Message}", connection.ConnectionId, authEx.Message);
 
                 if(clusterConfig.Banning?.BanOnJunkReceive.HasValue == false || clusterConfig.Banning?.BanOnJunkReceive == true)
                 {
-                    logger.Info(() => $"[{connection.ConnectionId}] Banning client for failing SSL handshake");
+                    logger.LogInformation("[{ConnectionId}] Banning client for failing SSL handshake", connection.ConnectionId);
                     banManager?.Ban(connection.RemoteEndpoint.Address, TimeSpan.FromMinutes(3));
                 }
                 break;
 
             case IOException ioEx:
-                logger.Error(() => $"[{connection.ConnectionId}] Connection json error: {ioEx.Message}");
+                logger.LogError("[{ConnectionId}] Connection json error: {Message}", connection.ConnectionId, ioEx.Message);
 
                 if(ioEx.Source == "System.Net.Security")
                 {
                     if(clusterConfig.Banning?.BanOnJunkReceive.HasValue == false || clusterConfig.Banning?.BanOnJunkReceive == true)
                     {
-                        logger.Info(() => $"[{connection.ConnectionId}] Banning client for failing SSL handshake");
+                        logger.LogInformation("[{ConnectionId}] Banning client for failing SSL handshake", connection.ConnectionId);
                         banManager?.Ban(connection.RemoteEndpoint.Address, TimeSpan.FromMinutes(3));
                     }
                 }
@@ -252,14 +253,14 @@ public abstract class StratumServer
 
             case ArgumentException argEx:
                 if(argEx.TargetSite != streamWriterCtor || argEx.ParamName != "stream")
-                    logger.Error(() => $"[{connection.ConnectionId}] Connection error: {ex}");
+                    logger.LogError(ex, "[{ConnectionId}] Connection error", connection.ConnectionId);
                 break;
 
             case InvalidOperationException:
                 break;
 
             default:
-                logger.Error(() => $"[{connection.ConnectionId}] Connection error: {ex}");
+                logger.LogError(ex, "[{ConnectionId}] Connection error", connection.ConnectionId);
                 break;
         }
 
@@ -268,7 +269,7 @@ public abstract class StratumServer
 
     protected void OnConnectionComplete(StratumConnection connection)
     {
-        logger.Debug(() => $"[{connection.ConnectionId}] Received EOF");
+        logger.LogDebug("[{ConnectionId}] Received EOF", connection.ConnectionId);
 
         UnregisterConnection(connection);
     }
@@ -289,7 +290,7 @@ public abstract class StratumServer
         {
             cert = Guard(() => new X509Certificate2(port.PoolEndpoint.TlsPfxFile, port.PoolEndpoint.TlsPfxPassword), ex =>
             {
-                logger.Info(() => $"Failed to load TLS certificate {port.PoolEndpoint.TlsPfxFile}: {ex.Message}");
+                logger.LogInformation("Failed to load TLS certificate {File}: {Message}", port.PoolEndpoint.TlsPfxFile, ex.Message);
                 throw ex;
             });
 
@@ -306,7 +307,7 @@ public abstract class StratumServer
 
         if(banManager.IsBanned(remoteEndpoint.Address))
         {
-            logger.Debug(() => $"Disconnecting banned ip {remoteEndpoint.Address}");
+            logger.LogDebug("Disconnecting banned ip {RemoteAddress}", remoteEndpoint.Address);
             socket.Close();
 
             return true;

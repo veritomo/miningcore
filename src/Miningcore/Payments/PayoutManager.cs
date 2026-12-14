@@ -1,13 +1,13 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
-using NLog;
 using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Payments;
@@ -21,7 +21,8 @@ public class PayoutManager : BackgroundService
         IShareRepository shareRepo,
         IBalanceRepository balanceRepo,
         ClusterConfig clusterConfig,
-        ConcurrentDictionary<string, BitcoinPool> pools)
+        ConcurrentDictionary<string, BitcoinPool> pools,
+        ILogger<PayoutManager> logger)
     {
         Contract.RequiresNonNull(serviceProvider);
         Contract.RequiresNonNull(cf);
@@ -29,6 +30,7 @@ public class PayoutManager : BackgroundService
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(balanceRepo);
         Contract.RequiresNonNull(pools);
+        Contract.RequiresNonNull(logger);
 
         this.serviceProvider = serviceProvider;
         this.cf = cf;
@@ -37,12 +39,13 @@ public class PayoutManager : BackgroundService
         this.balanceRepo = balanceRepo;
         this.clusterConfig = clusterConfig;
         this.pools = pools;
+        this.logger = logger;
 
         interval = TimeSpan.FromSeconds(clusterConfig.PaymentProcessing.Interval > 0 ?
             clusterConfig.PaymentProcessing.Interval : 600);
     }
 
-    private static readonly ILogger logger = LogManager.GetCurrentClassLogger();
+    private readonly ILogger<PayoutManager> logger;
     private readonly IBalanceRepository balanceRepo;
     private readonly IBlockRepository blockRepo;
     private readonly IConnectionFactory cf;
@@ -64,7 +67,7 @@ public class PayoutManager : BackgroundService
         {
             var poolConfig = pool.Config;
 
-            logger.Info(() => $"Processing payments for pool {poolConfig.Id}");
+            logger.LogInformation("Processing payments for pool {PoolId}", poolConfig.Id);
 
             try
             {
@@ -79,7 +82,7 @@ public class PayoutManager : BackgroundService
 
             catch(InvalidOperationException ex)
             {
-                logger.Error(ex.InnerException ?? ex, () => $"[{poolConfig.Id}] Payment processing failed");
+                logger.LogError(ex.InnerException ?? ex, "[{PoolId}] Payment processing failed", poolConfig.Id);
             }
 
             catch(AggregateException ex)
@@ -87,18 +90,18 @@ public class PayoutManager : BackgroundService
                 switch(ex.InnerException)
                 {
                     case HttpRequestException httpEx:
-                        logger.Error(() => $"[{poolConfig.Id}] Payment processing failed: {httpEx.Message}");
+                        logger.LogError("[{PoolId}] Payment processing failed: {Message}", poolConfig.Id, httpEx.Message);
                         break;
 
                     default:
-                        logger.Error(ex.InnerException, () => $"[{poolConfig.Id}] Payment processing failed");
+                        logger.LogError(ex.InnerException, "[{PoolId}] Payment processing failed", poolConfig.Id);
                         break;
                 }
             }
 
             catch(Exception ex)
             {
-                logger.Error(ex, () => $"[{poolConfig.Id}] Payment processing failed");
+                logger.LogError(ex, "[{PoolId}] Payment processing failed", poolConfig.Id);
             }
         }
     }
@@ -112,7 +115,7 @@ public class PayoutManager : BackgroundService
         {
             foreach(var block in updatedBlocks.OrderBy(x => x.Created))
             {
-                logger.Info(() => $"Processing payments for pool {poolConfig.Id}, block {block.BlockHeight}");
+                logger.LogInformation("Processing payments for pool {PoolId}, block {BlockHeight}", poolConfig.Id, block.BlockHeight);
 
                 await cf.RunTx(async (con, tx) =>
                 {
@@ -138,7 +141,7 @@ public class PayoutManager : BackgroundService
         }
 
         else
-            logger.Info(() => $"No updated blocks for pool {poolConfig.Id}");
+            logger.LogInformation("No updated blocks for pool {PoolId}", poolConfig.Id);
     }
 
     private async Task PayoutPoolBalancesAsync(BitcoinPool pool, PoolConfig config, BitcoinPayoutHandler handler, CancellationToken ct)
@@ -149,7 +152,7 @@ public class PayoutManager : BackgroundService
         if(poolBalancesOverMinimum.Length > 0)
             await handler.PayoutAsync(pool, poolBalancesOverMinimum, ct);
         else
-            logger.Info(() => $"No balances over configured minimum payout for pool {config.Id}");
+            logger.LogInformation("No balances over configured minimum payout for pool {PoolId}", config.Id);
     }
 
     private async Task CalculateBlockEffortAsync(BitcoinPool pool, PoolConfig poolConfig, Block block, BitcoinPayoutHandler handler, CancellationToken ct)
@@ -176,7 +179,7 @@ public class PayoutManager : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        logger.Info(() => "Online");
+        logger.LogInformation("Online");
 
         // Allow all pools to actually come up before the first payment processing run
         await Task.Delay(initialRunDelay, ct);
@@ -197,10 +200,10 @@ public class PayoutManager : BackgroundService
 
             catch(Exception ex)
             {
-                logger.Error(ex);
+                logger.LogError(ex, "Unhandled error processing payouts");
             }
         } while(await timer.WaitForNextTickAsync(ct));
 
-        logger.Info(() => "Offline");
+        logger.LogInformation("Offline");
     }
 }

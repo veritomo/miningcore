@@ -5,11 +5,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using BenchmarkDotNet.Attributes;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Miningcore.JsonRpc;
 using Miningcore.Stratum;
-using NLog;
 #pragma warning disable 8974
 
 namespace Miningcore.Tests.Benchmarks.Stratum;
@@ -36,7 +37,7 @@ public class StratumConnectionBenchmarks : TestBase
 
         rmsm = ModuleInitializer.ServiceProvider.GetRequiredService<RecyclableMemoryStreamManager>();
         clock = ModuleInitializer.ServiceProvider.GetRequiredService<TimeProvider>();
-        logger = new NullLogger(LogManager.LogFactory);
+        logger = NullLogger.Instance;
 
         connection = new(logger, rmsm, clock, ConnectionId, false);
         wrapper = new(connection);

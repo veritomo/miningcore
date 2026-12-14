@@ -1,12 +1,12 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IO;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Stratum;
 using Miningcore.Tests.Util;
 using NBitcoin;
-using NLog;
 using Xunit;
 #pragma warning disable 8974
 
@@ -107,7 +107,7 @@ public class BitcoinJobTests : TestBase
             UserAgent = "cpuminer-multi/1.3.1"
         };
 
-        var worker = new StratumConnection(new NullLogger(LogManager.LogFactory), serviceProvider.GetRequiredService<RecyclableMemoryStreamManager>(), clock, "1", false);
+        var worker = new StratumConnection(NullLogger.Instance, serviceProvider.GetRequiredService<RecyclableMemoryStreamManager>(), clock, "1", false);
         worker.SetContext(context);
 
         job.Init(blockTemplate, "1", pc, new ClusterConfig(), clock, poolAddressDestination, network);

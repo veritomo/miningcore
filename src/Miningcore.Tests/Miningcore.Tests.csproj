@@ -16,7 +16,6 @@
         <PackageReference Include="BenchmarkDotNet" />
         <PackageReference Include="BenchmarkDotNet.Annotations" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
-        <PackageReference Include="NLog" />
         <PackageReference Include="Npgsql" />
         <PackageReference Include="NSubstitute" />
         <PackageReference Include="xunit" />

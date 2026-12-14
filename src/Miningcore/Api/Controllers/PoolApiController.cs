@@ -17,7 +17,7 @@ using System.Data;
 using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Mvc.ActionConstraints;
-using NLog;
+using Microsoft.Extensions.Logging;
 
 namespace Miningcore.Api.Controllers;
 
@@ -35,7 +35,8 @@ public class PoolApiController : ApiControllerBase
         IPaymentRepository paymentsRepo,
         TimeProvider clock,
         ConcurrentDictionary<string, BitcoinPool> pools,
-        IActionDescriptorCollectionProvider _adcp) : base(clusterConfig, cf)
+        IActionDescriptorCollectionProvider _adcp,
+        ILogger<PoolApiController> logger) : base(clusterConfig, cf)
     {
         this.statsRepo = statsRepo;
         this.blocksRepo = blocksRepo;
@@ -45,6 +46,7 @@ public class PoolApiController : ApiControllerBase
         this.clock = clock;
         this.pools = pools;
         adcp = _adcp;
+        this.logger = logger;
     }
 
     private readonly IStatsRepository statsRepo;
@@ -55,8 +57,7 @@ public class PoolApiController : ApiControllerBase
     private readonly TimeProvider clock;
     private readonly IActionDescriptorCollectionProvider adcp;
     private readonly ConcurrentDictionary<string, BitcoinPool> pools;
-
-    private static readonly ILogger logger = LogManager.GetCurrentClassLogger();
+    private readonly ILogger<PoolApiController> logger;
 
     #region Actions
 
@@ -556,7 +557,7 @@ public class PoolApiController : ApiControllerBase
         {
             await minerRepo.UpdateSettingsAsync(con, tx, mapped);
 
-            logger.Info(()=> $"Updated settings for pool {pool.Id}, miner {address}");
+            logger.LogInformation("Updated settings for pool {PoolId}, miner {Address}", pool.Id, address);
 
             var result = await minerRepo.GetSettingsAsync(con, tx, mapped.PoolId, mapped.Address);
             return ModelMapper.ToApiMinerSettings(result);

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -8,7 +9,6 @@ using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
 using Miningcore.Serialization;
 using Miningcore.Util;
-using NLog;
 using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Payments.PaymentSchemes;
@@ -23,24 +23,27 @@ public class PPLNSPaymentScheme : IPayoutScheme
         IConnectionFactory cf,
         IShareRepository shareRepo,
         IBlockRepository blockRepo,
-        IBalanceRepository balanceRepo)
+        IBalanceRepository balanceRepo,
+        ILogger<PPLNSPaymentScheme> logger)
     {
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(blockRepo);
         Contract.RequiresNonNull(balanceRepo);
+        Contract.RequiresNonNull(logger);
 
         this.cf = cf;
         this.shareRepo = shareRepo;
         this.blockRepo = blockRepo;
         this.balanceRepo = balanceRepo;
+        this.logger = logger;
     }
 
     private readonly IBalanceRepository balanceRepo;
     private readonly IBlockRepository blockRepo;
     private readonly IConnectionFactory cf;
     private readonly IShareRepository shareRepo;
-    private static readonly ILogger logger = LogManager.GetLogger("PPLNS Payment", typeof(PPLNSPaymentScheme));
+    private readonly ILogger<PPLNSPaymentScheme> logger;
 
     private const int RetryCount = 4;
 
@@ -72,7 +75,8 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
             if(amount > 0)
             {
-                logger.Info(() => $"Crediting {address} with {payoutHandler.FormatAmount(amount)} for {FormatUtil.FormatQuantity(shares[address])} ({shares[address]}) shares for block {block.BlockHeight}");
+                logger.LogInformation("Crediting {Address} with {Amount} for {ShareQty} ({Shares}) shares for block {BlockHeight}",
+                    address, payoutHandler.FormatAmount(amount), FormatUtil.FormatQuantity(shares[address]), shares[address], block.BlockHeight);
                 await balanceRepo.AddAmountAsync(con, tx, poolConfig.Id, address, amount, $"Reward for {FormatUtil.FormatQuantity(shares[address])} shares for block {block.BlockHeight}");
             }
         }
@@ -86,7 +90,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
             {
                 await LogDiscardedSharesAsync(ct, poolConfig, block, shareCutOffDate.Value);
 
-                logger.Info(() => $"Deleting {cutOffCount} discarded shares before {shareCutOffDate.Value:O}");
+                logger.LogInformation("Deleting {CutOffCount} discarded shares before {CutOffDate:O}", cutOffCount, shareCutOffDate.Value);
                 await shareRepo.DeleteSharesBeforeAsync(con, tx, poolConfig.Id, shareCutOffDate.Value, ct);
             }
         }
@@ -96,7 +100,8 @@ public class PPLNSPaymentScheme : IPayoutScheme
         var totalRewards = rewards.Values.ToList().Sum(x => x);
 
         if(totalRewards > 0)
-            logger.Info(() => $"{FormatUtil.FormatQuantity((double) totalShareCount)} ({Math.Round(totalShareCount, 2)}) shares contributed to a total payout of {payoutHandler.FormatAmount(totalRewards)} ({totalRewards / blockReward * 100:0.00}% of block reward) to {rewards.Keys.Count} addresses");
+            logger.LogInformation("{ShareQty} ({RoundedShares}) shares contributed to a total payout of {TotalPayout} ({Percent:0.00}% of block reward) to {AddressCount} addresses",
+                FormatUtil.FormatQuantity((double) totalShareCount), Math.Round(totalShareCount, 2), payoutHandler.FormatAmount(totalRewards), totalRewards / blockReward * 100, rewards.Keys.Count);
     }
 
     private async Task LogDiscardedSharesAsync(CancellationToken ct, PoolConfig poolConfig, Block block, DateTime value)
@@ -108,7 +113,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
         while(true)
         {
-            logger.Info(() => $"Fetching page {currentPage} of discarded shares for pool {poolConfig.Id}, block {block.BlockHeight}");
+            logger.LogInformation("Fetching page {Page} of discarded shares for pool {PoolId}, block {BlockHeight}", currentPage, poolConfig.Id, block.BlockHeight);
 
             var page = await RetryHelper.ExecuteWithRetryAsync(
                 () => cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, poolConfig.Id, before, false, pageSize, ct)),
@@ -143,10 +148,12 @@ public class PPLNSPaymentScheme : IPayoutScheme
             // sort addresses by shares
             var addressesByShares = shares.Keys.OrderByDescending(x => shares[x]);
 
-            logger.Info(() => $"{FormatUtil.FormatQuantity(shares.Values.Sum())} ({shares.Values.Sum()}) total discarded shares, block {block.BlockHeight}");
+            logger.LogInformation("{ShareQty} ({TotalShares}) total discarded shares, block {BlockHeight}",
+                FormatUtil.FormatQuantity(shares.Values.Sum()), shares.Values.Sum(), block.BlockHeight);
 
             foreach(var address in addressesByShares)
-                logger.Info(() => $"{address} = {FormatUtil.FormatQuantity(shares[address])} ({shares[address]}) discarded shares, block {block.BlockHeight}");
+                logger.LogInformation("{Address} = {ShareQty} ({Shares}) discarded shares, block {BlockHeight}",
+                    address, FormatUtil.FormatQuantity(shares[address]), shares[address], block.BlockHeight);
         }
     }
 
@@ -167,7 +174,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
         while(!done && !ct.IsCancellationRequested)
         {
-            logger.Info(() => $"Fetching page {currentPage} of shares for pool {poolConfig.Id}, block {block.BlockHeight}");
+            logger.LogInformation("Fetching page {Page} of shares for pool {PoolId}, block {BlockHeight}", currentPage, poolConfig.Id, block.BlockHeight);
 
             var page = await RetryHelper.ExecuteWithRetryAsync(
                 () => cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, poolConfig.Id, before, inclusive, pageSize, ct)),
@@ -228,13 +235,14 @@ public class PPLNSPaymentScheme : IPayoutScheme
             before = page[^1].Created;
         }
 
-        logger.Info(() => $"Balance-calculation for pool {poolConfig.Id}, block {block.BlockHeight} completed with accumulated score {accumulatedScore:0.####} ({(accumulatedScore / window) * 100:0.#}%)");
+        logger.LogInformation("Balance-calculation for pool {PoolId}, block {BlockHeight} completed with accumulated score {Score:0.####} ({Percent:0.#}%)",
+            poolConfig.Id, block.BlockHeight, accumulatedScore, (accumulatedScore / window) * 100);
 
         return shareCutOffDate;
     }
 
-    private static void OnPolicyRetry(Exception ex, TimeSpan _, int retry)
+    private void OnPolicyRetry(Exception ex, TimeSpan _, int retry)
     {
-        logger.Warn(() => $"Retry {retry} due to {ex.Source}: {ex.GetType().Name} ({ex.Message})");
+        logger.LogWarning(ex, "Retry {Retry} due to {Source}: {ExceptionType} ({Message})", retry, ex.Source, ex.GetType().Name, ex.Message);
     }
 }

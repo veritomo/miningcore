@@ -2,10 +2,7 @@
     "logging": {
         "level": "info",
         "enableConsoleLog": true,
-        "enableConsoleColors": true,
-        "logFile": "",
-        "logBaseDirectory": "",
-        "perPoolLogFile": false
+        "enableConsoleColors": true
     },
     "banning": {
         "banOnJunkReceive": true,

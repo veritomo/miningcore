@@ -1,13 +1,15 @@
-using Autofac;
+using System.Collections.Concurrent;
+using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using Miningcore.Blockchain;
+using Miningcore.Configuration;
 using Miningcore.Extensions;
+using Miningcore.Mapping;
 using Miningcore.Mining;
+using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
 using Miningcore.Time;
-using System.Collections.Concurrent;
-using System.Globalization;
 
 namespace Miningcore.Api.Controllers;
 
@@ -15,13 +17,20 @@ namespace Miningcore.Api.Controllers;
 [ApiController]
 public class ClusterApiController : ApiControllerBase
 {
-    public ClusterApiController(IComponentContext ctx) : base(ctx)
+    public ClusterApiController(
+        ClusterConfig clusterConfig,
+        IConnectionFactory cf,
+        IStatsRepository statsRepo,
+        IBlockRepository blocksRepo,
+        IPaymentRepository paymentsRepo,
+        IMasterClock clock,
+        ConcurrentDictionary<string, IMiningPool> pools) : base(clusterConfig, cf)
     {
-        statsRepo = ctx.Resolve<IStatsRepository>();
-        blocksRepo = ctx.Resolve<IBlockRepository>();
-        paymentsRepo = ctx.Resolve<IPaymentRepository>();
-        clock = ctx.Resolve<IMasterClock>();
-        pools = ctx.Resolve<ConcurrentDictionary<string, IMiningPool>>();
+        this.statsRepo = statsRepo;
+        this.blocksRepo = blocksRepo;
+        this.paymentsRepo = paymentsRepo;
+        this.clock = clock;
+        this.pools = pools;
         enabledPools = new HashSet<string>(clusterConfig.Pools.Where(x => x.Enabled).Select(x => x.Id));
     }
 
@@ -44,7 +53,7 @@ public class ClusterApiController : ApiControllerBase
             new[] { BlockStatus.Confirmed, BlockStatus.Pending, BlockStatus.Orphaned };
 
         var blocks = (await cf.Run(con => blocksRepo.PageBlocksAsync(con, blockStates, page, pageSize, ct)))
-            .Select(mapper.Map<Responses.Block>)
+            .Select(ModelMapper.ToApiBlock)
             .Where(x => enabledPools.Contains(x.PoolId))
             .ToArray();
 

@@ -1,4 +1,4 @@
-using Autofac;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
@@ -108,7 +108,7 @@ public class BitcoinJobTests : TestBase
             UserAgent = "cpuminer-multi/1.3.1"
         };
 
-        var worker = new StratumConnection(new NullLogger(LogManager.LogFactory), container.Resolve<RecyclableMemoryStreamManager>(), clock, "1", false);
+        var worker = new StratumConnection(new NullLogger(LogManager.LogFactory), serviceProvider.GetRequiredService<RecyclableMemoryStreamManager>(), clock, "1", false);
         worker.SetContext(context);
 
         job.Init(blockTemplate, "1", pc, null, new ClusterConfig(), clock, poolAddressDestination, network, false,

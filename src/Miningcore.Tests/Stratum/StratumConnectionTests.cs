@@ -4,7 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Autofac;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Miningcore.JsonRpc;
@@ -27,8 +27,8 @@ public class StratumConnectionTests : TestBase
     private const string requestString = "{\"params\": [\"slush.miner1\", \"password\"], \"id\": 42, \"method\": \"mining.authorize\"}\\n";
     private const string ProcessRequestAsyncMethod = "ProcessRequestAsync";
 
-    private static readonly RecyclableMemoryStreamManager rmsm = ModuleInitializer.Container.Resolve<RecyclableMemoryStreamManager>();
-    private static readonly IMasterClock clock = ModuleInitializer.Container.Resolve<IMasterClock>();
+    private static readonly RecyclableMemoryStreamManager rmsm = ModuleInitializer.ServiceProvider.GetRequiredService<RecyclableMemoryStreamManager>();
+    private static readonly IMasterClock clock = ModuleInitializer.ServiceProvider.GetRequiredService<IMasterClock>();
     private static readonly ILogger logger = new NullLogger(LogManager.LogFactory);
 
     [Fact]

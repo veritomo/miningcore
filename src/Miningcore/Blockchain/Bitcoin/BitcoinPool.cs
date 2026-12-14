@@ -2,8 +2,7 @@ using System.Globalization;
 using System.Reactive;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
-using Autofac;
-using AutoMapper;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -22,18 +21,17 @@ using static Miningcore.Util.ActionUtils;
 
 namespace Miningcore.Blockchain.Bitcoin;
 
-[CoinFamily(CoinFamily.Bitcoin)]
 public class BitcoinPool : PoolBase
 {
-    public BitcoinPool(IComponentContext ctx,
+    public BitcoinPool(
+        IServiceProvider serviceProvider,
         JsonSerializerSettings serializerSettings,
         IConnectionFactory cf,
         IStatsRepository statsRepo,
-        IMapper mapper,
         IMasterClock clock,
         IMessageBus messageBus,
         RecyclableMemoryStreamManager rmsm) :
-        base(ctx, serializerSettings, cf, statsRepo, mapper, clock, messageBus, rmsm)
+        base(serviceProvider, serializerSettings, cf, statsRepo, clock, messageBus, rmsm)
     {
     }
 
@@ -347,8 +345,8 @@ public class BitcoinPool : PoolBase
 
     protected override async Task SetupJobManager(CancellationToken ct)
     {
-        manager = ctx.Resolve<BitcoinJobManager>(
-            new TypedParameter(typeof(IExtraNonceProvider), new BitcoinExtraNonceProvider(poolConfig.Id, clusterConfig.InstanceId)));
+        manager = ActivatorUtilities.CreateInstance<BitcoinJobManager>(serviceProvider,
+            new BitcoinExtraNonceProvider(poolConfig.Id, clusterConfig.InstanceId));
 
         manager.Configure(poolConfig, clusterConfig);
 

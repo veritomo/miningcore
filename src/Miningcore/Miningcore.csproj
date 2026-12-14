@@ -20,14 +20,9 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Autofac" />
-        <PackageReference Include="Autofac.Extensions.DependencyInjection" />
-        <PackageReference Include="AutoMapper" />
         <PackageReference Include="CircularBuffer" />
         <PackageReference Include="Dapper" />
-        <PackageReference Include="FluentValidation" />
         <PackageReference Include="JetBrains.Annotations" />
-        <PackageReference Include="McMaster.Extensions.CommandLineUtils" />
         <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
         <PackageReference Include="NBitcoin" />
         <PackageReference Include="Newtonsoft.Json" />

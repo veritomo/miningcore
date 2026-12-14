@@ -1,4 +1,3 @@
-using Autofac;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Miningcore.Api.Extensions;
@@ -6,7 +5,9 @@ using Miningcore.Api.Responses;
 using Miningcore.Blockchain;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
+using Miningcore.Mapping;
 using Miningcore.Mining;
+using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Model.Projections;
 using Miningcore.Persistence.Repositories;
@@ -24,15 +25,25 @@ namespace Miningcore.Api.Controllers;
 [ApiController]
 public class PoolApiController : ApiControllerBase
 {
-    public PoolApiController(IComponentContext ctx, IActionDescriptorCollectionProvider _adcp) : base(ctx)
+    public PoolApiController(
+        ClusterConfig clusterConfig,
+        IConnectionFactory cf,
+        IStatsRepository statsRepo,
+        IBlockRepository blocksRepo,
+        IMinerRepository minerRepo,
+        IShareRepository shareRepo,
+        IPaymentRepository paymentsRepo,
+        IMasterClock clock,
+        ConcurrentDictionary<string, IMiningPool> pools,
+        IActionDescriptorCollectionProvider _adcp) : base(clusterConfig, cf)
     {
-        statsRepo = ctx.Resolve<IStatsRepository>();
-        blocksRepo = ctx.Resolve<IBlockRepository>();
-        minerRepo = ctx.Resolve<IMinerRepository>();
-        shareRepo = ctx.Resolve<IShareRepository>();
-        paymentsRepo = ctx.Resolve<IPaymentRepository>();
-        clock = ctx.Resolve<IMasterClock>();
-        pools = ctx.Resolve<ConcurrentDictionary<string, IMiningPool>>();
+        this.statsRepo = statsRepo;
+        this.blocksRepo = blocksRepo;
+        this.minerRepo = minerRepo;
+        this.shareRepo = shareRepo;
+        this.paymentsRepo = paymentsRepo;
+        this.clock = clock;
+        this.pools = pools;
         adcp = _adcp;
     }
 
@@ -63,7 +74,7 @@ public class PoolApiController : ApiControllerBase
                 pools.TryGetValue(config.Id, out var pool);
 
                 // map
-                var result = config.ToPoolInfo(mapper, stats, pool);
+                var result = config.ToPoolInfo(stats, pool);
 
                 // enrich
                 result.TotalPaid = await cf.Run(con => statsRepo.GetTotalPoolPaymentsAsync(con, config.Id, ct));
@@ -82,7 +93,7 @@ public class PoolApiController : ApiControllerBase
 
                 var minersByHashrate = await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, config.Id, from, 0, 15, ct));
 
-                result.TopMiners = minersByHashrate.Select(mapper.Map<MinerPerformanceStats>).ToArray();
+                result.TopMiners = minersByHashrate.Select(ModelMapper.ToApiMinerPerformanceStats).ToArray();
 
                 return result;
             }).ToArray())
@@ -130,7 +141,7 @@ public class PoolApiController : ApiControllerBase
 
         var response = new GetPoolResponse
         {
-            Pool = pool.ToPoolInfo(mapper, stats, poolInstance)
+            Pool = pool.ToPoolInfo(stats, poolInstance)
         };
 
         // enrich
@@ -149,7 +160,7 @@ public class PoolApiController : ApiControllerBase
         var from = clock.Now.AddHours(-topMinersRange);
 
         response.Pool.TopMiners = (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, pool.Id, from, 0, 15, ct)))
-            .Select(mapper.Map<MinerPerformanceStats>)
+            .Select(ModelMapper.ToApiMinerPerformanceStats)
             .ToArray();
 
         return response;
@@ -185,7 +196,7 @@ public class PoolApiController : ApiControllerBase
 
         var response = new GetPoolStatsResponse
         {
-            Stats = stats.Select(mapper.Map<AggregatedPoolStats>).ToArray()
+            Stats = stats.Select(ModelMapper.ToApiAggregatedPoolStats).ToArray()
         };
 
         return response;
@@ -203,7 +214,7 @@ public class PoolApiController : ApiControllerBase
         var start = end.AddHours(-topMinersRange);
 
         var miners = (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, pool.Id, start, page, pageSize, ct)))
-            .Select(mapper.Map<MinerPerformanceStats>)
+            .Select(ModelMapper.ToApiMinerPerformanceStats)
             .ToArray();
 
         return miners;
@@ -221,7 +232,7 @@ public class PoolApiController : ApiControllerBase
             new[] { BlockStatus.Confirmed, BlockStatus.Pending, BlockStatus.Orphaned };
 
         var blocks = (await cf.Run(con => blocksRepo.PageBlocksAsync(con, pool.Id, blockStates, page, pageSize, ct)))
-            .Select(mapper.Map<Responses.Block>)
+            .Select(ModelMapper.ToApiBlock)
             .ToArray();
 
         // enrich blocks
@@ -261,7 +272,7 @@ public class PoolApiController : ApiControllerBase
         uint pageCount = (uint) Math.Floor((await cf.Run(con => blocksRepo.GetPoolBlockCountAsync(con, poolId, ct))) / (double) pageSize);
 
         var blocks = (await cf.Run(con => blocksRepo.PageBlocksAsync(con, pool.Id, blockStates, page, pageSize, ct)))
-            .Select(mapper.Map<Responses.Block>)
+            .Select(ModelMapper.ToApiBlock)
             .ToArray();
 
         // enrich blocks
@@ -297,7 +308,7 @@ public class PoolApiController : ApiControllerBase
 
         var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(
                 con, pool.Id, null, page, pageSize, ct)))
-            .Select(mapper.Map<Responses.Payment>)
+            .Select(ModelMapper.ToApiPayment)
             .ToArray();
 
         // enrich payments
@@ -329,7 +340,7 @@ public class PoolApiController : ApiControllerBase
 
         var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(
                 con, pool.Id, null, page, pageSize, ct)))
-            .Select(mapper.Map<Responses.Payment>)
+            .Select(ModelMapper.ToApiPayment)
             .ToArray();
 
         // enrich payments
@@ -368,7 +379,7 @@ public class PoolApiController : ApiControllerBase
 
         if(statsResult != null)
         {
-            stats = mapper.Map<Responses.MinerStats>(statsResult);
+            stats = ModelMapper.ToApiMinerStats(statsResult);
 
             // pre-multiply pending shares to cause less confusion with users
             if(pool.Template.Family == CoinFamily.Bitcoin)
@@ -404,7 +415,7 @@ public class PoolApiController : ApiControllerBase
 
         var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(
                 con, pool.Id, address, page, pageSize, ct)))
-            .Select(mapper.Map<Responses.Payment>)
+            .Select(ModelMapper.ToApiPayment)
             .ToArray();
 
         // enrich payments
@@ -439,7 +450,7 @@ public class PoolApiController : ApiControllerBase
 
         var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(
                 con, pool.Id, address, page, pageSize, ct)))
-            .Select(mapper.Map<Responses.Payment>)
+            .Select(ModelMapper.ToApiPayment)
             .ToArray();
 
         // enrich payments
@@ -473,7 +484,7 @@ public class PoolApiController : ApiControllerBase
 
         var balanceChanges = (await cf.Run(con => paymentsRepo.PageBalanceChangesAsync(
                 con, pool.Id, address, page, pageSize, ct)))
-            .Select(mapper.Map<Responses.BalanceChange>)
+            .Select(ModelMapper.ToApiBalanceChange)
             .ToArray();
 
         return balanceChanges;
@@ -493,7 +504,7 @@ public class PoolApiController : ApiControllerBase
 
         var balanceChanges = (await cf.Run(con => paymentsRepo.PageBalanceChangesAsync(
                 con, pool.Id, address, page, pageSize, ct)))
-            .Select(mapper.Map<Responses.BalanceChange>)
+            .Select(ModelMapper.ToApiBalanceChange)
             .ToArray();
 
         var response = new PagedResultResponse<Responses.BalanceChange[]>(balanceChanges, pageCount);
@@ -565,7 +576,7 @@ public class PoolApiController : ApiControllerBase
         if(result == null)
             throw new ApiException("No settings found", HttpStatusCode.NotFound);
 
-        return mapper.Map<Responses.MinerSettings>(result);
+        return ModelMapper.ToApiMinerSettings(result);
     }
 
     [HttpPost("{poolId}/miners/{address}/settings")]
@@ -595,7 +606,7 @@ public class PoolApiController : ApiControllerBase
             throw new ApiException("None of the recently used IP addresses matches the request", HttpStatusCode.Forbidden);
 
         // map settings
-        var mapped = mapper.Map<Persistence.Model.MinerSettings>(request.Settings);
+        var mapped = ModelMapper.ToModel(request.Settings);
 
         // clamp limit
         if(pool.PaymentProcessing != null)
@@ -612,7 +623,7 @@ public class PoolApiController : ApiControllerBase
             logger.Info(()=> $"Updated settings for pool {pool.Id}, miner {address}");
 
             var result = await minerRepo.GetSettingsAsync(con, tx, mapped.PoolId, mapped.Address);
-            return mapper.Map<Responses.MinerSettings>(result);
+            return ModelMapper.ToApiMinerSettings(result);
         });
     }
 
@@ -662,7 +673,7 @@ public class PoolApiController : ApiControllerBase
         }
 
         // map
-        var result = mapper.Map<Responses.WorkerPerformanceStatsContainer[]>(stats);
+        var result = stats.Select(ModelMapper.ToApiWorkerPerformanceStatsContainer).ToArray();
         return result;
     }
 }

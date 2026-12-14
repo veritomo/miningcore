@@ -3,16 +3,11 @@
         <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     </PropertyGroup>
     <ItemGroup>
-        <PackageVersion Include="Autofac" Version="8.1.1" />
-        <PackageVersion Include="Autofac.Extensions.DependencyInjection" Version="10.0.0" />
-        <PackageVersion Include="AutoMapper" Version="12.0.1" />
         <PackageVersion Include="BenchmarkDotNet" Version="0.14.0" />
         <PackageVersion Include="BenchmarkDotNet.Annotations" Version="0.14.0" />
         <PackageVersion Include="CircularBuffer" Version="1.4.0" />
         <PackageVersion Include="Dapper" Version="2.1.35" />
-        <PackageVersion Include="FluentValidation" Version="11.11.0" />
         <PackageVersion Include="JetBrains.Annotations" Version="2024.3.0" />
-        <PackageVersion Include="McMaster.Extensions.CommandLineUtils" Version="4.1.1" />
         <PackageVersion Include="Microsoft.IO.RecyclableMemoryStream" Version="2.3.2" />
         <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
         <PackageVersion Include="Microsoft.Reactive.Testing" Version="6.0.1" />

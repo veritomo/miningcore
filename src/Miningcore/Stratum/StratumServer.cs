@@ -8,7 +8,6 @@ using System.Runtime.InteropServices;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
-using Autofac;
 using Microsoft.IO;
 using Miningcore.Banning;
 using Miningcore.Configuration;
@@ -28,17 +27,17 @@ namespace Miningcore.Stratum;
 public abstract class StratumServer
 {
     protected StratumServer(
-        IComponentContext ctx,
+        IServiceProvider serviceProvider,
         IMessageBus messageBus,
         RecyclableMemoryStreamManager rmsm,
         IMasterClock clock)
     {
-        Contract.RequiresNonNull(ctx);
+        Contract.RequiresNonNull(serviceProvider);
         Contract.RequiresNonNull(messageBus);
         Contract.RequiresNonNull(rmsm);
         Contract.RequiresNonNull(clock);
 
-        this.ctx = ctx;
+        this.serviceProvider = serviceProvider;
         this.messageBus = messageBus;
         this.rmsm = rmsm;
         this.clock = clock;
@@ -77,7 +76,7 @@ public abstract class StratumServer
     protected static readonly MethodBase streamWriterCtor = typeof(StreamWriter).GetConstructor(
         new[] { typeof(Stream), typeof(Encoding), typeof(int), typeof(bool) });
 
-    protected readonly IComponentContext ctx;
+    protected readonly IServiceProvider serviceProvider;
     protected readonly IMessageBus messageBus;
     private readonly RecyclableMemoryStreamManager rmsm;
     protected readonly IMasterClock clock;

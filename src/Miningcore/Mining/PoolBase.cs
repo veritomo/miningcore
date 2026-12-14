@@ -4,13 +4,13 @@ using System.Net;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Text.RegularExpressions;
-using Autofac;
-using AutoMapper;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
 using Miningcore.Banning;
 using Miningcore.Blockchain;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
+using Miningcore.Mapping;
 using Miningcore.Messaging;
 using Miningcore.Notifications.Messages;
 using Miningcore.Persistence;
@@ -31,34 +31,31 @@ namespace Miningcore.Mining;
 public abstract class PoolBase : StratumServer,
     IMiningPool
 {
-    protected PoolBase(IComponentContext ctx,
+    protected PoolBase(
+        IServiceProvider serviceProvider,
         JsonSerializerSettings serializerSettings,
         IConnectionFactory cf,
         IStatsRepository statsRepo,
-        IMapper mapper,
         IMasterClock clock,
         IMessageBus messageBus,
-        RecyclableMemoryStreamManager rmsm) : base(ctx, messageBus, rmsm, clock)
+        RecyclableMemoryStreamManager rmsm) : base(serviceProvider, messageBus, rmsm, clock)
     {
-        Contract.RequiresNonNull(ctx);
+        Contract.RequiresNonNull(serviceProvider);
         Contract.RequiresNonNull(serializerSettings);
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(statsRepo);
-        Contract.RequiresNonNull(mapper);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(messageBus);
 
         this.serializerSettings = serializerSettings;
         this.cf = cf;
         this.statsRepo = statsRepo;
-        this.mapper = mapper;
     }
 
     protected PoolStats poolStats = new();
     protected readonly JsonSerializerSettings serializerSettings;
     protected readonly IConnectionFactory cf;
     protected readonly IStatsRepository statsRepo;
-    protected readonly IMapper mapper;
     protected readonly CompositeDisposable disposables = new();
     protected BlockchainStats blockchainStats;
     protected static readonly TimeSpan maxShareAge = TimeSpan.FromSeconds(6);
@@ -236,7 +233,7 @@ public abstract class PoolBase : StratumServer,
         if(poolConfig.Banning?.Enabled == true)
         {
             var managerType = clusterConfig.Banning?.Manager ?? BanManagerKind.Integrated;
-            banManager = ctx.ResolveKeyed<IBanManager>(managerType);
+            banManager = serviceProvider.GetRequiredKeyedService<IBanManager>(managerType);
         }
     }
 
@@ -255,8 +252,8 @@ public abstract class PoolBase : StratumServer,
 
             if(stats != null)
             {
-                poolStats = mapper.Map<PoolStats>(stats);
-                blockchainStats = mapper.Map<BlockchainStats>(stats);
+                poolStats = ModelMapper.ToMiningPoolStats(stats);
+                blockchainStats = ModelMapper.ToBlockchainStats(stats);
             }
         }
 

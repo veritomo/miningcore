@@ -5,12 +5,11 @@ using System.Net.Sockets;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
-using Autofac;
-using AutoMapper;
 using Microsoft.Extensions.Hosting;
 using Miningcore.Configuration;
 using Miningcore.Contracts;
 using Miningcore.Extensions;
+using Miningcore.Mapping;
 using Miningcore.Messaging;
 using Miningcore.Notifications.Messages;
 using Miningcore.Persistence;
@@ -25,26 +24,22 @@ namespace Miningcore.Mining;
 
 public class StatsRecorder : BackgroundService
 {
-    public StatsRecorder(IComponentContext ctx,
+    public StatsRecorder(
         IMasterClock clock,
         IConnectionFactory cf,
         IMessageBus messageBus,
-        IMapper mapper,
         ClusterConfig clusterConfig,
         IShareRepository shareRepo,
         IStatsRepository statsRepo)
     {
-        Contract.RequiresNonNull(ctx);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(messageBus);
-        Contract.RequiresNonNull(mapper);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(statsRepo);
 
         this.clock = clock;
         this.cf = cf;
-        this.mapper = mapper;
         this.messageBus = messageBus;
         this.shareRepo = shareRepo;
         this.statsRepo = statsRepo;
@@ -61,7 +56,6 @@ public class StatsRecorder : BackgroundService
     private readonly IMasterClock clock;
     private readonly IStatsRepository statsRepo;
     private readonly IConnectionFactory cf;
-    private readonly IMapper mapper;
     private readonly IMessageBus messageBus;
     private readonly IShareRepository shareRepo;
     private readonly ClusterConfig clusterConfig;
@@ -155,14 +149,7 @@ public class StatsRecorder : BackgroundService
             // persist
             await cf.RunTx(async (con, tx) =>
             {
-                var mapped = new Persistence.Model.PoolStats
-                {
-                    PoolId = poolId,
-                    Created = now
-                };
-
-                mapper.Map(pool.PoolStats, mapped);
-                mapper.Map(pool.NetworkStats, mapped);
+                var mapped = ModelMapper.ToPersistencePoolStats(poolId, now, pool.PoolStats, pool.NetworkStats);
 
                 await statsRepo.InsertPoolStatsAsync(con, tx, mapped, ct);
             });

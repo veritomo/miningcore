@@ -1,7 +1,5 @@
 using System.Globalization;
-using System.Reactive;
 using System.Reactive.Linq;
-using Autofac;
 using Miningcore.Blockchain.Bitcoin.Configuration;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
@@ -9,7 +7,6 @@ using Miningcore.Contracts;
 using Miningcore.Extensions;
 using Miningcore.Messaging;
 using Miningcore.Mining;
-using Miningcore.Notifications.Messages;
 using Miningcore.Rpc;
 using Miningcore.Time;
 using NBitcoin;
@@ -22,21 +19,23 @@ namespace Miningcore.Blockchain.Bitcoin;
 public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
 {
     protected BitcoinJobManagerBase(
-        IComponentContext ctx,
+        JsonSerializerSettings serializerSettings,
         IMasterClock clock,
         IMessageBus messageBus,
         IExtraNonceProvider extraNonceProvider) :
-        base(ctx, messageBus)
+        base(messageBus)
     {
-        Contract.RequiresNonNull(ctx);
+        Contract.RequiresNonNull(serializerSettings);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(messageBus);
         Contract.RequiresNonNull(extraNonceProvider);
 
+        this.serializerSettings = serializerSettings;
         this.clock = clock;
         this.extraNonceProvider = extraNonceProvider;
     }
 
+    protected readonly JsonSerializerSettings serializerSettings;
     protected readonly IMasterClock clock;
     protected RpcClient rpc;
     protected readonly IExtraNonceProvider extraNonceProvider;
@@ -292,9 +291,7 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
 
     protected override void ConfigureDaemons()
     {
-        var jsonSerializerSettings = ctx.Resolve<JsonSerializerSettings>();
-
-        rpc = new RpcClient(poolConfig.Daemons.First(), jsonSerializerSettings, messageBus, poolConfig.Id);
+        rpc = new RpcClient(poolConfig.Daemons.First(), serializerSettings, messageBus, poolConfig.Id);
     }
 
     protected override async Task<bool> AreDaemonsHealthyAsync(CancellationToken ct)

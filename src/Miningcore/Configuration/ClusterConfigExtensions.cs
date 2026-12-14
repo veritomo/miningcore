@@ -1,5 +1,3 @@
-using Autofac;
-using JetBrains.Annotations;
 using Miningcore.Crypto;
 using Miningcore.Crypto.Hashing.Algorithms;
 using NBitcoin;
@@ -28,24 +26,22 @@ public partial class BitcoinTemplate
     public BitcoinTemplate()
     {
         coinbaseHasherValue = new Lazy<IHashAlgorithm>(() =>
-            HashAlgorithmFactory.GetHash(ComponentContext, CoinbaseHasher));
+            HashAlgorithmFactory.GetHash(CoinbaseHasher)!);
 
         headerHasherValue = new Lazy<IHashAlgorithm>(() =>
-            HashAlgorithmFactory.GetHash(ComponentContext, HeaderHasher));
+            HashAlgorithmFactory.GetHash(HeaderHasher)!);
 
         blockHasherValue = new Lazy<IHashAlgorithm>(() =>
-            HashAlgorithmFactory.GetHash(ComponentContext, BlockHasher));
+            HashAlgorithmFactory.GetHash(BlockHasher)!);
 
         posBlockHasherValue = new Lazy<IHashAlgorithm>(() =>
-            HashAlgorithmFactory.GetHash(ComponentContext, PoSBlockHasher));
+            HashAlgorithmFactory.GetHash(PoSBlockHasher)!);
     }
 
     private readonly Lazy<IHashAlgorithm> coinbaseHasherValue;
     private readonly Lazy<IHashAlgorithm> headerHasherValue;
     private readonly Lazy<IHashAlgorithm> blockHasherValue;
     private readonly Lazy<IHashAlgorithm> posBlockHasherValue;
-
-    public IComponentContext ComponentContext { get; [UsedImplicitly] init; }
 
     public IHashAlgorithm CoinbaseHasherValue => coinbaseHasherValue.Value;
     public IHashAlgorithm HeaderHasherValue => headerHasherValue.Value;

@@ -5,14 +5,14 @@ using System.Net.WebSockets;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Text;
+using System.Text.Json;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Messaging;
 using Miningcore.Notifications.Messages;
+using Miningcore.Serialization;
 using Miningcore.Util;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using NLog;
 using Contract = Miningcore.Contracts.Contract;
 
@@ -23,26 +23,20 @@ namespace Miningcore.Rpc;
 /// </summary>
 public class RpcClient
 {
-    public RpcClient(DaemonEndpointConfig endPoint, JsonSerializerSettings serializerSettings, IMessageBus messageBus, string poolId)
+    public RpcClient(DaemonEndpointConfig endPoint, JsonSerializerOptions serializerOptions, IMessageBus messageBus, string poolId)
     {
-        Contract.RequiresNonNull(serializerSettings);
+        Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(messageBus);
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(poolId));
 
         config = endPoint;
-        this.serializerSettings = serializerSettings;
+        this.serializerOptions = serializerOptions;
         this.messageBus = messageBus;
         this.poolId = poolId;
-
-        serializer = new JsonSerializer
-        {
-            ContractResolver = serializerSettings.ContractResolver!
-        };
     }
 
-    private readonly JsonSerializerSettings serializerSettings;
+    private readonly JsonSerializerOptions serializerOptions;
     protected readonly DaemonEndpointConfig config;
-    private readonly JsonSerializer serializer;
     private readonly IMessageBus messageBus;
     private readonly string poolId;
 
@@ -56,8 +50,7 @@ public class RpcClient
     #region API-Surface
 
     public async Task<RpcResponse<TResponse>> ExecuteAsync<TResponse>(ILogger logger, string method, CancellationToken ct,
-        object payload = null, bool throwOnError = false)
-        where TResponse : class
+        object? payload = null, bool throwOnError = false)
     {
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(method));
 
@@ -65,15 +58,18 @@ public class RpcClient
         {
             var response = await RequestAsync(logger, ct, config, method, payload);
 
-            if(response.Result is JToken token)
-                return new RpcResponse<TResponse>(token.ToObject<TResponse>(serializer), response.Error);
+            if(response.Result is JsonElement element)
+                return new RpcResponse<TResponse>(element.Deserialize<TResponse>(serializerOptions)!, response.Error);
+
+            if(response.Result == null)
+                return new RpcResponse<TResponse>(default!, response.Error);
 
             return new RpcResponse<TResponse>((TResponse) response.Result, response.Error);
         }
 
         catch(TaskCanceledException)
         {
-            return new RpcResponse<TResponse>(null, new JsonRpcError(-500, "Cancelled", null));
+            return new RpcResponse<TResponse>(default!, new JsonRpcError(-500, "Cancelled", null));
         }
 
         catch(Exception ex)
@@ -81,16 +77,16 @@ public class RpcClient
             if(throwOnError)
                 throw;
 
-            return new RpcResponse<TResponse>(null, new JsonRpcError(-500, ex.Message, null, ex));
+            return new RpcResponse<TResponse>(default!, new JsonRpcError(-500, ex.Message, null, ex));
         }
     }
 
-    public Task<RpcResponse<JToken>> ExecuteAsync(ILogger logger, string method, CancellationToken ct, bool throwOnError = false)
+    public Task<RpcResponse<JsonElement?>> ExecuteAsync(ILogger logger, string method, CancellationToken ct, bool throwOnError = false)
     {
-        return ExecuteAsync<JToken>(logger, method, ct, null, throwOnError);
+        return ExecuteAsync<JsonElement?>(logger, method, ct, null, throwOnError);
     }
 
-    public async Task<RpcResponse<JToken>[]> ExecuteBatchAsync(ILogger logger, CancellationToken ct, params RpcRequest[] batch)
+    public async Task<RpcResponse<JsonElement?>[]> ExecuteBatchAsync(ILogger logger, CancellationToken ct, params RpcRequest[] batch)
     {
         Contract.RequiresNonNull(batch);
 
@@ -99,35 +95,35 @@ public class RpcClient
             var response = await BatchRequestAsync(logger, ct, config, batch);
 
             return response
-                .Select(x => new RpcResponse<JToken>(x.Result != null ? JToken.FromObject(x.Result) : null, x.Error))
+                .Select(x => new RpcResponse<JsonElement?>(x.Result as JsonElement?, x.Error))
                 .ToArray();
         }
 
         catch(Exception ex)
         {
-            return Enumerable.Repeat(new RpcResponse<JToken>(null, new JsonRpcError(-500, ex.Message, null, ex)), batch.Length).ToArray();
+            return Enumerable.Repeat(new RpcResponse<JsonElement?>(null, new JsonRpcError(-500, ex.Message, null, ex)), batch.Length).ToArray();
         }
     }
 
     public IObservable<byte[]> WebsocketSubscribe(ILogger logger, CancellationToken ct, DaemonEndpointConfig endPoint,
-        string method, object payload = null,
-        JsonSerializerSettings payloadJsonSerializerSettings = null)
+        string method, object? payload = null,
+        JsonSerializerOptions? payloadJsonSerializerOptions = null)
     {
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(method));
 
-        return WebsocketSubscribeEndpoint(logger, ct, endPoint, method, payload, payloadJsonSerializerSettings)
+        return WebsocketSubscribeEndpoint(logger, ct, endPoint, method, payload, payloadJsonSerializerOptions)
             .Publish()
             .RefCount();
     }
 
     #endregion // API-Surface
 
-    private async Task<JsonRpcResponse> RequestAsync(ILogger logger, CancellationToken ct, DaemonEndpointConfig endPoint, string method, object payload)
+    private async Task<JsonRpcResponse> RequestAsync(ILogger logger, CancellationToken ct, DaemonEndpointConfig endPoint, string method, object? payload)
     {
         var sw = Stopwatch.StartNew();
 
         // build rpc request
-        var rpcRequest = new JsonRpcRequest<object>(method, payload, GetRequestId());
+        var rpcRequest = new JsonRpcRequest<object?>(method, payload, GetRequestId());
 
         // build url
         var protocol = endPoint.Ssl || endPoint.Http2 ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
@@ -144,7 +140,7 @@ public class RpcClient
                 request.Headers.ConnectionClose = false;    // enable keep-alive
 
             // content
-            var json = JsonConvert.SerializeObject(rpcRequest, serializerSettings);
+            var json = JsonSerializer.Serialize(rpcRequest, serializerOptions);
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
             // auth header
@@ -165,23 +161,20 @@ public class RpcClient
                 logger.Trace(() => $"Received RPC response: {responseContent}");
 
                 // deserialize response
-                using(var jreader = new JsonTextReader(new StringReader(responseContent)))
-                {
-                    var result = serializer.Deserialize<JsonRpcResponse>(jreader);
+                var result = JsonSerializer.Deserialize<JsonRpcResponse>(responseContent, serializerOptions)!;
 
-                    messageBus.SendTelemetry(poolId, TelemetryCategory.RpcRequest, method, sw.Elapsed, response.IsSuccessStatusCode);
+                messageBus.SendTelemetry(poolId, TelemetryCategory.RpcRequest, method, sw.Elapsed, response.IsSuccessStatusCode);
 
-                    return result;
-                }
+                return result;
             }
         }
     }
 
-    private async Task<JsonRpcResponse<JToken>[]> BatchRequestAsync(ILogger logger, CancellationToken ct, DaemonEndpointConfig endPoint, RpcRequest[] batch)
+    private async Task<JsonRpcResponse<JsonElement?>[]> BatchRequestAsync(ILogger logger, CancellationToken ct, DaemonEndpointConfig endPoint, RpcRequest[] batch)
     {
         var sw = Stopwatch.StartNew();
 
-        var rpcRequests = batch.Select(x => new JsonRpcRequest<object>(x.Method, x.Payload, GetRequestId()));
+        var rpcRequests = batch.Select(x => new JsonRpcRequest<object?>(x.Method, x.Payload, GetRequestId())).ToArray();
 
         // url
         var protocol = (endPoint.Ssl || endPoint.Http2) ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
@@ -198,7 +191,7 @@ public class RpcClient
                 request.Headers.ConnectionClose = false;    // enable keep-alive
 
             // content
-            var json = JsonConvert.SerializeObject(rpcRequests, serializerSettings);
+            var json = JsonSerializer.Serialize(rpcRequests, serializerOptions);
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
             // auth header
@@ -218,15 +211,12 @@ public class RpcClient
 
                 logger.Trace(() => $"Received RPC response: {responseContent}");
 
-                using(var jreader = new JsonTextReader(new StringReader(responseContent)))
-                {
-                    var result = serializer.Deserialize<JsonRpcResponse<JToken>[]>(jreader);
+                var result = JsonSerializer.Deserialize<JsonRpcResponse<JsonElement?>[]>(responseContent, serializerOptions)!;
 
-                    messageBus.SendTelemetry(poolId, TelemetryCategory.RpcRequest, string.Join(", ", batch.Select(x => x.Method)),
-                        sw.Elapsed, response.IsSuccessStatusCode);
+                messageBus.SendTelemetry(poolId, TelemetryCategory.RpcRequest, string.Join(", ", batch.Select(x => x.Method)),
+                    sw.Elapsed, response.IsSuccessStatusCode);
 
-                    return result;
-                }
+                return result;
             }
         }
     }
@@ -238,8 +228,8 @@ public class RpcClient
     }
 
     private IObservable<byte[]> WebsocketSubscribeEndpoint(ILogger logger, CancellationToken ct,
-        DaemonEndpointConfig endPoint, string method, object payload = null,
-        JsonSerializerSettings payloadJsonSerializerSettings = null)
+        DaemonEndpointConfig endPoint, string method, object? payload = null,
+        JsonSerializerOptions? payloadJsonSerializerOptions = null)
     {
         return Observable.Defer(() => Observable.Create<byte[]>(obs =>
         {
@@ -267,7 +257,7 @@ public class RpcClient
 
                                 // subscribe
                                 var request = new JsonRpcRequest(method, payload, GetRequestId());
-                                var json = JsonConvert.SerializeObject(request, payloadJsonSerializerSettings);
+                                var json = JsonSerializer.Serialize(request, payloadJsonSerializerOptions ?? serializerOptions);
                                 var requestData = new ArraySegment<byte>(Encoding.UTF8.GetBytes(json));
 
                                 logger.Debug(() => $"Sending WebSocket subscription request to {uri}");

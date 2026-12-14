@@ -1,9 +1,8 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.Serialization;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Converters;
-using Newtonsoft.Json.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 // ReSharper disable UnusedAutoPropertyAccessor.Global
 // ReSharper disable PropertyCanBeMadeInitOnly.Global
 // ReSharper disable ClassNeverInstantiated.Global
@@ -24,39 +23,39 @@ public abstract partial class CoinTemplate
     /// <summary>
     /// Name
     /// </summary>
-    [JsonProperty(Order = -10)]
+    [JsonPropertyOrder(-10)]
     public string Name { get; set; }
 
     /// <summary>
     /// Canonical Name
     /// </summary>
-    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string CanonicalName { get; set; }
 
     /// <summary>
     /// Trade Symbol
     /// </summary>
-    [JsonProperty(Order = -9)]
+    [JsonPropertyOrder(-9)]
     public string Symbol { get; set; }
 
     /// <summary>
     /// Website
     /// </summary>
-    [JsonProperty(Order = -9)]
+    [JsonPropertyOrder(-9)]
     public string Website { get; set; }
 
     /// <summary>
     /// Market
     /// </summary>
-    [JsonProperty(Order = -9)]
+    [JsonPropertyOrder(-9)]
     public string Market { get; set; }
 
 
     /// <summary>
     /// Family
     /// </summary>
-    [JsonConverter(typeof(StringEnumConverter), true)]
-    [JsonProperty(Order = -8)]
+    [JsonConverter(typeof(JsonStringEnumConverter<CoinFamily>))]
+    [JsonPropertyOrder(-8)]
     public CoinFamily Family { get; set; }
 
     /// <summary>
@@ -87,19 +86,19 @@ public abstract partial class CoinTemplate
     /// <summary>
     /// Twitter Link
     /// </summary>
-    [JsonProperty(Order = -9)]
+    [JsonPropertyOrder(-9)]
     public string Twitter { get; set; }
 
     /// <summary>
     /// Discord Link
     /// </summary>
-    [JsonProperty(Order = -9)]
+    [JsonPropertyOrder(-9)]
     public string Discord { get; set; }
 
     /// <summary>
     /// Telegram Group Link
     /// </summary>
-    [JsonProperty(Order = -9)]
+    [JsonPropertyOrder(-9)]
     public string Telegram { get; set; }
 
     /// <summary>
@@ -138,65 +137,54 @@ public partial class BitcoinTemplate : CoinTemplate
         public IDictionary<string, object> Extra { get; set; }
     }
 
-    [JsonProperty(Order = -7, DefaultValueHandling = DefaultValueHandling.IgnoreAndPopulate)]
+    [JsonPropertyOrder(-7)]
     [DefaultValue(BitcoinSubfamily.None)]
-    [JsonConverter(typeof(StringEnumConverter), true)]
+    [JsonConverter(typeof(JsonStringEnumConverter<BitcoinSubfamily>))]
     public BitcoinSubfamily Subfamily { get; set; }
 
-    public JObject CoinbaseHasher { get; set; }
-    public JObject HeaderHasher { get; set; }
-    public JObject BlockHasher { get; set; }
+    public JsonElement? CoinbaseHasher { get; set; }
+    public JsonElement? HeaderHasher { get; set; }
+    public JsonElement? BlockHasher { get; set; }
 
-    [JsonProperty("posBlockHasher")]
-    public JObject PoSBlockHasher { get; set; }
+    [JsonPropertyName("posBlockHasher")]
+    public JsonElement? PoSBlockHasher { get; set; }
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.IgnoreAndPopulate)]
     [DefaultValue(1u)]
-    public uint CoinbaseTxVersion { get; set; }
+    public uint CoinbaseTxVersion { get; set; } = 1u;
 
     /// <summary>
     /// Default transaction comment for coins that REQUIRE tx comments
     /// </summary>
     public string CoinbaseTxComment { get; set; }
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public bool HasPayee { get; set; }
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public bool HasMasterNodes { get; set; }
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public bool HasBrokenSendMany { get; set; } = false;
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public bool HasFounderFee { get; set; }
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public bool HasMinerFund { get; set; }
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.IgnoreAndPopulate)]
     [DefaultValue(1.0d)]
     public double ShareMultiplier { get; set; } = 1.0d;
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.IgnoreAndPopulate)]
     public double? HashrateMultiplier { get; set; }
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public bool CoinbaseIgnoreAuxFlags { get; set; }
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
     public bool IsPseudoPoS { get; set; }
 
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-    public JToken BlockTemplateRpcExtraParams { get; set; }
+    public JsonElement? BlockTemplateRpcExtraParams { get; set; }
 
-    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, BitcoinNetworkParams> Networks { get; set; }
 
-    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? CoinbaseMinConfimations { get; set; }
 
-    [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string BlockSerializer { get; set; }
 }
 
@@ -418,7 +406,7 @@ public partial class PoolPaymentProcessingConfig
     public bool Enabled { get; set; }
     public decimal MinimumPayment { get; set; } // in pool-base-currency (ie. Bitcoin, not Satoshis)
     public PayoutScheme PayoutScheme { get; set; }
-    public JToken PayoutSchemeConfig { get; set; }
+    public JsonElement? PayoutSchemeConfig { get; set; }
 
     /// <summary>
     /// Arbitrary extension data

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
 using Miningcore.Blockchain.Bitcoin;
@@ -5,7 +6,6 @@ using Miningcore.Configuration;
 using Miningcore.Stratum;
 using Miningcore.Tests.Util;
 using NBitcoin;
-using Newtonsoft.Json;
 using NLog;
 using Xunit;
 #pragma warning disable 8974
@@ -19,12 +19,12 @@ public class BitcoinJobTests : TestBase
     {
         var (job, worker) = CreateJob();
 
-        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"0000b4fe\"]", jsonSerializerSettings);
+        var submitParams = JsonSerializer.Deserialize<string[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"0000b4fe\"]", jsonSerializerOptions)!;
 
         // extract params
-        var extraNonce2 = submitParams[2] as string;
-        var nTime = submitParams[3] as string;
-        var nonce = submitParams[4] as string;
+        var extraNonce2 = submitParams[2];
+        var nTime = submitParams[3];
+        var nonce = submitParams[4];
 
         // validate & process
         var (share, blockHex) = job.ProcessShare(worker, extraNonce2, nTime, nonce);
@@ -41,12 +41,12 @@ public class BitcoinJobTests : TestBase
     {
         var (job, worker) = CreateJob();
 
-        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"0000b4fe\"]", jsonSerializerSettings);
+        var submitParams = JsonSerializer.Deserialize<string[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"0000b4fe\"]", jsonSerializerOptions)!;
 
         // extract params
-        var extraNonce2 = submitParams[2] as string;
-        var nTime = submitParams[3] as string;
-        var nonce = submitParams[4] as string;
+        var extraNonce2 = submitParams[2];
+        var nTime = submitParams[3];
+        var nonce = submitParams[4];
 
         // validate & process
         var (share, _) = job.ProcessShare(worker, extraNonce2, nTime, nonce);
@@ -62,12 +62,12 @@ public class BitcoinJobTests : TestBase
     {
         var (job, worker) = CreateJob();
 
-        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"00000000\"]", jsonSerializerSettings);
+        var submitParams = JsonSerializer.Deserialize<string[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"00000000\"]", jsonSerializerOptions)!;
 
         // extract params
-        var extraNonce2 = submitParams[2] as string;
-        var nTime = submitParams[3] as string;
-        var nonce = submitParams[4] as string;
+        var extraNonce2 = submitParams[2];
+        var nTime = submitParams[3];
+        var nonce = submitParams[4];
 
         // validate & process
         Assert.ThrowsAny<StratumException>(() => job.ProcessShare(worker, extraNonce2, nTime, nonce));
@@ -78,12 +78,12 @@ public class BitcoinJobTests : TestBase
     {
         var (job, worker) = CreateJob();
 
-        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"13445774\",\"0000b4fe\"]", jsonSerializerSettings);
+        var submitParams = JsonSerializer.Deserialize<string[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"13445774\",\"0000b4fe\"]", jsonSerializerOptions)!;
 
         // extract params
-        var extraNonce2 = submitParams[2] as string;
-        var nTime = submitParams[3] as string;
-        var nonce = submitParams[4] as string;
+        var extraNonce2 = submitParams[2];
+        var nTime = submitParams[3];
+        var nonce = submitParams[4];
 
         // validate & process
         Assert.ThrowsAny<StratumException>(() => job.ProcessShare(worker, extraNonce2, nTime, nonce));
@@ -95,7 +95,7 @@ public class BitcoinJobTests : TestBase
         var coin = (BitcoinTemplate) ModuleInitializer.CoinTemplates["bitcoin"];
         var pc = new PoolConfig { Template = coin };
 
-        var blockTemplate = JsonConvert.DeserializeObject<Miningcore.Blockchain.Bitcoin.DaemonResponses.BlockTemplate>("{\"version\":536870912,\"previousBlockhash\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609\",\"coinbaseValue\":625000000,\"target\":\"0000ffff00000000000000000000000000000000000000000000000000000000\",\"nonceRange\":\"00000000ffffffff\",\"curTime\":1665423220,\"bits\":\"1f00ffff\",\"height\":813750,\"transactions\":[],\"coinbaseAux\":{\"flags\":null},\"default_witness_commitment\":null,\"capabilities\":[\"proposal\"],\"rules\":[\"csv\",\"segwit\"],\"vbavailable\":{},\"vbrequired\":0,\"longpollid\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609814670\",\"mintime\":1665422408,\"mutable\":[\"time\",\"transactions\",\"prevblock\"],\"sigoplimit\":80000,\"sizelimit\":4000000}", jsonSerializerSettings);
+        var blockTemplate = JsonSerializer.Deserialize<Miningcore.Blockchain.Bitcoin.DaemonResponses.BlockTemplate>("{\"version\":536870912,\"previousBlockhash\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609\",\"coinbaseValue\":625000000,\"target\":\"0000ffff00000000000000000000000000000000000000000000000000000000\",\"nonceRange\":\"00000000ffffffff\",\"curTime\":1665423220,\"bits\":\"1f00ffff\",\"height\":813750,\"transactions\":[],\"coinbaseAux\":{\"flags\":null},\"default_witness_commitment\":null,\"capabilities\":[\"proposal\"],\"rules\":[\"csv\",\"segwit\"],\"vbavailable\":{},\"vbrequired\":0,\"longpollid\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609814670\",\"mintime\":1665422408,\"mutable\":[\"time\",\"transactions\",\"prevblock\"],\"sigoplimit\":80000,\"sizelimit\":4000000}", jsonSerializerOptions);
         var clock = MockMasterClock.FromTicks(638010200200475015);
         var poolAddressDestination = BitcoinUtils.AddressToDestination("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", Network.Main);
         var network = Network.Main;

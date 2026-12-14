@@ -10,16 +10,16 @@ using System.Reactive.Subjects;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks.Dataflow;
 using Microsoft.IO;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Mining;
+using Miningcore.Serialization;
 using Miningcore.Time;
 using Miningcore.Util;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Serialization;
 using NLog;
 using Contract = Miningcore.Contracts.Contract;
 
@@ -59,11 +59,6 @@ public class StratumConnection
     private readonly Subject<Unit> terminated = new();
     private bool expectingProxyHeader;
     private bool gpdrCompliantLogging;
-
-    private static readonly JsonSerializer serializer = new()
-    {
-        ContractResolver = new CamelCasePropertyNamesContractResolver()
-    };
 
     private const int SendQueueCapacity = 16;
     private static readonly TimeSpan sendTimeout = TimeSpan.FromMilliseconds(5000);
@@ -343,15 +338,12 @@ public class StratumConnection
         await using var stream = rmsm.GetStream(nameof(StratumConnection)) as RecyclableMemoryStream;
 
         // serialize
-        await using (var writer = new StreamWriter(stream!, Encoding, -1, true))
-        {
-            serializer.Serialize(writer, msg);
-        }
+        await JsonSerializer.SerializeAsync(stream!, msg, msg.GetType(), MiningcoreJson.Options, ct);
 
-        logger.Debug(() => $"[{ConnectionId}] Sending: {Encoding.GetString(stream.GetReadOnlySequence())}");
+        logger.Debug(() => $"[{ConnectionId}] Sending: {Encoding.GetString(stream!.GetReadOnlySequence())}");
 
         // append newline
-        stream.WriteByte((byte) '\n');
+        stream!.WriteByte((byte) '\n');
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(sendTimeout);
@@ -367,15 +359,18 @@ public class StratumConnection
         Func<StratumConnection, JsonRpcRequest, CancellationToken, Task> onRequestAsync,
         ReadOnlySequence<byte> lineBuffer)
     {
-        await using var stream = rmsm.GetStream(nameof(StratumConnection), lineBuffer.ToSpan()) as RecyclableMemoryStream;
-        using var reader = new JsonTextReader(new StreamReader(stream!, Encoding));
-
-        var request = serializer.Deserialize<JsonRpcRequest>(reader);
+        var request = DeserializeRequest(lineBuffer);
 
         if(request == null)
             throw new JsonException("Unable to deserialize request");
 
         await onRequestAsync(this, request, ct);
+    }
+
+    private static JsonRpcRequest? DeserializeRequest(ReadOnlySequence<byte> lineBuffer)
+    {
+        var reader = new Utf8JsonReader(lineBuffer);
+        return JsonSerializer.Deserialize<JsonRpcRequest>(ref reader, MiningcoreJson.Options);
     }
 
     /// <summary>

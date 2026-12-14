@@ -1,4 +1,4 @@
-using Newtonsoft.Json.Linq;
+using System.Text.Json;
 
 namespace Miningcore.Blockchain.Bitcoin.Configuration;
 
@@ -31,5 +31,5 @@ public class BitcoinPoolConfigExtra
     /// <summary>
     /// Custom Arguments for getblocktemplate RPC
     /// </summary>
-    public JToken GBTArgs { get; set; }
+    public JsonElement? GBTArgs { get; set; }
 }

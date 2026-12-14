@@ -1,7 +1,6 @@
+using System.Text.Json;
 using Miningcore.Mining;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using Newtonsoft.Json.Serialization;
+using Miningcore.Serialization;
 using NLog;
 
 namespace Miningcore.Configuration;
@@ -10,23 +9,24 @@ public static class CoinTemplateLoader
 {
     private static readonly ILogger logger = LogManager.GetCurrentClassLogger();
 
-    private static IEnumerable<KeyValuePair<string, CoinTemplate>> LoadTemplates(string filename, JsonSerializer serializer)
+    private static IEnumerable<KeyValuePair<string, CoinTemplate>> LoadTemplates(string filename)
     {
-        using var jreader = new JsonTextReader(File.OpenText(filename));
+        using var stream = File.OpenRead(filename);
+        using var doc = JsonDocument.Parse(stream);
 
-        var jo = serializer.Deserialize<JObject>(jreader);
+        if(doc.RootElement.ValueKind != JsonValueKind.Object)
+            throw new PoolStartupException("Invalid coin-template file: dictionary of coin-templates expected");
 
-        foreach(var o in jo)
+        foreach(var property in doc.RootElement.EnumerateObject())
         {
-            if(o.Value.Type != JTokenType.Object)
+            if(property.Value.ValueKind != JsonValueKind.Object)
                 throw new PoolStartupException("Invalid coin-template file: dictionary of coin-templates expected");
 
-            var value = o.Value[nameof(CoinTemplate.Family).ToLower()];
-            if(value == null)
-                throw new PoolStartupException($"Invalid coin-template '{o.Key}': missing 'family' property");
+            if(!property.Value.TryGetProperty("family", out var familyProp))
+                throw new PoolStartupException($"Invalid coin-template '{property.Name}': missing 'family' property");
 
-            var family = value.ToObject<CoinFamily>();
-            var result = (CoinTemplate) o.Value.ToObject(CoinTemplate.Families[family]);
+            var family = familyProp.Deserialize<CoinFamily>(MiningcoreJson.Options);
+            var result = (CoinTemplate) property.Value.Deserialize(CoinTemplate.Families[family], MiningcoreJson.Options)!;
 
             // Patch explorer links
             if((result.ExplorerBlockLinks == null || result.ExplorerBlockLinks.Count == 0) &&
@@ -34,31 +34,24 @@ public static class CoinTemplateLoader
             {
                 result.ExplorerBlockLinks = new Dictionary<string, string>
                 {
-                    {"block", result.ExplorerBlockLink}
+                    { "block", result.ExplorerBlockLink }
                 };
             }
 
             // Record the source of the template
             result.Source = filename;
 
-            yield return KeyValuePair.Create(o.Key, result);
+            yield return KeyValuePair.Create(property.Name, result);
         }
     }
 
     public static Dictionary<string, CoinTemplate> Load(string[] coinDefs)
     {
-        var serializer = new JsonSerializer
-        {
-            ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            Formatting = Formatting.Indented,
-            NullValueHandling = NullValueHandling.Ignore,
-        };
-
         var result = new Dictionary<string, CoinTemplate>();
 
         foreach(var filename in coinDefs)
         {
-            var definitions = LoadTemplates(filename, serializer).ToArray();
+            var definitions = LoadTemplates(filename).ToArray();
 
             foreach(var definition in definitions)
             {

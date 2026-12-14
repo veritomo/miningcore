@@ -1,41 +1,44 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using Newtonsoft.Json.Serialization;
+using System.Text.Json;
+using Miningcore.Serialization;
 
 namespace Miningcore.Extensions;
 
 public static class SerializationExtensions
 {
-    private static readonly JsonSerializer serializer = new()
-    {
-        ContractResolver = new DefaultContractResolver
-        {
-            NamingStrategy = new CamelCaseNamingStrategy()
-        }
-    };
-
-    public static T SafeExtensionDataAs<T>(this IDictionary<string, object> extra, params string[] wrappers)
+    public static T? SafeExtensionDataAs<T>(this IDictionary<string, object>? extra, params string[] wrappers)
     {
         if(extra == null)
             return default;
 
         try
         {
-            object o = extra;
+            object? current = extra;
 
-            foreach (var key in wrappers)
+            foreach(var key in wrappers)
             {
-                if(o is IDictionary<string, object> dict)
-                    o = dict[key];
+                if(current is IDictionary<string, object> dict)
+                {
+                    if(!dict.TryGetValue(key, out current))
+                        return default;
+                }
+                else if(current is JsonElement element)
+                {
+                    if(element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(key, out var next))
+                        return default;
 
-                else if(o is JObject jo)
-                    o = jo[key];
-
+                    current = next;
+                }
                 else
-                    throw new NotSupportedException("Unsupported child element type");
+                {
+                    return default;
+                }
             }
 
-            return JToken.FromObject(o).ToObject<T>(serializer);
+            if(current is JsonElement finalElement)
+                return finalElement.Deserialize<T>(MiningcoreJson.Options);
+
+            var serialized = JsonSerializer.SerializeToElement(current, MiningcoreJson.Options);
+            return serialized.Deserialize<T>(MiningcoreJson.Options);
         }
 
         catch

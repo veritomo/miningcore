@@ -3,10 +3,9 @@ using Microsoft.IO;
 using Miningcore.Banning;
 using Miningcore.Configuration;
 using Miningcore.Messaging;
+using Miningcore.Serialization;
 using Miningcore.Tests.Util;
 using Miningcore.Time;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Serialization;
 
 namespace Miningcore.Tests;
 
@@ -33,17 +32,7 @@ public static class ModuleInitializer
 
             var services = new ServiceCollection();
 
-            services.AddSingleton(new JsonSerializerSettings
-            {
-                ContractResolver = new DefaultContractResolver
-                {
-                    NamingStrategy = new CamelCaseNamingStrategy
-                    {
-                        ProcessDictionaryKeys = false
-                    }
-                }
-            });
-
+            services.AddSingleton(MiningcoreJson.Options);
             services.AddSingleton<IMessageBus, MessageBus>();
             services.AddSingleton(new RecyclableMemoryStreamManager
             {

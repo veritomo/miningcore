@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Miningcore.Blockchain.Bitcoin.Configuration;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
@@ -7,10 +8,9 @@ using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Messaging;
 using Miningcore.Rpc;
+using Miningcore.Serialization;
 using Miningcore.Stratum;
 using Miningcore.Time;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using NLog;
 
 namespace Miningcore.Blockchain.Bitcoin;
@@ -18,11 +18,11 @@ namespace Miningcore.Blockchain.Bitcoin;
 public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
 {
     public BitcoinJobManager(
-        JsonSerializerSettings serializerSettings,
+        JsonSerializerOptions serializerOptions,
         IMasterClock clock,
         IMessageBus messageBus,
         IExtraNonceProvider extraNonceProvider) :
-        base(serializerSettings, clock, messageBus, extraNonceProvider)
+        base(serializerOptions, clock, messageBus, extraNonceProvider)
     {
     }
 
@@ -32,12 +32,12 @@ public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
     {
         var result = base.GetBlockTemplateParams();
 
-        if(coin.BlockTemplateRpcExtraParams != null)
+        if(coin.BlockTemplateRpcExtraParams is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } extraParams)
         {
-            if(coin.BlockTemplateRpcExtraParams.Type == JTokenType.Array)
-                result = result.Concat(coin.BlockTemplateRpcExtraParams.ToObject<object[]>() ?? Array.Empty<object>()).ToArray();
+            if(extraParams.ValueKind == JsonValueKind.Array)
+                result = result.Concat(extraParams.Deserialize<object[]>(MiningcoreJson.Options) ?? Array.Empty<object>()).ToArray();
             else
-                result = result.Concat(new []{ coin.BlockTemplateRpcExtraParams.ToObject<object>()}).ToArray();
+                result = result.Concat(new object?[] { extraParams.Deserialize<object>(MiningcoreJson.Options) }).ToArray()!;
         }
 
         return result;
@@ -53,9 +53,9 @@ public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
 
     protected RpcResponse<BlockTemplate> GetBlockTemplateFromJson(string json)
     {
-        var result = JsonConvert.DeserializeObject<JsonRpcResponse>(json);
+        var result = JsonSerializer.Deserialize<JsonRpcResponse>(json, serializerOptions);
 
-        return new RpcResponse<BlockTemplate>(result!.ResultAs<BlockTemplate>());
+        return new RpcResponse<BlockTemplate>(result!.ResultAs<BlockTemplate>()!);
     }
 
     private BitcoinJob CreateJob()

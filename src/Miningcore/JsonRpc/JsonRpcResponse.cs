@@ -1,20 +1,20 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Miningcore.Serialization;
 
 namespace Miningcore.JsonRpc;
 
-[JsonObject(MemberSerialization.OptIn)]
 public class JsonRpcResponse : JsonRpcResponse<object>
 {
     public JsonRpcResponse()
     {
     }
 
-    public JsonRpcResponse(object result, object id = null) : base(result, id)
+    public JsonRpcResponse(object result, object? id = null) : base(result, id)
     {
     }
 
-    public JsonRpcResponse(JsonRpcError ex, object id = null, object result = null) : base(ex, id, result)
+    public JsonRpcResponse(JsonRpcError ex, object? id = null, object? result = null) : base(ex, id, result)
     {
     }
 }
@@ -22,48 +22,45 @@ public class JsonRpcResponse : JsonRpcResponse<object>
 /// <summary>
 /// Represents a Json Rpc Response
 /// </summary>
-[JsonObject(MemberSerialization.OptIn)]
 public class JsonRpcResponse<T>
 {
     public JsonRpcResponse()
     {
     }
 
-    public JsonRpcResponse(T result, object id = null)
+    public JsonRpcResponse(T result, object? id = null)
     {
         Result = result;
         Id = id;
     }
 
-    public JsonRpcResponse(JsonRpcError ex, object id, object result)
+    public JsonRpcResponse(JsonRpcError ex, object? id, object? result)
     {
         Error = ex;
         Id = id;
-
-        if(result != null)
-            Result = JToken.FromObject(result);
+        Result = result;
     }
 
-    //[JsonProperty(PropertyName = "jsonrpc")]
-    //public string JsonRpc => "2.0";
+    [JsonPropertyName("result")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public object? Result { get; set; }
 
-    [JsonProperty(PropertyName = "result", NullValueHandling = NullValueHandling.Ignore)]
-    public object Result { get; set; }
+    [JsonPropertyName("error")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonRpcError? Error { get; set; }
 
-    [JsonProperty(PropertyName = "error", NullValueHandling = NullValueHandling.Ignore)]
-    public JsonRpcError Error { get; set; }
-
-    [JsonProperty(PropertyName = "id", NullValueHandling = NullValueHandling.Ignore)]
-    public object Id { get; set; }
+    [JsonPropertyName("id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public object? Id { get; set; }
 
     [JsonExtensionData]
-    public IDictionary<string, object> Extra { get; set; }
+    public IDictionary<string, object>? Extra { get; set; }
 
-    public TParam ResultAs<TParam>() where TParam : class
+    public TParam? ResultAs<TParam>() where TParam : class
     {
-        if(Result is JToken token)
-            return token.ToObject<TParam>();
+        if(Result is JsonElement element)
+            return element.Deserialize<TParam>(MiningcoreJson.Options);
 
-        return (TParam) Result;
+        return (TParam?) Result;
     }
 }

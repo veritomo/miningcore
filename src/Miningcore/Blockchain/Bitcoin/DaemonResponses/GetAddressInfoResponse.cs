@@ -1,27 +1,27 @@
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 
 namespace Miningcore.Blockchain.Bitcoin.DaemonResponses;
 
 public class AddressInfo
 {
-    [JsonProperty("address")]
+    [JsonPropertyName("address")]
     public string Address { get; set; }
 
-    [JsonProperty("scriptPubKey")]
+    [JsonPropertyName("scriptPubKey")]
     public string ScriptPubKey { get; set; }
 
-    [JsonProperty("ismine")]
+    [JsonPropertyName("ismine")]
     public bool IsMine { get; set; }
 
-    [JsonProperty("iswatchonly")]
+    [JsonPropertyName("iswatchonly")]
     public bool IsWatchOnly { get; set; }
 
-    [JsonProperty("isscript")]
+    [JsonPropertyName("isscript")]
     public bool IsScript { get; set; }
 
-    [JsonProperty("ischange")]
+    [JsonPropertyName("ischange")]
     public bool IsChange { get; set; }
 
-    [JsonProperty("iswitness")]
+    [JsonPropertyName("iswitness")]
     public bool IsWitness { get; set; }
 }

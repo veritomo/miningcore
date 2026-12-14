@@ -1,7 +1,7 @@
+using System.Text.Json.Serialization;
 using Miningcore.Crypto;
 using Miningcore.Crypto.Hashing.Algorithms;
 using NBitcoin;
-using Newtonsoft.Json;
 
 namespace Miningcore.Configuration;
 

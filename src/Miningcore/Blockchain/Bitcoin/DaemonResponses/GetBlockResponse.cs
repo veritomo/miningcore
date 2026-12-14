@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 
 namespace Miningcore.Blockchain.Bitcoin.DaemonResponses;
 
@@ -16,6 +16,6 @@ public class Block
     public uint Size { get; set; }
     public int Confirmations { get; set; }
 
-    [JsonProperty("tx")]
+    [JsonPropertyName("tx")]
     public string[] Transactions { get; set; }
 }

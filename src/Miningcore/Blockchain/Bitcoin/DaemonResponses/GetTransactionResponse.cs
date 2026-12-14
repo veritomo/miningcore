@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 
 namespace Miningcore.Blockchain.Bitcoin.DaemonResponses;
 
@@ -24,7 +24,7 @@ public class Transaction
     public ulong Time { get; set; }
     public ulong TimeReceived { get; set; }
 
-    [JsonProperty("bip125-replaceable")]
+    [JsonPropertyName("bip125-replaceable")]
     public string Bip125Replaceable { get; set; }
 
     public TransactionDetails[] Details { get; set; }

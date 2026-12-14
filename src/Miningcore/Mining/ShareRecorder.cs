@@ -4,6 +4,7 @@ using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -13,7 +14,6 @@ using Miningcore.Notifications.Messages;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
-using Newtonsoft.Json;
 using NLog;
 using Polly;
 using Polly.CircuitBreaker;
@@ -29,7 +29,7 @@ namespace Miningcore.Mining;
 public class ShareRecorder : BackgroundService
 {
     public ShareRecorder(IConnectionFactory cf,
-        JsonSerializerSettings jsonSerializerSettings,
+        JsonSerializerOptions jsonSerializerOptions,
         IShareRepository shareRepo,
         IBlockRepository blockRepo,
         ClusterConfig clusterConfig,
@@ -38,11 +38,11 @@ public class ShareRecorder : BackgroundService
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(blockRepo);
-        Contract.RequiresNonNull(jsonSerializerSettings);
+        Contract.RequiresNonNull(jsonSerializerOptions);
         Contract.RequiresNonNull(messageBus);
 
         this.cf = cf;
-        this.jsonSerializerSettings = jsonSerializerSettings;
+        this.jsonSerializerOptions = jsonSerializerOptions;
         this.messageBus = messageBus;
         this.clusterConfig = clusterConfig;
 
@@ -59,7 +59,7 @@ public class ShareRecorder : BackgroundService
     private readonly IShareRepository shareRepo;
     private readonly IBlockRepository blockRepo;
     private readonly IConnectionFactory cf;
-    private readonly JsonSerializerSettings jsonSerializerSettings;
+    private readonly JsonSerializerOptions jsonSerializerOptions;
     private readonly IMessageBus messageBus;
     private readonly ClusterConfig clusterConfig;
     private readonly Dictionary<string, PoolConfig> pools;
@@ -129,7 +129,7 @@ public class ShareRecorder : BackgroundService
 
                     foreach(var share in shares)
                     {
-                        var json = JsonConvert.SerializeObject(share, jsonSerializerSettings);
+                        var json = JsonSerializer.Serialize(share, jsonSerializerOptions);
                         await writer.WriteLineAsync(json);
                     }
                 }
@@ -190,7 +190,7 @@ public class ShareRecorder : BackgroundService
                         // parse
                         try
                         {
-                            var share = JsonConvert.DeserializeObject<Share>(line, jsonSerializerSettings);
+                            var share = JsonSerializer.Deserialize<Share>(line, jsonSerializerOptions);
                             shares.Add(share);
                         }
 

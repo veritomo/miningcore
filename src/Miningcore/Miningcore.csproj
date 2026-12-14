@@ -25,7 +25,6 @@
         <PackageReference Include="JetBrains.Annotations" />
         <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
         <PackageReference Include="NBitcoin" />
-        <PackageReference Include="Newtonsoft.Json" />
         <PackageReference Include="NLog" />
         <PackageReference Include="NLog.Extensions.Hosting" />
         <PackageReference Include="NLog.Extensions.Logging" />

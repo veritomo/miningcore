@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Miningcore.Crypto.Hashing.Algorithms;
-using Newtonsoft.Json.Linq;
 
 namespace Miningcore.Crypto;
 
@@ -8,19 +8,33 @@ public static class HashAlgorithmFactory
 {
     private static readonly ConcurrentDictionary<string, IHashAlgorithm> cache = new();
 
-    public static IHashAlgorithm? GetHash(JObject? definition)
+    public static IHashAlgorithm? GetHash(JsonElement? definition)
     {
-        if(definition == null)
+        if(definition is not { ValueKind: JsonValueKind.Object } def)
             return null;
 
-        var hash = definition["hash"]?.Value<string>()?.ToLowerInvariant();
+        if(!def.TryGetProperty("hash", out var hashProp))
+            throw new NotSupportedException("Invalid or empty hash value");
+
+        var hash = hashProp.GetString()?.ToLowerInvariant();
 
         if(string.IsNullOrEmpty(hash))
             throw new NotSupportedException($"Invalid or empty hash value {hash}");
 
-        var parameters = definition["args"]?
-            .Select(token => token.Type == JTokenType.Object ? GetHash((JObject) token) : token.Value<object>())
-            .ToArray();
+        object?[]? parameters = null;
+        if(def.TryGetProperty("args", out var argsProp) && argsProp.ValueKind == JsonValueKind.Array)
+        {
+            var list = new List<object?>();
+            foreach(var token in argsProp.EnumerateArray())
+            {
+                if(token.ValueKind == JsonValueKind.Object)
+                    list.Add(GetHash(token));
+                else
+                    list.Add(token);
+            }
+
+            parameters = list.ToArray();
+        }
 
         return InstantiateHash(hash, parameters);
     }

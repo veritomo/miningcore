@@ -1,17 +1,18 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Miningcore.Blockchain.Bitcoin.Configuration;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.Crypto;
 using Miningcore.Extensions;
+using Miningcore.Serialization;
 using Miningcore.Stratum;
 using Miningcore.Time;
 using Miningcore.Util;
 using NBitcoin;
 using NBitcoin.DataEncoders;
-using Newtonsoft.Json.Linq;
 using Contract = Miningcore.Contracts.Contract;
 using Transaction = NBitcoin.Transaction;
 
@@ -434,15 +435,18 @@ public class BitcoinJob
 
     protected virtual Money CreateMasternodeOutputs(Transaction tx, Money reward)
     {
-        if(masterNodeParameters.Masternode != null)
+        if(masterNodeParameters.Masternode is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } mnElement)
         {
-            Masternode[] masternodes;
+            Masternode[]? masternodes;
 
             // Dash v13 Multi-Master-Nodes
-            if(masterNodeParameters.Masternode.Type == JTokenType.Array)
-                masternodes = masterNodeParameters.Masternode.ToObject<Masternode[]>();
+            if(mnElement.ValueKind == JsonValueKind.Array)
+                masternodes = mnElement.Deserialize<Masternode[]>(MiningcoreJson.Options);
             else
-                masternodes = new[] { masterNodeParameters.Masternode.ToObject<Masternode>() };
+            {
+                var single = mnElement.Deserialize<Masternode>(MiningcoreJson.Options);
+                masternodes = single != null ? new[] { single } : null;
+            }
 
             if(masternodes != null)
             {
@@ -492,13 +496,16 @@ public class BitcoinJob
 
     protected virtual Money CreateFounderOutputs(Transaction tx, Money reward)
     {
-        if (founderParameters.Founder != null)
+        if(founderParameters.Founder is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } founderElement)
         {
-            Founder[] founders;
-            if (founderParameters.Founder.Type == JTokenType.Array)
-                founders = founderParameters.Founder.ToObject<Founder[]>();
+            Founder[]? founders;
+            if(founderElement.ValueKind == JsonValueKind.Array)
+                founders = founderElement.Deserialize<Founder[]>(MiningcoreJson.Options);
             else
-                founders = new[] { founderParameters.Founder.ToObject<Founder>() };
+            {
+                var single = founderElement.Deserialize<Founder>(MiningcoreJson.Options);
+                founders = single != null ? new[] { single } : null;
+            }
 
             if(founders != null)
             {
@@ -595,9 +602,9 @@ public class BitcoinJob
 
             if((coin.Symbol == "RTM") || (coin.Symbol == "THOON") || (coin.Symbol == "YERB") || (coin.Symbol == "BTRM"))
             {
-                if(masterNodeParameters.Extra?.ContainsKey("smartnode") == true)
+                if(masterNodeParameters.Extra?.TryGetValue("smartnode", out var smartnode) == true)
                 {
-                    masterNodeParameters.Masternode = JToken.FromObject(masterNodeParameters.Extra["smartnode"]);
+                    masterNodeParameters.Masternode = JsonSerializer.SerializeToElement(smartnode, MiningcoreJson.Options);
                 }
             }
 

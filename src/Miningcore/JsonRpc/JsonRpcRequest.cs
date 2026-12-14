@@ -1,9 +1,9 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Miningcore.Serialization;
 
 namespace Miningcore.JsonRpc;
 
-[JsonObject(MemberSerialization.OptIn)]
 public class JsonRpcRequest : JsonRpcRequest<object>
 {
     public JsonRpcRequest()
@@ -15,7 +15,6 @@ public class JsonRpcRequest : JsonRpcRequest<object>
     }
 }
 
-[JsonObject(MemberSerialization.OptIn)]
 public class JsonRpcRequest<T>
 {
     public JsonRpcRequest()
@@ -29,26 +28,27 @@ public class JsonRpcRequest<T>
         Id = id;
     }
 
-    [JsonProperty("jsonrpc")]
+    [JsonPropertyName("jsonrpc")]
     public string JsonRpc => "2.0";
 
-    [JsonProperty("method", NullValueHandling = NullValueHandling.Ignore)]
+    [JsonPropertyName("method")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string Method { get; set; }
 
-    [JsonProperty("params")]
+    [JsonPropertyName("params")]
     public object Params { get; set; }
 
-    [JsonProperty("id")]
+    [JsonPropertyName("id")]
     public object Id { get; set; }
 
     [JsonExtensionData]
     public IDictionary<string, object> Extra { get; set; }
 
-    public TParam ParamsAs<TParam>() where TParam : class
+    public TParam? ParamsAs<TParam>() where TParam : class
     {
-        if(Params is JToken token)
-            return token.ToObject<TParam>();
+        if(Params is JsonElement element)
+            return element.Deserialize<TParam>(MiningcoreJson.Options);
 
-        return (TParam) Params;
+        return (TParam?) Params;
     }
 }

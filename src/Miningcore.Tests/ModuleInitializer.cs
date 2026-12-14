@@ -1,10 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
 using Miningcore.Banning;
-using Miningcore.Messaging;
+using Miningcore.Notifications;
 using Miningcore.Serialization;
 using Miningcore.Tests.Util;
-using Miningcore.Time;
 
 namespace Miningcore.Tests;
 
@@ -30,12 +29,12 @@ public static class ModuleInitializer
             var services = new ServiceCollection();
 
             services.AddSingleton(MiningcoreJson.Options);
-            services.AddSingleton<IMessageBus, MessageBus>();
+            services.AddSingleton<MetricsPublisher>();
             services.AddSingleton(new RecyclableMemoryStreamManager
             {
                 ThrowExceptionOnToArray = true
             });
-            services.AddSingleton<IMasterClock, MockMasterClock>();
+            services.AddSingleton<TimeProvider, MockMasterClock>();
 
             services.AddSingleton<IntegratedBanManager>();
 

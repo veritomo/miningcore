@@ -1,9 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Reactive;
-using System.Reactive.Disposables;
-using System.Reactive.Linq;
-using System.Reactive.Threading.Tasks;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,13 +9,11 @@ using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Mapping;
-using Miningcore.Messaging;
 using Miningcore.Mining;
-using Miningcore.Notifications.Messages;
+using Miningcore.Notifications;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Repositories;
 using Miningcore.Stratum;
-using Miningcore.Time;
 using Miningcore.Util;
 using Miningcore.VarDiff;
 using NLog;
@@ -37,24 +31,27 @@ public class BitcoinPool : StratumServer
         JsonSerializerOptions serializerOptions,
         IConnectionFactory cf,
         IStatsRepository statsRepo,
-        IMasterClock clock,
-        IMessageBus messageBus,
+        TimeProvider clock,
+        MetricsPublisher metrics,
+        ShareRecorder shareRecorder,
         RecyclableMemoryStreamManager rmsm) :
-        base(serviceProvider, messageBus, rmsm, clock)
+        base(serviceProvider, metrics, rmsm, clock)
     {
         Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(statsRepo);
+        Contract.RequiresNonNull(shareRecorder);
 
         this.serializerOptions = serializerOptions;
         this.cf = cf;
         this.statsRepo = statsRepo;
+        this.shareRecorder = shareRecorder;
     }
 
     private readonly JsonSerializerOptions serializerOptions;
     private readonly IConnectionFactory cf;
     private readonly IStatsRepository statsRepo;
-    private readonly CompositeDisposable disposables = new();
+    private readonly ShareRecorder shareRecorder;
 
     private PoolStats poolStats = new();
     private BlockchainStats blockchainStats;
@@ -101,29 +98,28 @@ public class BitcoinPool : StratumServer
 
     private void EnsureNoZombieClient(StratumConnection connection)
     {
-        Observable.Timer(clock.Now.AddSeconds(10))
-            .TakeUntil(connection.Terminated)
-            .Where(_ => connection.IsAlive)
-            .Subscribe(_ =>
+        _ = Task.Run(async () =>
+        {
+            try
             {
-                try
-                {
-                    if(connection.LastReceive == null)
-                    {
-                        logger.Info(() => $"[{connection.ConnectionId}] Booting zombie-worker (post-connect silence)");
+                await Task.Delay(TimeSpan.FromSeconds(10), connection.ConnectionAborted);
 
-                        Disconnect(connection);
-                    }
-                }
-
-                catch(Exception ex)
+                if(connection.IsAlive && connection.LastReceive == null)
                 {
-                    logger.Error(ex);
+                    logger.Info(() => $"[{connection.ConnectionId}] Booting zombie-worker (post-connect silence)");
+
+                    Disconnect(connection);
                 }
-            }, ex =>
+            }
+            catch(OperationCanceledException)
+            {
+                // Connection closed before zombie check timeout
+            }
+            catch(Exception ex)
             {
                 logger.Error(ex, nameof(EnsureNoZombieClient));
-            });
+            }
+        });
     }
 
     private async Task UpdateVarDiffAsync(StratumConnection connection, bool idle, CancellationToken ct)
@@ -214,7 +210,7 @@ public class BitcoinPool : StratumServer
     {
         if(poolConfig.ClientConnectionTimeout > 0)
         {
-            var lastActivityAgo = clock.Now - connection.Context.LastActivity;
+            var lastActivityAgo = clock.GetUtcNow().UtcDateTime - connection.Context.LastActivity;
 
             if(lastActivityAgo.TotalSeconds > poolConfig.ClientConnectionTimeout)
                 throw new Exception("Detected zombie-worker (idle-timeout exceeded)");
@@ -258,7 +254,6 @@ public class BitcoinPool : StratumServer
 
             if(ratioBad < config.InvalidPercent / 100.0)
             {
-                // reset stats
                 context.Stats.ValidShares = 0;
                 context.Stats.InvalidShares = 0;
             }
@@ -336,21 +331,30 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
 
         await manager.StartAsync(ct);
 
-        disposables.Add(manager.Jobs
-            .Select(job => Observable.FromAsync(() =>
-                Guard(() => OnNewJobAsync(job),
-                    ex => logger.Debug(() => $"{nameof(OnNewJobAsync)}: {ex.Message}"))))
-            .Concat()
-            .Subscribe(_ => { }, ex =>
+        currentJobParams = await manager.Jobs.ReadAsync(ct);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await foreach(var job in manager.Jobs.ReadAllAsync(ct))
+                {
+                    await Guard(() => OnNewJobAsync(job),
+                        ex => logger.Debug(() => $"{nameof(OnNewJobAsync)}: {ex.Message}"));
+                }
+            }
+            catch(OperationCanceledException)
+            {
+                // Pool shutting down
+            }
+            catch(Exception ex)
             {
                 logger.Debug(ex, nameof(OnNewJobAsync));
-            }));
-
-        // start with initial blocktemplate
-        await manager.Jobs.Take(1).ToTask(ct);
+            }
+        }, ct);
     }
 
-    private async Task OnSubscribeAsync(StratumConnection connection, Timestamped<JsonRpcRequest> tsRequest)
+    private async Task OnSubscribeAsync(StratumConnection connection, TimestampedRequest tsRequest)
     {
         var request = tsRequest.Value;
 
@@ -373,16 +377,14 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
 
         await connection.RespondAsync(data, request.Id);
 
-        // setup worker context
         context.IsSubscribed = true;
         context.UserAgent = requestParams.FirstOrDefault()?.Trim();
 
-        // send initial update
         await connection.NotifyAsync(BitcoinStratumMethods.SetDifficulty, new object[] { context.Difficulty });
         await connection.NotifyAsync(BitcoinStratumMethods.MiningNotify, currentJobParams);
     }
 
-    private async Task OnAuthorizeAsync(StratumConnection connection, Timestamped<JsonRpcRequest> tsRequest, CancellationToken ct)
+    private async Task OnAuthorizeAsync(StratumConnection connection, TimestampedRequest tsRequest, CancellationToken ct)
     {
         var request = tsRequest.Value;
 
@@ -395,33 +397,27 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
         var password = requestParams?.Length > 1 ? requestParams[1] : null;
         var passParts = password?.Split(PasswordControlVarsSeparator);
 
-        // extract worker/miner
         var split = workerValue?.Split('.');
         var minerName = split?.FirstOrDefault()?.Trim();
         var workerName = split?.Skip(1).FirstOrDefault()?.Trim() ?? string.Empty;
 
-        // assumes that minerName is an address
         context.IsAuthorized = await manager.ValidateAddressAsync(minerName, ct);
         context.Miner = minerName;
         context.Worker = workerName;
 
         if(context.IsAuthorized)
         {
-            // respond
             await connection.RespondAsync(context.IsAuthorized, request.Id);
 
-            // log association
             logger.Info(() => $"[{connection.ConnectionId}] Authorized worker {workerValue}");
 
-            // extract control vars from password
             var staticDiff = GetStaticDiffFromPassparts(passParts);
 
-            // Static diff
             if(staticDiff.HasValue &&
                (context.VarDiff != null && staticDiff.Value >= context.VarDiff.Config.MinDiff ||
                    context.VarDiff == null && staticDiff.Value > context.Difficulty))
             {
-                context.VarDiff = null; // disable vardiff
+                context.VarDiff = null;
                 context.SetDifficulty(staticDiff.Value);
 
                 logger.Info(() => $"[{connection.ConnectionId}] Setting static difficulty of {staticDiff.Value}");
@@ -436,7 +432,6 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
 
             if(clusterConfig?.Banning?.BanOnLoginFailure is null or true)
             {
-                // issue short-time ban if unauthorized to prevent DDos on daemon (validateaddress RPC)
                 logger.Info(() => $"[{connection.ConnectionId}] Banning unauthorized worker {minerName} for {loginFailureBanTimeout.TotalSeconds} sec");
 
                 banManager.Ban(connection.RemoteEndpoint.Address, loginFailureBanTimeout);
@@ -446,7 +441,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
         }
     }
 
-    private async Task OnSubmitAsync(StratumConnection connection, Timestamped<JsonRpcRequest> tsRequest, CancellationToken ct)
+    private async Task OnSubmitAsync(StratumConnection connection, TimestampedRequest tsRequest, CancellationToken ct)
     {
         var request = tsRequest.Value;
         var context = connection.Context;
@@ -456,8 +451,8 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
             if(request.Id == null)
                 throw new StratumException(StratumError.MinusOne, "missing request id");
 
-            // check age of submission (aged submissions are usually caused by high server load)
-            var requestAge = clock.Now - tsRequest.Timestamp.UtcDateTime;
+            var now = clock.GetUtcNow();
+            var requestAge = now - tsRequest.Timestamp;
 
             if(requestAge > maxShareAge)
             {
@@ -465,10 +460,8 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
                 return;
             }
 
-            // check worker state
-            context.LastActivity = clock.Now;
+            context.LastActivity = now.UtcDateTime;
 
-            // validate worker
             if(!context.IsAuthorized)
                 throw new StratumException(StratumError.UnauthorizedWorker, "unauthorized worker");
             else if(!context.IsSubscribed)
@@ -476,23 +469,18 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
 
             var requestParams = request.ParamsAs<string[]>();
 
-            // submit
             var share = await manager.SubmitShareAsync(connection, requestParams, ct);
             await connection.RespondAsync(true, request.Id);
 
-            // publish
-            messageBus.SendMessage(new StratumShare(connection, share));
+            await shareRecorder.RecordShareAsync(share, ct);
 
-            // telemetry
-            PublishTelemetry(TelemetryCategory.Share, clock.Now - tsRequest.Timestamp.UtcDateTime, true);
+            metrics.RecordShare(poolConfig.Id, true);
 
             logger.Info(() => $"[{connection.ConnectionId}] Share accepted: D={Math.Round(share.Difficulty * BitcoinConstants.ShareMultiplier, 3)}");
 
-            // update pool stats
             if(share.IsBlockCandidate)
-                poolStats.LastPoolBlockTime = clock.Now;
+                poolStats.LastPoolBlockTime = now.UtcDateTime;
 
-            // update client stats
             context.Stats.ValidShares++;
 
             await UpdateVarDiffAsync(connection, false, ct);
@@ -500,26 +488,22 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
 
         catch(StratumException ex)
         {
-            // telemetry
-            PublishTelemetry(TelemetryCategory.Share, clock.Now - tsRequest.Timestamp.UtcDateTime, false);
+            metrics.RecordShare(poolConfig.Id, false);
 
-            // update client stats
             context.Stats.InvalidShares++;
             logger.Info(() => $"[{connection.ConnectionId}] Share rejected: {ex.Message} [{context.UserAgent}]");
 
-            // banning
             ConsiderBan(connection, context, poolConfig.Banning);
 
             throw;
         }
     }
 
-    private async Task OnSuggestDifficultyAsync(StratumConnection connection, Timestamped<JsonRpcRequest> tsRequest)
+    private async Task OnSuggestDifficultyAsync(StratumConnection connection, TimestampedRequest tsRequest)
     {
         var request = tsRequest.Value;
         var context = connection.Context;
 
-        // acknowledge
         await connection.RespondAsync(true, request.Id);
 
         try
@@ -536,7 +520,6 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
                 requestedDiff = (double) Convert.ChangeType(request.Params, TypeCode.Double)!;
             }
 
-            // client may suggest higher-than-base difficulty, but not a lower one
             var poolEndpoint = poolConfig.Ports[connection.LocalEndpoint.Port];
 
             if(requestedDiff > poolEndpoint.Difficulty)
@@ -554,7 +537,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
         }
     }
 
-    private async Task OnConfigureMiningAsync(StratumConnection connection, Timestamped<JsonRpcRequest> tsRequest)
+    private async Task OnConfigureMiningAsync(StratumConnection connection, TimestampedRequest tsRequest)
     {
         var request = tsRequest.Value;
         var context = connection.Context;
@@ -592,10 +575,8 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
         if(extensionParams.TryGetValue(BitcoinStratumExtensions.VersionRollingMask, out var requestedMaskValue))
             requestedMask = uint.Parse(requestedMaskValue.GetString()!, NumberStyles.HexNumber);
 
-        // Compute effective mask
         context.VersionRollingMask = BitcoinConstants.VersionRollingPoolMask & requestedMask;
 
-        // enabled
         result[BitcoinStratumExtensions.VersionRolling] = true;
         result[BitcoinStratumExtensions.VersionRollingMask] = context.VersionRollingMask.Value.ToStringHex8();
 
@@ -607,17 +588,15 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
     {
         var requestedDiff = extensionParams[BitcoinStratumExtensions.MinimumDiffValue].GetDouble();
 
-        // client may suggest higher-than-base difficulty, but not a lower one
         var poolEndpoint = poolConfig.Ports[connection.LocalEndpoint.Port];
 
         if(requestedDiff > poolEndpoint.Difficulty)
         {
-            context.VarDiff = null; // disable vardiff
+            context.VarDiff = null;
             context.SetDifficulty(requestedDiff);
 
             logger.Info(() => $"[{connection.ConnectionId}] Difficulty set to {requestedDiff} as requested by miner. VarDiff now disabled.");
 
-            // enabled
             result[BitcoinStratumExtensions.MinimumDiff] = true;
         }
     }
@@ -632,17 +611,15 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
         {
             var context = connection.Context;
 
-            // varDiff: if the client has a pending difficulty change, apply it now
             if(context.ApplyPendingDifficulty())
                 await connection.NotifyAsync(BitcoinStratumMethods.SetDifficulty, new object[] { context.Difficulty });
 
-            // send job
             await connection.NotifyAsync(BitcoinStratumMethods.MiningNotify, currentJobParams);
         }));
     }
 
     protected override async Task OnRequestAsync(StratumConnection connection,
-        Timestamped<JsonRpcRequest> tsRequest, CancellationToken ct)
+        TimestampedRequest tsRequest, CancellationToken ct)
     {
         var request = tsRequest.Value;
 
@@ -675,11 +652,9 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
                     break;
 
                 case BitcoinStratumMethods.GetTransactions:
-                    // ignored
                     break;
 
                 case BitcoinStratumMethods.MiningMultiVersion:
-                    // ignored
                     break;
 
                 default:
@@ -734,8 +709,6 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
             blockchainStats = manager.BlockchainStats;
 
             LogPoolInfo();
-
-            messageBus.NotifyPoolStatus(this, PoolStatus.Online);
 
             await RunStratum(ct);
         }

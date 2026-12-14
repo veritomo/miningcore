@@ -1,5 +1,4 @@
 using Miningcore.Configuration;
-using Miningcore.Time;
 using Miningcore.VarDiff;
 
 namespace Miningcore.Blockchain.Bitcoin;
@@ -56,11 +55,12 @@ public class BitcoinWorkerContext
     /// </summary>
     public string UserAgent { get; set; }
 
-    public void Init(double difficulty, VarDiffConfig varDiffConfig, IMasterClock clock)
+    public void Init(double difficulty, VarDiffConfig varDiffConfig, TimeProvider clock)
     {
+        var now = clock.GetUtcNow().UtcDateTime;
         Difficulty = difficulty;
-        LastActivity = clock.Now;
-        Created = clock.Now;
+        LastActivity = now;
+        Created = now;
         Stats = new ShareStats();
 
         if(varDiffConfig != null)

@@ -1,15 +1,9 @@
 using System.Collections.Concurrent;
-using System.Reactive.Concurrency;
-using System.Reactive.Disposables;
-using System.Reactive.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
-using Miningcore.Messaging;
-using Miningcore.Mining;
-using Miningcore.Notifications.Messages;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
@@ -18,9 +12,6 @@ using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Payments;
 
-/// <summary>
-/// Coin agnostic payment processor
-/// </summary>
 public class PayoutManager : BackgroundService
 {
     public PayoutManager(
@@ -30,22 +21,22 @@ public class PayoutManager : BackgroundService
         IShareRepository shareRepo,
         IBalanceRepository balanceRepo,
         ClusterConfig clusterConfig,
-        IMessageBus messageBus)
+        ConcurrentDictionary<string, BitcoinPool> pools)
     {
         Contract.RequiresNonNull(serviceProvider);
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(blockRepo);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(balanceRepo);
-        Contract.RequiresNonNull(messageBus);
+        Contract.RequiresNonNull(pools);
 
         this.serviceProvider = serviceProvider;
         this.cf = cf;
         this.blockRepo = blockRepo;
         this.shareRepo = shareRepo;
         this.balanceRepo = balanceRepo;
-        this.messageBus = messageBus;
         this.clusterConfig = clusterConfig;
+        this.pools = pools;
 
         interval = TimeSpan.FromSeconds(clusterConfig.PaymentProcessing.Interval > 0 ?
             clusterConfig.PaymentProcessing.Interval : 600);
@@ -57,28 +48,15 @@ public class PayoutManager : BackgroundService
     private readonly IConnectionFactory cf;
     private readonly IServiceProvider serviceProvider;
     private readonly IShareRepository shareRepo;
-    private readonly IMessageBus messageBus;
     private readonly TimeSpan interval;
-    private readonly ConcurrentDictionary<string, BitcoinPool> pools = new();
+    private readonly ConcurrentDictionary<string, BitcoinPool> pools;
     private readonly ClusterConfig clusterConfig;
-    private readonly CompositeDisposable disposables = new();
 
 #if !DEBUG
     private static readonly TimeSpan initialRunDelay = TimeSpan.FromMinutes(1);
 #else
     private static readonly TimeSpan initialRunDelay = TimeSpan.FromSeconds(15);
 #endif
-
-    private void AttachPool(BitcoinPool pool)
-    {
-        pools.TryAdd(pool.Config.Id, pool);
-    }
-
-    private void OnPoolStatusNotification(PoolStatusNotification notification)
-    {
-        if(notification.Status == PoolStatus.Online)
-            AttachPool(notification.Pool);
-    }
 
     private async Task ProcessPoolsAsync(CancellationToken ct)
     {
@@ -90,11 +68,9 @@ public class PayoutManager : BackgroundService
 
             try
             {
-                // resolve payout handler
                 var handler = serviceProvider.GetRequiredService<BitcoinPayoutHandler>();
                 await handler.ConfigureAsync(clusterConfig, poolConfig, ct);
 
-                // resolve payout scheme
                 var scheme = serviceProvider.GetRequiredKeyedService<IPayoutScheme>(poolConfig.PaymentProcessing.PayoutScheme);
 
                 await UpdatePoolBalancesAsync(pool, poolConfig, handler, scheme, ct);
@@ -129,10 +105,7 @@ public class PayoutManager : BackgroundService
 
     private async Task UpdatePoolBalancesAsync(BitcoinPool pool, PoolConfig poolConfig, BitcoinPayoutHandler handler, IPayoutScheme scheme, CancellationToken ct)
     {
-        // get pending blockRepo for pool
         var pendingBlocks = await cf.Run(con => blockRepo.GetPendingBlocksForPoolAsync(con, poolConfig.Id));
-
-        // classify
         var updatedBlocks = await handler.ClassifyBlocksAsync(pool, pendingBlocks, ct);
 
         if(updatedBlocks.Any())
@@ -143,14 +116,12 @@ public class PayoutManager : BackgroundService
 
                 await cf.RunTx(async (con, tx) =>
                 {
-                    if(!block.Effort.HasValue)  // fill block effort if empty
+                    if(!block.Effort.HasValue)
                         await CalculateBlockEffortAsync(pool, poolConfig, block, handler, ct);
 
                     switch(block.Status)
                     {
                         case BlockStatus.Confirmed:
-                            // blockchains that do not support block-reward payments via coinbase Tx
-                            // must generate balance records for all reward recipients instead
                             var blockReward = await handler.UpdateBlockRewardBalancesAsync(con, tx, pool, block, ct);
 
                             await scheme.UpdateBalancesAsync(con, tx, pool, handler, block, blockReward, ct);
@@ -176,37 +147,16 @@ public class PayoutManager : BackgroundService
             balanceRepo.GetPoolBalancesOverThresholdAsync(con, config.Id, config.PaymentProcessing.MinimumPayment));
 
         if(poolBalancesOverMinimum.Length > 0)
-        {
-            try
-            {
-                await handler.PayoutAsync(pool, poolBalancesOverMinimum, ct);
-            }
-
-            catch(Exception ex)
-            {
-                await NotifyPayoutFailureAsync(poolBalancesOverMinimum, config, ex);
-                throw;
-            }
-        }
-
+            await handler.PayoutAsync(pool, poolBalancesOverMinimum, ct);
         else
             logger.Info(() => $"No balances over configured minimum payout for pool {config.Id}");
     }
 
-    private Task NotifyPayoutFailureAsync(Balance[] balances, PoolConfig pool, Exception ex)
-    {
-        messageBus.SendMessage(new PaymentNotification(pool.Id, ex.Message, balances.Sum(x => x.Amount), BitcoinConstants.CoinSymbol));
-
-        return Task.CompletedTask;
-    }
-
     private async Task CalculateBlockEffortAsync(BitcoinPool pool, PoolConfig poolConfig, Block block, BitcoinPayoutHandler handler, CancellationToken ct)
     {
-        // get share date-range
         var from = DateTime.MinValue;
         var to = block.Created;
 
-        // get last block for pool
         var lastBlock = await cf.Run(con => blockRepo.GetBlockBeforeAsync(con, poolConfig.Id, new[]
         {
             BlockStatus.Confirmed,
@@ -226,44 +176,31 @@ public class PayoutManager : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        try
+        logger.Info(() => "Online");
+
+        // Allow all pools to actually come up before the first payment processing run
+        await Task.Delay(initialRunDelay, ct);
+
+        using var timer = new PeriodicTimer(interval);
+
+        do
         {
-            // monitor pool lifetime
-            disposables.Add(messageBus.Listen<PoolStatusNotification>()
-                .ObserveOn(TaskPoolScheduler.Default)
-                .Subscribe(OnPoolStatusNotification));
-
-            logger.Info(() => "Online");
-
-            // Allow all pools to actually come up before the first payment processing run
-            await Task.Delay(initialRunDelay, ct);
-
-            using var timer = new PeriodicTimer(interval);
-
-            do
+            try
             {
-                try
-                {
-                    await ProcessPoolsAsync(ct);
-                }
+                await ProcessPoolsAsync(ct);
+            }
 
-                catch(OperationCanceledException)
-                {
-                    // ignored
-                }
+            catch(OperationCanceledException)
+            {
+                // ignored
+            }
 
-                catch(Exception ex)
-                {
-                    logger.Error(ex);
-                }
-            } while(await timer.WaitForNextTickAsync(ct));
+            catch(Exception ex)
+            {
+                logger.Error(ex);
+            }
+        } while(await timer.WaitForNextTickAsync(ct));
 
-            logger.Info(() => "Offline");
-        }
-
-        finally
-        {
-            disposables.Dispose();
-        }
+        logger.Info(() => "Offline");
     }
 }

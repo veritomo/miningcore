@@ -3,22 +3,17 @@ using System.IO.Pipelines;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
-using System.Reactive;
-using System.Reactive.Disposables;
-using System.Reactive.Linq;
-using System.Reactive.Subjects;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using System.Threading.Tasks.Dataflow;
+using System.Threading.Channels;
 using Microsoft.IO;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Serialization;
-using Miningcore.Time;
 using Miningcore.Util;
 using NLog;
 using Contract = Miningcore.Contracts.Contract;
@@ -27,16 +22,17 @@ namespace Miningcore.Stratum;
 
 public class StratumConnection
 {
-    public StratumConnection(ILogger logger, RecyclableMemoryStreamManager rmsm, IMasterClock clock, string connectionId, bool gpdrCompliantLogging)
+    public StratumConnection(ILogger logger, RecyclableMemoryStreamManager rmsm, TimeProvider clock, string connectionId, bool gpdrCompliantLogging)
     {
         this.logger = logger;
         this.rmsm = rmsm;
 
         receivePipe = new Pipe(PipeOptions.Default);
 
-        sendQueue = new BufferBlock<object>(new DataflowBlockOptions
+        sendQueue = Channel.CreateBounded<object>(new BoundedChannelOptions(SendQueueCapacity)
         {
-            EnsureOrdered = true,
+            SingleReader = true,
+            FullMode = BoundedChannelFullMode.Wait
         });
 
         this.clock = clock;
@@ -47,16 +43,16 @@ public class StratumConnection
 
     private readonly ILogger logger;
     private readonly RecyclableMemoryStreamManager rmsm;
-    private readonly IMasterClock clock;
+    private readonly TimeProvider clock;
 
     private const int MaxInboundRequestLength = 0x8000;
     public static readonly Encoding Encoding = new UTF8Encoding(false);
 
     private Stream networkStream;
     private readonly Pipe receivePipe;
-    private readonly BufferBlock<object> sendQueue;
+    private readonly Channel<object> sendQueue;
     private BitcoinWorkerContext context;
-    private readonly Subject<Unit> terminated = new();
+    private readonly CancellationTokenSource terminatedCts = new();
     private bool expectingProxyHeader;
     private bool gpdrCompliantLogging;
 
@@ -78,29 +74,26 @@ public class StratumConnection
 
         try
         {
-            // prepare socket
             socket.NoDelay = true;
             socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
 
-            // create stream
-            networkStream = new NetworkStream(socket, true);
+            await using var baseStream = new NetworkStream(socket, true);
+            networkStream = baseStream;
+            SslStream? sslStream = null;
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
-            using(var disposables = new CompositeDisposable(networkStream))
+            try
             {
                 var tls = endpoint.PoolEndpoint.Tls;
 
-                // auto-detect SSL
                 if(endpoint.PoolEndpoint.TlsAuto)
                     tls = await DetectSslHandshake(socket, cts.Token);
 
                 if(tls)
                 {
-                    var sslStream = new SslStream(networkStream, false);
-                    disposables.Add(sslStream);
+                    sslStream = new SslStream(networkStream, false);
 
-                    // TLS handshake
                     await sslStream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
                     {
                         ServerCertificate = cert,
@@ -116,7 +109,6 @@ public class StratumConnection
                 else
                     logger.Info(() => $"[{ConnectionId}] Connection from {RemoteEndpoint.Address.CensorOrReturn(gpdrCompliantLogging)}:{RemoteEndpoint.Port} accepted on port {endpoint.IPEndPoint.Port}");
 
-                // Async I/O loop(s)
                 var tasks = new[]
                 {
                     FillReceivePipeAsync(cts.Token),
@@ -126,21 +118,23 @@ public class StratumConnection
 
                 await Task.WhenAny(tasks);
 
-                // We are done with this client, make sure all tasks complete
                 await receivePipe.Reader.CompleteAsync();
                 await receivePipe.Writer.CompleteAsync();
-                sendQueue.Complete();
+                sendQueue.Writer.TryComplete();
 
-                // additional safety net to ensure remaining tasks don't linger
                 cts.Cancel();
 
-                // Signal completion or error
                 var error = tasks.FirstOrDefault(t => t.IsFaulted)?.Exception;
 
                 if(error == null)
                     onCompleted(this);
                 else
                     onError(this, error);
+            }
+            finally
+            {
+                if(sslStream != null)
+                    await sslStream.DisposeAsync();
             }
         }
 
@@ -151,9 +145,9 @@ public class StratumConnection
 
         finally
         {
-            // Release external observables
             IsAlive = false;
-            terminated.OnNext(Unit.Default);
+            terminatedCts.Cancel();
+            terminatedCts.Dispose();
 
             logger.Info(() => $"[{ConnectionId}] Connection closed");
         }
@@ -164,7 +158,7 @@ public class StratumConnection
     public IPEndPoint RemoteEndpoint { get; private set; }
     public DateTime? LastReceive { get; set; }
     public bool IsAlive { get; set; }
-    public IObservable<Unit> Terminated => terminated.AsObservable();
+    public CancellationToken ConnectionAborted => terminatedCts.Token;
     public BitcoinWorkerContext Context => context;
 
     public void SetContext(BitcoinWorkerContext value)
@@ -199,7 +193,7 @@ public class StratumConnection
 
     public void Disconnect()
     {
-        networkStream.Close();
+        networkStream?.Close();
     }
 
     #endregion // API-Surface
@@ -208,10 +202,10 @@ public class StratumConnection
     {
         Contract.RequiresNonNull(payload);
 
-        if(sendQueue.Count >= SendQueueCapacity)
+        if(!sendQueue.Writer.TryWrite(payload))
             throw new IOException("Sendqueue stalled");
 
-        return sendQueue.SendAsync(payload);
+        return Task.CompletedTask;
     }
 
     private async Task FillReceivePipeAsync(CancellationToken ct)
@@ -222,16 +216,14 @@ public class StratumConnection
 
             var memory = receivePipe.Writer.GetMemory(MaxInboundRequestLength + 1);
 
-            // read from network directly into pipe memory
             var cb = await networkStream.ReadAsync(memory, ct);
             if(cb == 0)
-                break; // EOF
+                break;
 
             logger.Debug(() => $"[{ConnectionId}] [NET] Received data: {Encoding.GetString(memory.Slice(0, cb).Span)}");
 
-            LastReceive = clock.Now;
+            LastReceive = clock.GetUtcNow().UtcDateTime;
 
-            // hand off to pipe
             receivePipe.Writer.Advance(cb);
 
             var result = await receivePipe.Writer.FlushAsync(ct);
@@ -260,7 +252,6 @@ public class StratumConnection
 
             do
             {
-                // Scan buffer for line terminator
                 position = buffer.PositionOf((byte) '\n');
 
                 if(position != null)
@@ -270,7 +261,6 @@ public class StratumConnection
                     if(!expectingProxyHeader || !ProcessProxyHeader(slice, proxyProtocol))
                         await ProcessRequestAsync(ct, onRequestAsync, slice);
 
-                    // Skip consumed section
                     buffer = buffer.Slice(buffer.GetPosition(1, position.Value));
                 }
             } while(position != null);
@@ -284,9 +274,6 @@ public class StratumConnection
 
     private async Task<bool> DetectSslHandshake(Socket socket, CancellationToken ct)
     {
-        // https://tls.ulfheim.net/
-        // https://tls13.ulfheim.net/
-
         const int BufSize = 1;
         var buf = ArrayPool<byte>.Shared.Rent(BufSize);
 
@@ -295,16 +282,13 @@ public class StratumConnection
             var cb = await socket.ReceiveAsync(buf.AsMemory()[..BufSize], SocketFlags.Peek, ct);
 
             if(cb == 0)
-                return false;   // End of stream
+                return false;
 
             if(cb < BufSize)
                 throw new Exception($"Failed to peek at connection's first {BufSize} byte(s)");
 
-            switch(buf[0])
-            {
-                case 0x16: // TLS 1.0 - 1.3
-                    return true;
-            }
+            if(buf[0] == 0x16) // TLS 1.0 - 1.3
+                return true;
         }
 
         finally
@@ -317,13 +301,8 @@ public class StratumConnection
 
     private async Task ProcessSendQueueAsync(CancellationToken ct)
     {
-        while(!ct.IsCancellationRequested)
+        await foreach(var msg in sendQueue.Reader.ReadAllAsync(ct))
         {
-            if(sendQueue.Count >= SendQueueCapacity)
-                throw new IOException($"Send-queue overflow at {sendQueue.Count} of {SendQueueCapacity} items");
-
-            var msg = await sendQueue.ReceiveAsync(ct);
-
             await SendMessage(msg, ct);
         }
     }
@@ -332,18 +311,15 @@ public class StratumConnection
     {
         await using var stream = rmsm.GetStream(nameof(StratumConnection)) as RecyclableMemoryStream;
 
-        // serialize
         await JsonSerializer.SerializeAsync(stream!, msg, msg.GetType(), MiningcoreJson.Options, ct);
 
         logger.Debug(() => $"[{ConnectionId}] Sending: {Encoding.GetString(stream!.GetReadOnlySequence())}");
 
-        // append newline
         stream!.WriteByte((byte) '\n');
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(sendTimeout);
 
-        // send
         stream.Position = 0;
         await stream.CopyToAsync(networkStream, cts.Token);
         await networkStream.FlushAsync(cts.Token);
@@ -388,12 +364,10 @@ public class StratumConnection
             {
                 logger.Debug(() => $"[{ConnectionId}] Received Proxy-Protocol header: {line}");
 
-                // split header parts
                 var parts = line.Split(" ");
                 var remoteAddress = parts[2];
                 var remotePort = parts[4];
 
-                // Update client
                 RemoteEndpoint = new IPEndPoint(IPAddress.Parse(remoteAddress), int.Parse(remotePort));
                 logger.Info(() => $"Real-IP via Proxy-Protocol: {RemoteEndpoint.Address.CensorOrReturn(gpdrCompliantLogging)}");
             }

@@ -5,7 +5,6 @@ using Miningcore.Api.Responses;
 using Miningcore.Banning;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
-using Miningcore.Messaging;
 using Miningcore.Mining;
 using Miningcore.Notifications;
 using Miningcore.Payments;
@@ -15,7 +14,6 @@ using Miningcore.Persistence.Postgres;
 using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Persistence.Repositories;
 using Miningcore.Serialization;
-using Miningcore.Time;
 
 namespace Miningcore;
 
@@ -33,13 +31,12 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(gcStats);
 
         services.AddSingleton(MiningcoreJson.Options);
-
-        services.AddSingleton<IMessageBus, MessageBus>();
+        services.AddSingleton<MetricsPublisher>();
         services.AddSingleton(new RecyclableMemoryStreamManager
         {
             ThrowExceptionOnToArray = true
         });
-        services.AddSingleton<IMasterClock, StandardClock>();
+        services.AddSingleton(TimeProvider.System);
 
         services.AddSingleton<IntegratedBanManager>();
 
@@ -54,14 +51,10 @@ public static class ServiceCollectionExtensions
         // Background services (resolved directly in share recovery mode or hosted)
         services.AddSingleton<ShareRecorder>();
         services.AddSingleton<StatsRecorder>();
-        services.AddSingleton<MetricsPublisher>();
         services.AddSingleton<PayoutManager>();
 
         services.AddHostedService(sp => sp.GetRequiredService<ShareRecorder>());
         services.AddHostedService(sp => sp.GetRequiredService<StatsRecorder>());
-
-        if(clusterConfig.Api == null || clusterConfig.Api.Enabled)
-            services.AddHostedService(sp => sp.GetRequiredService<MetricsPublisher>());
 
         if(clusterConfig.PaymentProcessing?.Enabled == true &&
            clusterConfig.Pools.Any(x => x.PaymentProcessing?.Enabled == true))

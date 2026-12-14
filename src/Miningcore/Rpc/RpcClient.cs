@@ -1,17 +1,12 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.WebSockets;
-using System.Reactive.Disposables;
-using System.Reactive.Linq;
 using System.Text;
 using System.Text.Json;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
-using Miningcore.Messaging;
-using Miningcore.Notifications.Messages;
-using Miningcore.Serialization;
+using Miningcore.Notifications;
 using Miningcore.Util;
 using NLog;
 using Contract = Miningcore.Contracts.Contract;
@@ -23,27 +18,26 @@ namespace Miningcore.Rpc;
 /// </summary>
 public class RpcClient
 {
-    public RpcClient(DaemonEndpointConfig endPoint, JsonSerializerOptions serializerOptions, IMessageBus messageBus, string poolId)
+    public RpcClient(DaemonEndpointConfig endPoint, JsonSerializerOptions serializerOptions, MetricsPublisher metrics, string poolId)
     {
         Contract.RequiresNonNull(serializerOptions);
-        Contract.RequiresNonNull(messageBus);
+        Contract.RequiresNonNull(metrics);
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(poolId));
 
         config = endPoint;
         this.serializerOptions = serializerOptions;
-        this.messageBus = messageBus;
+        this.metrics = metrics;
         this.poolId = poolId;
     }
 
     private readonly JsonSerializerOptions serializerOptions;
     protected readonly DaemonEndpointConfig config;
-    private readonly IMessageBus messageBus;
+    private readonly MetricsPublisher metrics;
     private readonly string poolId;
 
     private static readonly HttpClient httpClient = new(new HttpClientHandler
     {
         AutomaticDecompression = DecompressionMethods.All,
-
         ServerCertificateCustomValidationCallback = (message, cert, chain, errors) => true,
     });
 
@@ -105,17 +99,6 @@ public class RpcClient
         }
     }
 
-    public IObservable<byte[]> WebsocketSubscribe(ILogger logger, CancellationToken ct, DaemonEndpointConfig endPoint,
-        string method, object? payload = null,
-        JsonSerializerOptions? payloadJsonSerializerOptions = null)
-    {
-        Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(method));
-
-        return WebsocketSubscribeEndpoint(logger, ct, endPoint, method, payload, payloadJsonSerializerOptions)
-            .Publish()
-            .RefCount();
-    }
-
     #endregion // API-Surface
 
     private async Task<JsonRpcResponse> RequestAsync(ILogger logger, CancellationToken ct, DaemonEndpointConfig endPoint, string method, object? payload)
@@ -132,42 +115,37 @@ public class RpcClient
         if(!string.IsNullOrEmpty(endPoint.HttpPath))
             requestUrl += $"{(endPoint.HttpPath.StartsWith("/") ? string.Empty : "/")}{endPoint.HttpPath}";
 
-        using(var request = new HttpRequestMessage(HttpMethod.Post, requestUrl))
+        using var request = new HttpRequestMessage(HttpMethod.Post, requestUrl);
+        if(endPoint.Http2)
+            request.Version = new Version(2, 0);
+        else
+            request.Headers.ConnectionClose = false; // enable keep-alive
+
+        // content
+        var json = JsonSerializer.Serialize(rpcRequest, serializerOptions);
+        request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+
+        // auth header
+        if(!string.IsNullOrEmpty(endPoint.User))
         {
-            if(endPoint.Http2)
-                request.Version = new Version(2, 0);
-            else
-                request.Headers.ConnectionClose = false;    // enable keep-alive
-
-            // content
-            var json = JsonSerializer.Serialize(rpcRequest, serializerOptions);
-            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-
-            // auth header
-            if(!string.IsNullOrEmpty(endPoint.User))
-            {
-                var auth = $"{endPoint.User}:{endPoint.Password}";
-                request.Headers.Authorization = new AuthenticationHeaderValue("Basic", auth.ToByteArrayBase64());
-            }
-
-            logger.Trace(() => $"Sending RPC request to {requestUrl}: {json}");
-
-            // send request
-            using(var response = await httpClient.SendAsync(request, ct))
-            {
-                // read response
-                var responseContent = await response.Content.ReadAsStringAsync(ct);
-
-                logger.Trace(() => $"Received RPC response: {responseContent}");
-
-                // deserialize response
-                var result = JsonSerializer.Deserialize<JsonRpcResponse>(responseContent, serializerOptions)!;
-
-                messageBus.SendTelemetry(poolId, TelemetryCategory.RpcRequest, method, sw.Elapsed, response.IsSuccessStatusCode);
-
-                return result;
-            }
+            var auth = $"{endPoint.User}:{endPoint.Password}";
+            request.Headers.Authorization = new AuthenticationHeaderValue("Basic", auth.ToByteArrayBase64());
         }
+
+        logger.Trace(() => $"Sending RPC request to {requestUrl}: {json}");
+
+        // send request
+        using var response = await httpClient.SendAsync(request, ct);
+        var responseContent = await response.Content.ReadAsStringAsync(ct);
+
+        logger.Trace(() => $"Received RPC response: {responseContent}");
+
+        // deserialize response
+        var result = JsonSerializer.Deserialize<JsonRpcResponse>(responseContent, serializerOptions)!;
+
+        metrics.RecordRpcRequest(poolId, method, sw.Elapsed);
+
+        return result;
     }
 
     private async Task<JsonRpcResponse<JsonElement?>[]> BatchRequestAsync(ILogger logger, CancellationToken ct, DaemonEndpointConfig endPoint, RpcRequest[] batch)
@@ -183,134 +161,41 @@ public class RpcClient
         if(!string.IsNullOrEmpty(endPoint.HttpPath))
             requestUrl += $"{(endPoint.HttpPath.StartsWith("/") ? string.Empty : "/")}{endPoint.HttpPath}";
 
-        using(var request = new HttpRequestMessage(HttpMethod.Post, requestUrl))
+        using var request = new HttpRequestMessage(HttpMethod.Post, requestUrl);
+        if(endPoint.Http2)
+            request.Version = new Version(2, 0);
+        else
+            request.Headers.ConnectionClose = false; // enable keep-alive
+
+        // content
+        var json = JsonSerializer.Serialize(rpcRequests, serializerOptions);
+        request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+
+        // auth header
+        if(!string.IsNullOrEmpty(endPoint.User))
         {
-            if(endPoint.Http2)
-                request.Version = new Version(2, 0);
-            else
-                request.Headers.ConnectionClose = false;    // enable keep-alive
-
-            // content
-            var json = JsonSerializer.Serialize(rpcRequests, serializerOptions);
-            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
-
-            // auth header
-            if(!string.IsNullOrEmpty(endPoint.User))
-            {
-                var auth = $"{endPoint.User}:{endPoint.Password}";
-                request.Headers.Authorization = new AuthenticationHeaderValue("Basic", auth.ToByteArrayBase64());
-            }
-
-            logger.Trace(() => $"Sending RPC request to {requestUrl}: {json}");
-
-            // send request
-            using(var response = await httpClient.SendAsync(request, ct))
-            {
-                // deserialize response
-                var responseContent = await response.Content.ReadAsStringAsync(ct);
-
-                logger.Trace(() => $"Received RPC response: {responseContent}");
-
-                var result = JsonSerializer.Deserialize<JsonRpcResponse<JsonElement?>[]>(responseContent, serializerOptions)!;
-
-                messageBus.SendTelemetry(poolId, TelemetryCategory.RpcRequest, string.Join(", ", batch.Select(x => x.Method)),
-                    sw.Elapsed, response.IsSuccessStatusCode);
-
-                return result;
-            }
+            var auth = $"{endPoint.User}:{endPoint.Password}";
+            request.Headers.Authorization = new AuthenticationHeaderValue("Basic", auth.ToByteArrayBase64());
         }
+
+        logger.Trace(() => $"Sending RPC request to {requestUrl}: {json}");
+
+        // send request
+        using var response = await httpClient.SendAsync(request, ct);
+        var responseContent = await response.Content.ReadAsStringAsync(ct);
+
+        logger.Trace(() => $"Received RPC response: {responseContent}");
+
+        var result = JsonSerializer.Deserialize<JsonRpcResponse<JsonElement?>[]>(responseContent, serializerOptions)!;
+
+        metrics.RecordRpcRequest(poolId, string.Join(", ", batch.Select(x => x.Method)), sw.Elapsed);
+
+        return result;
     }
 
-    protected string GetRequestId()
+    protected static string GetRequestId()
     {
         var rpcRequestId = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + StaticRandom.Next(10)).ToString();
         return rpcRequestId;
-    }
-
-    private IObservable<byte[]> WebsocketSubscribeEndpoint(ILogger logger, CancellationToken ct,
-        DaemonEndpointConfig endPoint, string method, object? payload = null,
-        JsonSerializerOptions? payloadJsonSerializerOptions = null)
-    {
-        return Observable.Defer(() => Observable.Create<byte[]>(obs =>
-        {
-            var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-
-            Task.Run(async () =>
-            {
-                using(cts)
-                {
-                    var buf = new byte[0x10000];
-
-                    while(!cts.IsCancellationRequested)
-                    {
-                        try
-                        {
-                            using(var client = new ClientWebSocket())
-                            {
-                                // connect
-                                var protocol = endPoint.Ssl ? "wss" : "ws";
-                                var uri = new Uri($"{protocol}://{endPoint.Host}:{endPoint.Port}{endPoint.HttpPath}");
-                                client.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
-
-                                logger.Debug(() => $"Establishing WebSocket connection to {uri}");
-                                await client.ConnectAsync(uri, cts.Token);
-
-                                // subscribe
-                                var request = new JsonRpcRequest(method, payload, GetRequestId());
-                                var json = JsonSerializer.Serialize(request, payloadJsonSerializerOptions ?? serializerOptions);
-                                var requestData = new ArraySegment<byte>(Encoding.UTF8.GetBytes(json));
-
-                                logger.Debug(() => $"Sending WebSocket subscription request to {uri}");
-                                await client.SendAsync(requestData, WebSocketMessageType.Text, true, cts.Token);
-
-                                // stream response
-                                while(!cts.IsCancellationRequested && client.State == WebSocketState.Open)
-                                {
-                                    await using var stream = new MemoryStream();
-
-                                    do
-                                    {
-                                        var response = await client.ReceiveAsync(buf, cts.Token);
-
-                                        if(response.MessageType == WebSocketMessageType.Binary)
-                                            throw new InvalidDataException("expected text, received binary data");
-
-                                        await stream.WriteAsync(buf, 0, response.Count, cts.Token);
-
-                                        if(response.EndOfMessage)
-                                            break;
-                                    } while(!cts.IsCancellationRequested && client.State == WebSocketState.Open);
-
-                                    logger.Debug(() => $"Received WebSocket message with length {stream.Length}");
-
-                                    // publish
-                                    obs.OnNext(stream.ToArray());
-                                }
-                            }
-                        }
-
-                        catch (TaskCanceledException)
-                        {
-                            break;
-                        }
-
-                        catch (ObjectDisposedException)
-                        {
-                            break;
-                        }
-
-                        catch(Exception ex)
-                        {
-                            logger.Error(() => $"{ex.GetType().Name} '{ex.Message}' while streaming websocket responses. Reconnecting in 5s");
-                        }
-
-                        if(!cts.IsCancellationRequested)
-                            await Task.Delay(TimeSpan.FromSeconds(5), cts.Token);
-                    }
-                }
-            }, cts.Token);
-
-            return Disposable.Create(() => { cts.Cancel(); });
-        }));
     }
 }

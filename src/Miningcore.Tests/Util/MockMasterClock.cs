@@ -1,13 +1,12 @@
 using System;
-using Miningcore.Time;
 
 namespace Miningcore.Tests.Util;
 
-public class MockMasterClock : IMasterClock
+public class MockMasterClock : TimeProvider
 {
     public DateTime CurrentTime { get; set; }
 
-    public DateTime Now => CurrentTime;
+    public override DateTimeOffset GetUtcNow() => new(CurrentTime, TimeSpan.Zero);
 
     public static MockMasterClock FromTicks(long value)
     {

@@ -1,24 +1,22 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Http;
-using Miningcore.Extensions;
-using Miningcore.Messaging;
-using Miningcore.Notifications.Messages;
+using Miningcore.Notifications;
 
 namespace Miningcore.Api.Middlewares;
 
 /// <summary>
-/// Publishes telemetry data of API request execution times
+/// Records API request execution times
 /// </summary>
 public class ApiRequestMetricsMiddleware
 {
-    public ApiRequestMetricsMiddleware(RequestDelegate next, IMessageBus messageBus)
+    public ApiRequestMetricsMiddleware(RequestDelegate next, MetricsPublisher metrics)
     {
         this.next = next;
-        this.messageBus = messageBus;
+        this.metrics = metrics;
     }
 
     private readonly RequestDelegate next;
-    private readonly IMessageBus messageBus;
+    private readonly MetricsPublisher metrics;
 
     public async Task Invoke(HttpContext context)
     {
@@ -29,18 +27,15 @@ public class ApiRequestMetricsMiddleware
             try
             {
                 await next.Invoke(context);
-
-                messageBus.SendTelemetry(context.Request.Path, TelemetryCategory.ApiRequest, null, sw.Elapsed, true);
             }
-
-            catch
+            finally
             {
-                messageBus.SendTelemetry(context.Request.Path, TelemetryCategory.ApiRequest, null, sw.Elapsed, false);
-                throw;
+                metrics.RecordApiRequest(context.Request.Path, sw.Elapsed);
             }
         }
-
         else
+        {
             await next.Invoke(context);
+        }
     }
 }

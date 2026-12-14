@@ -41,13 +41,11 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
     protected readonly IExtraNonceProvider extraNonceProvider;
     protected const int ExtranonceBytes = 4;
     protected int maxActiveJobs = 4;
-    protected bool hasLegacyDaemon;
     protected BitcoinPoolConfigExtra extraPoolConfig;
     protected BitcoinPoolPaymentProcessingConfigExtra extraPoolPaymentProcessingConfig;
     protected readonly List<TJob> validJobs = new();
     protected DateTime? lastJobRebroadcast;
     protected bool hasSubmitBlockMethod;
-    protected bool isPoS;
     protected TimeSpan jobRebroadcastTimeout;
     protected Network network;
     protected IDestination poolAddressDestination;
@@ -117,12 +115,6 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
 
     protected virtual async Task ShowDaemonSyncProgressAsync(CancellationToken ct)
     {
-        if(hasLegacyDaemon)
-        {
-            await ShowDaemonSyncProgressLegacyAsync(ct);
-            return;
-        }
-
         var info = await rpc.ExecuteAsync<BlockchainInfo>(logger, BitcoinCommands.GetBlockchainInfo, ct);
 
         if(info != null)
@@ -149,8 +141,7 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
         {
             var results = await rpc.ExecuteBatchAsync(logger, ct,
                 new RpcRequest(BitcoinCommands.GetMiningInfo),
-                new RpcRequest(BitcoinCommands.GetNetworkInfo),
-                new RpcRequest(BitcoinCommands.GetNetworkHashPS)
+                new RpcRequest(BitcoinCommands.GetNetworkInfo)
             );
 
             if(results.Any(x => x.Error != null))
@@ -166,10 +157,6 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
 
             BlockchainStats.NetworkHashrate = miningInfoResponse.NetworkHashps;
             BlockchainStats.ConnectedPeers = networkInfoResponse.Connections;
-
-            // Fall back to alternative RPC if coin does not report Network HPS (Digibyte)
-            if(BlockchainStats.NetworkHashrate == 0 && results[2].Error == null && results[2].Response.HasValue)
-                BlockchainStats.NetworkHashrate = results[2].Response.Value.GetDouble();
         }
 
         catch(Exception e)
@@ -219,70 +206,6 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
         return new SubmitResult(accepted, block?.Transactions.FirstOrDefault());
     }
 
-    protected async Task<bool> AreDaemonsHealthyLegacyAsync(CancellationToken ct)
-    {
-        var response = await rpc.ExecuteAsync<DaemonInfo>(logger, BitcoinCommands.GetInfo, ct);
-
-        return response.Error == null;
-    }
-
-    protected async Task<bool> AreDaemonsConnectedLegacyAsync(CancellationToken ct)
-    {
-        var response = await rpc.ExecuteAsync<DaemonInfo>(logger, BitcoinCommands.GetInfo, ct);
-
-        return response.Error == null && response.Response.Connections > 0;
-    }
-
-    protected async Task ShowDaemonSyncProgressLegacyAsync(CancellationToken ct)
-    {
-        var info = await rpc.ExecuteAsync<DaemonInfo>(logger, BitcoinCommands.GetInfo, ct);
-
-        if(info != null)
-        {
-            var blockCount = info.Response?.Blocks;
-
-            if(blockCount.HasValue)
-            {
-                // get list of peers and their highest block height to compare to ours
-                var peerInfo = await rpc.ExecuteAsync<PeerInfo[]>(logger, BitcoinCommands.GetPeerInfo, ct);
-                var peers = peerInfo.Response;
-
-                if(peers != null && peers.Length > 0)
-                {
-                    var totalBlocks = peers.Max(x => x.StartingHeight);
-                    var percent = totalBlocks > 0 ? (double) blockCount / totalBlocks * 100 : 0;
-                    logger.Info(() => $"Daemon has downloaded {percent:0.00}% of blockchain from {peers.Length} peers");
-                }
-            }
-        }
-    }
-
-    private async Task UpdateNetworkStatsLegacyAsync(CancellationToken ct)
-    {
-        try
-        {
-            var results = await rpc.ExecuteBatchAsync(logger, ct,
-                new RpcRequest(BitcoinCommands.GetConnectionCount)
-            );
-
-            if(results.Any(x => x.Error != null))
-            {
-                var errors = results.Where(x => x.Error != null).ToArray();
-
-                if(errors.Any())
-                    logger.Warn(() => $"Error(s) refreshing network stats: {string.Join(", ", errors.Select(y => y.Error.Message))}");
-            }
-
-            //BlockchainStats.NetworkHashrate = miningInfoResponse.NetworkHashps;
-            BlockchainStats.ConnectedPeers = results[0].Response?.GetInt32() ?? 0;
-        }
-
-        catch(Exception e)
-        {
-            logger.Error(e);
-        }
-    }
-
     protected virtual void PostChainIdentifyConfigure()
     {
     }
@@ -294,9 +217,6 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
 
     protected override async Task<bool> AreDaemonsHealthyAsync(CancellationToken ct)
     {
-        if(hasLegacyDaemon)
-            return await AreDaemonsHealthyLegacyAsync(ct);
-
         var response = await rpc.ExecuteAsync<BlockchainInfo>(logger, BitcoinCommands.GetBlockchainInfo, ct);
 
         return response.Error == null;
@@ -304,9 +224,6 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
 
     protected override async Task<bool> AreDaemonsConnectedAsync(CancellationToken ct)
     {
-        if(hasLegacyDaemon)
-            return await AreDaemonsConnectedLegacyAsync(ct);
-
         var response = await rpc.ExecuteAsync<NetworkInfo>(logger, BitcoinCommands.GetNetworkInfo, ct);
 
         return response.Error == null && response.Response?.Connections > 0;
@@ -347,8 +264,7 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
         {
             new RpcRequest(BitcoinCommands.ValidateAddress, new[] { poolConfig.Address }),
             new RpcRequest(BitcoinCommands.SubmitBlock),
-            new RpcRequest(!hasLegacyDaemon ? BitcoinCommands.GetBlockchainInfo : BitcoinCommands.GetInfo),
-            new RpcRequest(BitcoinCommands.GetDifficulty),
+            new RpcRequest(BitcoinCommands.GetBlockchainInfo),
             new RpcRequest(BitcoinCommands.GetAddressInfo, new[] { poolConfig.Address }),
         };
 
@@ -370,16 +286,11 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
         // extract results
         var validateAddressResponse = responses[0].Error == null ? responses[0].Response?.Deserialize<ValidateAddressResponse>(serializerOptions) : null;
         var submitBlockResponse = responses[1];
-        var blockchainInfoResponse = !hasLegacyDaemon ? responses[2].Response?.Deserialize<BlockchainInfo>(serializerOptions) : null;
-        var daemonInfoResponse = hasLegacyDaemon ? responses[2].Response?.Deserialize<DaemonInfo>(serializerOptions) : null;
-        var difficultyResponse = responses[3].Response;
-        var addressInfoResponse = responses[4].Error == null ? responses[4].Response?.Deserialize<AddressInfo>(serializerOptions) : null;
+        var blockchainInfoResponse = responses[2].Response?.Deserialize<BlockchainInfo>(serializerOptions);
+        var addressInfoResponse = responses[3].Error == null ? responses[3].Response?.Deserialize<AddressInfo>(serializerOptions) : null;
 
         // chain detection
-        if(!hasLegacyDaemon)
-            network = Network.GetNetwork(blockchainInfoResponse.Chain.ToLower());
-        else
-            network = daemonInfoResponse.Testnet ? Network.TestNet : Network.Main;
+        network = Network.GetNetwork(blockchainInfoResponse!.Chain.ToLower());
 
         PostChainIdentifyConfigure();
 
@@ -387,34 +298,23 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
         if(validateAddressResponse is not {IsValid: true})
             throw new PoolStartupException($"Daemon reports pool-address '{poolConfig.Address}' as invalid", poolConfig.Id);
 
-        isPoS = poolConfig.Template is BitcoinTemplate {IsPseudoPoS: true} ||
-            (difficultyResponse is { ValueKind: JsonValueKind.Object } diffObj &&
-             diffObj.TryGetProperty("proof-of-stake", out _) &&
-             !diffObj.TryGetProperty("proof-of-work", out _));
-
         // Create pool address script from response
-        if(!isPoS)
-        {
-            if(extraPoolConfig != null && extraPoolConfig.AddressType != BitcoinAddressType.Legacy)
-                logger.Info(()=> $"Interpreting pool address {poolConfig.Address} as type {extraPoolConfig?.AddressType.ToString()}");
+        if(extraPoolConfig != null && extraPoolConfig.AddressType != BitcoinAddressType.Legacy)
+            logger.Info(() => $"Interpreting pool address {poolConfig.Address} as type {extraPoolConfig?.AddressType.ToString()}");
 
-            poolAddressDestination = AddressToDestination(poolConfig.Address, extraPoolConfig?.AddressType);
-        }
-
-        else
-            poolAddressDestination = new PubKey(poolConfig.PubKey ?? validateAddressResponse.PubKey);
+        poolAddressDestination = AddressToDestination(poolConfig.Address, extraPoolConfig?.AddressType);
 
         // Payment-processing setup
         if(clusterConfig.PaymentProcessing?.Enabled == true && poolConfig.PaymentProcessing?.Enabled == true)
         {
             // ensure pool owns wallet
             if(validateAddressResponse is {IsMine: false} && addressInfoResponse is {IsMine: false})
-                logger.Warn(()=> $"Daemon does not own pool-address '{poolConfig.Address}'");
+                logger.Warn(() => $"Daemon does not own pool-address '{poolConfig.Address}'");
         }
 
         // update stats
         BlockchainStats.NetworkType = network.Name;
-        BlockchainStats.RewardType = isPoS ? "POS" : "POW";
+        BlockchainStats.RewardType = "POW";
 
         // block submission RPC method
         if(submitBlockResponse.Error?.Message?.ToLower() == "method not found")
@@ -424,15 +324,12 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
         else
             throw new PoolStartupException("Unable detect block submission RPC method", poolConfig.Id);
 
-        if(!hasLegacyDaemon)
-            await UpdateNetworkStatsAsync(ct);
-        else
-            await UpdateNetworkStatsLegacyAsync(ct);
+        await UpdateNetworkStatsAsync(ct);
 
         // Periodically update network stats
         Observable.Interval(TimeSpan.FromMinutes(10))
             .Select(_ => Observable.FromAsync(() =>
-                Guard(()=> !hasLegacyDaemon ? UpdateNetworkStatsAsync(ct) : UpdateNetworkStatsLegacyAsync(ct),
+                Guard(() => UpdateNetworkStatsAsync(ct),
                     ex => logger.Error(ex))))
             .Concat()
             .Subscribe();
@@ -477,8 +374,6 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
 
         if(extraPoolConfig?.MaxActiveJobs.HasValue == true)
             maxActiveJobs = extraPoolConfig.MaxActiveJobs.Value;
-
-        hasLegacyDaemon = extraPoolConfig?.HasLegacyDaemon == true;
 
         base.Configure(pc, cc);
     }

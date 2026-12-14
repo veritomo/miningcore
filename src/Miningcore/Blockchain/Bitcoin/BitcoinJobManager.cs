@@ -28,21 +28,6 @@ public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
 
     private BitcoinTemplate coin;
 
-    protected override object[] GetBlockTemplateParams()
-    {
-        var result = base.GetBlockTemplateParams();
-
-        if(coin.BlockTemplateRpcExtraParams is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } extraParams)
-        {
-            if(extraParams.ValueKind == JsonValueKind.Array)
-                result = result.Concat(extraParams.Deserialize<object[]>(MiningcoreJson.Options) ?? Array.Empty<object>()).ToArray();
-            else
-                result = result.Concat(new object?[] { extraParams.Deserialize<object>(MiningcoreJson.Options) }).ToArray()!;
-        }
-
-        return result;
-    }
-
     protected async Task<RpcResponse<BlockTemplate>> GetBlockTemplateAsync(CancellationToken ct)
     {
         var result = await rpc.ExecuteAsync<BlockTemplate>(logger,
@@ -108,9 +93,9 @@ public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
                 job = CreateJob();
 
                 job.Init(blockTemplate, NextJobId(),
-                    poolConfig, extraPoolConfig, clusterConfig, clock, poolAddressDestination, network, isPoS,
+                    poolConfig, extraPoolConfig, clusterConfig, clock, poolAddressDestination, network,
                     ShareMultiplier, coin.CoinbaseHasherValue, coin.HeaderHasherValue,
-                    !isPoS ? coin.BlockHasherValue : coin.PoSBlockHasherValue ?? coin.BlockHasherValue);
+                    coin.BlockHasherValue);
 
                 lock(jobLock)
                 {
@@ -179,8 +164,6 @@ public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
 
         if(extraPoolConfig?.MaxActiveJobs.HasValue == true)
             maxActiveJobs = extraPoolConfig.MaxActiveJobs.Value;
-
-        hasLegacyDaemon = extraPoolConfig?.HasLegacyDaemon == true;
 
         base.Configure(pc, cc);
     }

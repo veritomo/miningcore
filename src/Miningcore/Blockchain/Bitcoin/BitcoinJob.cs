@@ -1,13 +1,11 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
-using System.Text.Json;
 using Miningcore.Blockchain.Bitcoin.Configuration;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.Crypto;
 using Miningcore.Extensions;
-using Miningcore.Serialization;
 using Miningcore.Stratum;
 using Miningcore.Time;
 using Miningcore.Util;
@@ -26,14 +24,10 @@ public class BitcoinJob
     protected double shareMultiplier;
     protected int extraNoncePlaceHolderLength;
     protected IHashAlgorithm headerHasher;
-    protected bool isPoS;
-    protected string txComment;
-    protected PayeeBlockTemplateExtra payeeParameters;
 
     protected Network network;
     protected IDestination poolAddressDestination;
     protected BitcoinTemplate coin;
-    private BitcoinTemplate.BitcoinNetworkParams networkParams;
     protected readonly ConcurrentDictionary<string, bool> submissions = new(StringComparer.OrdinalIgnoreCase);
     protected uint256 blockTargetValue;
     protected byte[] coinbaseFinal;
@@ -99,13 +93,6 @@ public class BitcoinJob
             // version
             bs.ReadWrite(ref txVersion);
 
-            // timestamp for POS coins
-            if(isPoS)
-            {
-                var timestamp = BlockTemplate.CurTime;
-                bs.ReadWrite(ref timestamp);
-            }
-
             // serialize (simulated) input transaction
             bs.ReadWriteAsVarInt(ref txInputCount);
             stream.Write(sha256Empty);
@@ -138,27 +125,9 @@ public class BitcoinJob
             // misc
             bs.ReadWrite(ref txLockTime);
 
-            // Extension point
-            AppendCoinbaseFinal(bs);
-
             // done
             coinbaseFinal = stream.ToArray();
             coinbaseFinalHex = coinbaseFinal.ToHexString();
-        }
-    }
-
-    protected virtual void AppendCoinbaseFinal(BitcoinStream bs)
-    {
-        if(!string.IsNullOrEmpty(txComment))
-        {
-            var data = Encoding.ASCII.GetBytes(txComment);
-            bs.ReadWriteAsVarString(ref data);
-        }
-
-        if(coin.HasMasterNodes && !string.IsNullOrEmpty(masterNodeParameters.CoinbasePayload))
-        {
-            var data = masterNodeParameters.CoinbasePayload.HexToByteArray();
-            bs.ReadWriteAsVarString(ref data);
         }
     }
 
@@ -215,20 +184,17 @@ public class BitcoinJob
         var now = ((DateTimeOffset) clock.Now).ToUnixTimeSeconds();
 
         // script ops
-        var ops = new List<Op>();
+        var ops = new List<Op>
+        {
+            // push block height
+            Op.GetPushOp(BlockTemplate.Height),
 
-        // push block height
-        ops.Add(Op.GetPushOp(BlockTemplate.Height));
+            // push timestamp
+            Op.GetPushOp(now),
 
-        // optionally push aux-flags
-        if(!coin.CoinbaseIgnoreAuxFlags && !string.IsNullOrEmpty(BlockTemplate.CoinbaseAux?.Flags))
-            ops.Add(Op.GetPushOp(BlockTemplate.CoinbaseAux.Flags.HexToByteArray()));
-
-        // push timestamp
-        ops.Add(Op.GetPushOp(now));
-
-        // push placeholder
-        ops.Add(Op.GetPushOp(0));
+            // push placeholder
+            Op.GetPushOp(0)
+        };
 
         return new Script(ops);
     }
@@ -238,35 +204,9 @@ public class BitcoinJob
         rewardToPool = new Money(BlockTemplate.CoinbaseValue, MoneyUnit.Satoshi);
         var tx = Transaction.Create(network);
 
-        if(coin.HasPayee)
-            rewardToPool = CreatePayeeOutput(tx, rewardToPool);
-
-        if(coin.HasMasterNodes)
-            rewardToPool = CreateMasternodeOutputs(tx, rewardToPool);
-
-        if (coin.HasFounderFee)
-            rewardToPool = CreateFounderOutputs(tx, rewardToPool);
-
-        if (coin.HasMinerFund)
-            rewardToPool = CreateMinerFundOutputs(tx, rewardToPool);
-
-        // Remaining amount goes to pool
         tx.Outputs.Add(rewardToPool, poolAddressDestination);
 
         return tx;
-    }
-
-    protected virtual Money CreatePayeeOutput(Transaction tx, Money reward)
-    {
-        if(payeeParameters?.PayeeAmount != null && payeeParameters.PayeeAmount.Value > 0)
-        {
-            var payeeReward = new Money(payeeParameters.PayeeAmount.Value, MoneyUnit.Satoshi);
-            reward -= payeeReward;
-
-            tx.Outputs.Add(payeeReward, BitcoinUtils.AddressToDestination(payeeParameters.Payee, network));
-        }
-
-        return reward;
     }
 
     protected bool RegisterSubmit(string extraNonce1, string extraNonce2, string nTime, string nonce)
@@ -308,7 +248,7 @@ public class BitcoinJob
         return blockHeader.ToBytes();
     }
 
-    protected virtual (Share Share, string BlockHex) ProcessShareInternal(
+    protected virtual (Share Share, string? BlockHex) ProcessShareInternal(
         StratumConnection worker, string extraNonce2, uint nTime, uint nonce, uint? versionBits)
     {
         var context = worker.ContextAs<BitcoinWorkerContext>();
@@ -322,7 +262,7 @@ public class BitcoinJob
         // hash block-header
         var headerBytes = SerializeHeader(coinbaseHash, nTime, nonce, context.VersionRollingMask, versionBits);
         Span<byte> headerHash = stackalloc byte[32];
-        headerHasher.Digest(headerBytes, headerHash, (ulong) nTime, BlockTemplate, coin, networkParams);
+        headerHasher.Digest(headerBytes, headerHash, (ulong) nTime, BlockTemplate, coin);
         var headerValue = new uint256(headerHash);
 
         // calc share-diff
@@ -407,10 +347,6 @@ public class BitcoinJob
             stream.Write(coinbase);
             stream.Write(rawTransactionBuffer);
 
-            // POS coins require a zero byte appended to block which the daemon replaces with the signature
-            if(isPoS)
-                bs.ReadWrite((byte) 0);
-
             return stream.ToArray();
         }
     }
@@ -429,126 +365,6 @@ public class BitcoinJob
         }
     }
 
-    #region Masternodes
-
-    protected MasterNodeBlockTemplateExtra masterNodeParameters;
-
-    protected virtual Money CreateMasternodeOutputs(Transaction tx, Money reward)
-    {
-        if(masterNodeParameters.Masternode is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } mnElement)
-        {
-            Masternode[]? masternodes;
-
-            // Dash v13 Multi-Master-Nodes
-            if(mnElement.ValueKind == JsonValueKind.Array)
-                masternodes = mnElement.Deserialize<Masternode[]>(MiningcoreJson.Options);
-            else
-            {
-                var single = mnElement.Deserialize<Masternode>(MiningcoreJson.Options);
-                masternodes = single != null ? new[] { single } : null;
-            }
-
-            if(masternodes != null)
-            {
-                foreach(var masterNode in masternodes)
-                {
-                    if(!string.IsNullOrEmpty(masterNode.Payee))
-                    {
-                        var payeeDestination = BitcoinUtils.AddressToDestination(masterNode.Payee, network);
-                        var payeeReward = masterNode.Amount;
-
-                        tx.Outputs.Add(payeeReward, payeeDestination);
-                        reward -= payeeReward;
-                    }
-                }
-            }
-        }
-
-        if(masterNodeParameters.SuperBlocks is { Length: > 0 })
-        {
-            foreach(var superBlock in masterNodeParameters.SuperBlocks)
-            {
-                var payeeAddress = BitcoinUtils.AddressToDestination(superBlock.Payee, network);
-                var payeeReward = superBlock.Amount;
-
-                tx.Outputs.Add(payeeReward, payeeAddress);
-                reward -= payeeReward;
-            }
-        }
-
-        if(!coin.HasPayee && !string.IsNullOrEmpty(masterNodeParameters.Payee))
-        {
-            var payeeAddress = BitcoinUtils.AddressToDestination(masterNodeParameters.Payee, network);
-            var payeeReward = masterNodeParameters.PayeeAmount;
-
-            tx.Outputs.Add(payeeReward, payeeAddress);
-            reward -= payeeReward;
-        }
-
-        return reward;
-    }
-
-    #endregion // Masternodes
-
-    #region Founder
-
-    protected FounderBlockTemplateExtra founderParameters;
-
-    protected virtual Money CreateFounderOutputs(Transaction tx, Money reward)
-    {
-        if(founderParameters.Founder is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } founderElement)
-        {
-            Founder[]? founders;
-            if(founderElement.ValueKind == JsonValueKind.Array)
-                founders = founderElement.Deserialize<Founder[]>(MiningcoreJson.Options);
-            else
-            {
-                var single = founderElement.Deserialize<Founder>(MiningcoreJson.Options);
-                founders = single != null ? new[] { single } : null;
-            }
-
-            if(founders != null)
-            {
-                foreach(var Founder in founders)
-                {
-                    if(!string.IsNullOrEmpty(Founder.Payee))
-                    {
-                        var payeeAddress = BitcoinUtils.AddressToDestination(Founder.Payee, network);
-                        var payeeReward = Founder.Amount;
-
-                        tx.Outputs.Add(payeeReward, payeeAddress);
-                        reward -= payeeReward;
-                    }
-                }
-            }
-        }
-
-        return reward;
-    }
-
-    #endregion // Founder
-
-    #region Minerfund
-
-    protected MinerFundTemplateExtra minerFundParameters;
-
-    protected virtual Money CreateMinerFundOutputs(Transaction tx, Money reward)
-    {
-        var payeeReward = minerFundParameters.MinimumValue;
-
-        if (!string.IsNullOrEmpty(minerFundParameters.Addresses?.FirstOrDefault()))
-        {
-            var payeeAddress = BitcoinUtils.AddressToDestination(minerFundParameters.Addresses[0], network);
-            tx.Outputs.Add(payeeReward, payeeAddress);
-        }
-
-        reward -= payeeReward;
-
-        return reward;
-    }
-
-    #endregion // Founder
-
     #region API-Surface
 
     public BlockTemplate BlockTemplate { get; protected set; }
@@ -557,10 +373,10 @@ public class BitcoinJob
     public string JobId { get; protected set; }
 
     public void Init(BlockTemplate blockTemplate, string jobId,
-        PoolConfig pc, BitcoinPoolConfigExtra extraPoolConfig,
+        PoolConfig pc, BitcoinPoolConfigExtra? extraPoolConfig,
         ClusterConfig cc, IMasterClock clock,
         IDestination poolAddressDestination, Network network,
-        bool isPoS, double shareMultiplier, IHashAlgorithm coinbaseHasher,
+        double shareMultiplier, IHashAlgorithm coinbaseHasher,
         IHashAlgorithm headerHasher, IHashAlgorithm blockHasher)
     {
         Contract.RequiresNonNull(blockTemplate);
@@ -574,7 +390,6 @@ public class BitcoinJob
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(jobId));
 
         coin = pc.Template.As<BitcoinTemplate>();
-        networkParams = coin.GetNetwork(network.ChainName);
         txVersion = coin.CoinbaseTxVersion;
         this.network = network;
         this.clock = clock;
@@ -590,40 +405,7 @@ public class BitcoinJob
         Difficulty = new Target(System.Numerics.BigInteger.Parse(BlockTemplate.Target, NumberStyles.HexNumber)).Difficulty;
 
         extraNoncePlaceHolderLength = BitcoinConstants.ExtranoncePlaceHolderLength;
-        this.isPoS = isPoS;
         this.shareMultiplier = shareMultiplier;
-
-        txComment = !string.IsNullOrEmpty(extraPoolConfig?.CoinbaseTxComment) ?
-            extraPoolConfig.CoinbaseTxComment : coin.CoinbaseTxComment;
-
-        if(coin.HasMasterNodes)
-        {
-            masterNodeParameters = BlockTemplate.Extra.SafeExtensionDataAs<MasterNodeBlockTemplateExtra>();
-
-            if((coin.Symbol == "RTM") || (coin.Symbol == "THOON") || (coin.Symbol == "YERB") || (coin.Symbol == "BTRM"))
-            {
-                if(masterNodeParameters.Extra?.TryGetValue("smartnode", out var smartnode) == true)
-                {
-                    masterNodeParameters.Masternode = JsonSerializer.SerializeToElement(smartnode, MiningcoreJson.Options);
-                }
-            }
-
-            if(!string.IsNullOrEmpty(masterNodeParameters.CoinbasePayload))
-            {
-                txVersion = 3;
-                const uint txType = 5;
-                txVersion += txType << 16;
-            }
-        }
-
-        if(coin.HasPayee)
-            payeeParameters = BlockTemplate.Extra.SafeExtensionDataAs<PayeeBlockTemplateExtra>();
-
-        if (coin.HasFounderFee)
-            founderParameters = BlockTemplate.Extra.SafeExtensionDataAs<FounderBlockTemplateExtra>();
-
-        if (coin.HasMinerFund)
-            minerFundParameters = BlockTemplate.Extra.SafeExtensionDataAs<MinerFundTemplateExtra>("coinbasetxn", "minerfund");
 
         this.coinbaseHasher = coinbaseHasher;
         this.headerHasher = headerHasher;
@@ -665,8 +447,8 @@ public class BitcoinJob
         return jobParams;
     }
 
-    public virtual (Share Share, string BlockHex) ProcessShare(StratumConnection worker,
-        string extraNonce2, string nTime, string nonce, string versionBits = null)
+    public virtual (Share Share, string? BlockHex) ProcessShare(StratumConnection worker,
+        string extraNonce2, string nTime, string nonce, string? versionBits = null)
     {
         Contract.RequiresNonNull(worker);
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(extraNonce2));

@@ -131,19 +131,11 @@ public static class BitcoinCommands
     public const string ValidateAddress = "validateaddress";
     public const string GetAddressInfo = "getaddressinfo";
     public const string GetBlockTemplate = "getblocktemplate";
-    public const string GetBlockSubsidy = "getblocksubsidy";
     public const string SubmitBlock = "submitblock";
     public const string GetBlockchainInfo = "getblockchaininfo";
     public const string GetBlock = "getblock";
     public const string GetTransaction = "gettransaction";
     public const string SendMany = "sendmany";
-    public const string SendToAddress = "sendtoaddress";
     public const string WalletPassphrase = "walletpassphrase";
     public const string WalletLock = "walletlock";
-
-    // Legacy commands
-    public const string GetInfo = "getinfo";
-
-    public const string GetDifficulty = "getdifficulty";
-    public const string GetConnectionCount = "getconnectioncount";
 }

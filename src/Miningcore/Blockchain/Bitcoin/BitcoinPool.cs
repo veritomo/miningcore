@@ -12,6 +12,7 @@ using Miningcore.Mapping;
 using Miningcore.Mining;
 using Miningcore.Notifications;
 using Miningcore.Persistence.Postgres.Repositories;
+using Miningcore.Serialization;
 using Miningcore.Stratum;
 using Miningcore.Util;
 using Miningcore.VarDiff;
@@ -548,8 +549,8 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
         var context = connection.Context;
 
         var requestParams = request.ParamsAs<JsonElement[]>();
-        var extensions = requestParams![0].Deserialize<string[]>(serializerOptions);
-        var extensionParams = requestParams[1].Deserialize<Dictionary<string, JsonElement>>(serializerOptions);
+        var extensions = requestParams![0].Deserialize(MiningcoreJsonContext.Default.StringArray);
+        var extensionParams = requestParams[1].Deserialize(MiningcoreJsonContext.Default.DictionaryStringJsonElement);
         var result = new Dictionary<string, object>();
 
         if(extensions != null)
@@ -667,7 +668,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
                 default:
                     if(logger.IsEnabled(LogLevel.Debug))
                         logger.LogDebug("[{ConnectionId}] Unsupported RPC request: {Request}",
-                            connection.ConnectionId, JsonSerializer.Serialize(request, serializerOptions));
+                            connection.ConnectionId, JsonSerializer.Serialize(request, MiningcoreJsonContext.Default.JsonRpcRequest));
 
                     await connection.RespondErrorAsync(StratumError.Other, $"Unsupported request {request.Method}", request.Id);
                     break;

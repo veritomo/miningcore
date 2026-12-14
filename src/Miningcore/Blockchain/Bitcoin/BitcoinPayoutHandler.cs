@@ -112,7 +112,8 @@ public class BitcoinPayoutHandler
         catch(Exception ex)
         {
             logger.LogError(ex, "[{Category}] Failed to persist payments: {Payments}", LogCategory,
-                JsonSerializer.Serialize(balances.Where(x => x.Amount > 0).ToDictionary(x => x.Address, x => x.Amount), MiningcoreJson.Options));
+                JsonSerializer.Serialize(balances.Where(x => x.Amount > 0).ToDictionary(x => x.Address, x => x.Amount),
+                    MiningcoreJsonContext.Default.DictionaryStringDecimal));
             throw;
         }
     }
@@ -157,7 +158,7 @@ public class BitcoinPayoutHandler
             {
                 var cmdResult = results[j];
 
-                var transactionInfo = cmdResult.Response?.Deserialize<Transaction>(jsonSerializerOptions);
+                var transactionInfo = cmdResult.Response?.Deserialize(MiningcoreJsonContext.Default.Transaction);
                 var block = page[j];
 
                 if(cmdResult.Error != null)

@@ -46,7 +46,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
     private const int RetryCount = 4;
 
-    private class Config
+    public class Config
     {
         public decimal Factor { get; set; }
     }
@@ -60,7 +60,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
         var payoutConfig = poolConfig.PaymentProcessing.PayoutSchemeConfig;
 
         // PPLNS window (see https://bitcointalk.org/index.php?topic=39832)
-        var window = payoutConfig?.Deserialize<Config>(MiningcoreJson.Options)?.Factor ?? 2.0m;
+        var window = payoutConfig?.Deserialize(MiningcoreJsonContext.Default.PplnsConfig)?.Factor ?? 2.0m;
 
         // calculate rewards
         var shares = new Dictionary<string, double>();

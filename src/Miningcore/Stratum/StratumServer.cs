@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
@@ -67,9 +66,6 @@ public abstract class StratumServer
     protected readonly ConcurrentDictionary<string, StratumConnection> connections = new();
     protected static readonly ConcurrentDictionary<string, X509Certificate2> certs = new();
     protected static readonly HashSet<int> ignoredSocketErrors;
-
-    protected static readonly MethodBase streamWriterCtor = typeof(StreamWriter).GetConstructor(
-        new[] { typeof(Stream), typeof(Encoding), typeof(int), typeof(bool) });
 
     protected readonly IServiceProvider serviceProvider;
     protected readonly MetricsPublisher metrics;
@@ -246,9 +242,8 @@ public abstract class StratumServer
             case ObjectDisposedException:
                 break;
 
-            case ArgumentException argEx:
-                if(argEx.TargetSite != streamWriterCtor || argEx.ParamName != "stream")
-                    logger.LogError(ex, "[{ConnectionId}] Connection error", connection.ConnectionId);
+            case ArgumentException:
+                logger.LogError(ex, "[{ConnectionId}] Connection error", connection.ConnectionId);
                 break;
 
             case InvalidOperationException:

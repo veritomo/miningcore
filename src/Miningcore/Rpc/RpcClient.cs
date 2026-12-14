@@ -8,6 +8,7 @@ using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Notifications;
+using Miningcore.Serialization;
 using Miningcore.Util;
 using Contract = Miningcore.Contracts.Contract;
 
@@ -53,7 +54,12 @@ public class RpcClient
             var response = await RequestAsync(logger, ct, config, method, payload);
 
             if(response.Result is JsonElement element)
-                return new RpcResponse<TResponse>(element.Deserialize<TResponse>(serializerOptions)!, response.Error);
+            {
+                if(typeof(TResponse) == typeof(JsonElement?) || typeof(TResponse) == typeof(JsonElement))
+                    return new RpcResponse<TResponse>((TResponse) (object) element, response.Error);
+
+                return new RpcResponse<TResponse>(element.Deserialize(MiningcoreJson.GetTypeInfo<TResponse>())!, response.Error);
+            }
 
             if(response.Result == null)
                 return new RpcResponse<TResponse>(default!, response.Error);
@@ -122,7 +128,7 @@ public class RpcClient
             request.Headers.ConnectionClose = false; // enable keep-alive
 
         // content
-        var json = JsonSerializer.Serialize(rpcRequest, serializerOptions);
+        var json = JsonSerializer.Serialize(rpcRequest, MiningcoreJsonContext.Default.JsonRpcRequestOfObject);
         request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
         // auth header
@@ -141,7 +147,7 @@ public class RpcClient
         PoolLog.RpcResponse(logger, responseContent);
 
         // deserialize response
-        var result = JsonSerializer.Deserialize<JsonRpcResponse>(responseContent, serializerOptions)!;
+        var result = JsonSerializer.Deserialize(responseContent, MiningcoreJsonContext.Default.JsonRpcResponse)!;
 
         metrics.RecordRpcRequest(poolId, method, sw.Elapsed);
 
@@ -168,7 +174,7 @@ public class RpcClient
             request.Headers.ConnectionClose = false; // enable keep-alive
 
         // content
-        var json = JsonSerializer.Serialize(rpcRequests, serializerOptions);
+        var json = JsonSerializer.Serialize(rpcRequests, MiningcoreJsonContext.Default.JsonRpcRequestArrayOfObject);
         request.Content = new StringContent(json, Encoding.UTF8, "application/json");
 
         // auth header
@@ -186,7 +192,7 @@ public class RpcClient
 
         PoolLog.RpcResponse(logger, responseContent);
 
-        var result = JsonSerializer.Deserialize<JsonRpcResponse<JsonElement?>[]>(responseContent, serializerOptions)!;
+        var result = JsonSerializer.Deserialize(responseContent, MiningcoreJsonContext.Default.JsonRpcResponseOfJsonElementArray)!;
 
         metrics.RecordRpcRequest(poolId, string.Join(", ", batch.Select(x => x.Method)), sw.Elapsed);
 

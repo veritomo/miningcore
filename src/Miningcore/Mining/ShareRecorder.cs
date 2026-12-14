@@ -9,6 +9,7 @@ using Miningcore.Extensions;
 using Miningcore.Mapping;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Postgres.Repositories;
+using Miningcore.Serialization;
 using Miningcore.Util;
 using Npgsql;
 using Share = Miningcore.Blockchain.Share;
@@ -158,7 +159,7 @@ public class ShareRecorder : BackgroundService
 
             foreach(var share in shares)
             {
-                var json = JsonSerializer.Serialize(share, jsonSerializerOptions);
+                var json = JsonSerializer.Serialize(share, MiningcoreJsonContext.Default.Share);
                 await writer.WriteLineAsync(json);
             }
         }
@@ -209,7 +210,7 @@ public class ShareRecorder : BackgroundService
 
                 try
                 {
-                    var share = JsonSerializer.Deserialize<Share>(line, jsonSerializerOptions);
+                    var share = JsonSerializer.Deserialize(line, MiningcoreJsonContext.Default.Share);
                     shares.Add(share);
                 }
                 catch(JsonException ex)

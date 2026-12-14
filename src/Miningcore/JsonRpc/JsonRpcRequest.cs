@@ -47,7 +47,7 @@ public class JsonRpcRequest<T>
     public TParam? ParamsAs<TParam>() where TParam : class
     {
         if(Params is JsonElement element)
-            return element.Deserialize<TParam>(MiningcoreJson.Options);
+            return element.Deserialize(MiningcoreJson.GetTypeInfo<TParam>());
 
         return (TParam?) Params;
     }

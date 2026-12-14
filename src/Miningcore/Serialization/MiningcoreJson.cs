@@ -8,23 +8,24 @@ using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.JsonRpc;
+using Miningcore.Payments.PaymentSchemes;
 
 namespace Miningcore.Serialization;
 
 public static class MiningcoreJson
 {
-    public static readonly JsonSerializerOptions Options = CreateOptions(writeIndented: false);
-    public static readonly JsonSerializerOptions IndentedOptions = CreateOptions(writeIndented: true);
+    public static JsonSerializerOptions Options => MiningcoreJsonContext.Default.Options;
 
-    private static JsonSerializerOptions CreateOptions(bool writeIndented) => new()
+    public static JsonTypeInfo<T> GetTypeInfo<T>()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        WriteIndented = writeIndented,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-        TypeInfoResolver = JsonTypeInfoResolver.Combine(MiningcoreJsonContext.Default, new DefaultJsonTypeInfoResolver())
-    };
+        return (JsonTypeInfo<T>) GetTypeInfo(typeof(T));
+    }
+
+    public static JsonTypeInfo GetTypeInfo(Type type)
+    {
+        return MiningcoreJsonContext.Default.GetTypeInfo(type)
+            ?? throw new NotSupportedException($"Type '{type.FullName}' is not registered on {nameof(MiningcoreJsonContext)}.");
+    }
 }
 
 [JsonSourceGenerationOptions(
@@ -35,14 +36,19 @@ public static class MiningcoreJson
 [JsonSerializable(typeof(ClusterConfig))]
 [JsonSerializable(typeof(Share))]
 [JsonSerializable(typeof(JsonRpcRequest))]
-[JsonSerializable(typeof(JsonRpcRequest<object>))]
+[JsonSerializable(typeof(JsonRpcRequest<object>), TypeInfoPropertyName = "JsonRpcRequestOfObject")]
 [JsonSerializable(typeof(JsonRpcRequest<object[]>), TypeInfoPropertyName = "JsonRpcRequestOfObjectArray")]
-[JsonSerializable(typeof(JsonRpcRequest<object>[]))]
+[JsonSerializable(typeof(JsonRpcRequest<object>[]), TypeInfoPropertyName = "JsonRpcRequestArrayOfObject")]
 [JsonSerializable(typeof(JsonRpcResponse))]
-[JsonSerializable(typeof(JsonRpcResponse<JsonElement?>))]
-[JsonSerializable(typeof(JsonRpcResponse<JsonElement?>[]))]
+[JsonSerializable(typeof(JsonRpcResponse<object[]>), TypeInfoPropertyName = "JsonRpcResponseOfObjectArray")]
+[JsonSerializable(typeof(JsonRpcResponse<bool>), TypeInfoPropertyName = "JsonRpcResponseOfBoolean")]
+[JsonSerializable(typeof(JsonRpcResponse<Dictionary<string, object>>), TypeInfoPropertyName = "JsonRpcResponseOfDictionary")]
+[JsonSerializable(typeof(JsonRpcResponse<JsonElement?>), TypeInfoPropertyName = "JsonRpcResponseOfJsonElement")]
+[JsonSerializable(typeof(JsonRpcResponse<JsonElement?>[]), TypeInfoPropertyName = "JsonRpcResponseOfJsonElementArray")]
 [JsonSerializable(typeof(JsonRpcError))]
 [JsonSerializable(typeof(BlockTemplate))]
+[JsonSerializable(typeof(BitcoinJobManager.GbtRulesRequest))]
+[JsonSerializable(typeof(BitcoinJobManager.GbtSubmitRequest))]
 [JsonSerializable(typeof(BlockchainInfo))]
 [JsonSerializable(typeof(MiningInfo))]
 [JsonSerializable(typeof(NetworkInfo))]
@@ -52,14 +58,22 @@ public static class MiningcoreJson
 [JsonSerializable(typeof(Miningcore.Blockchain.Bitcoin.DaemonResponses.Block), TypeInfoPropertyName = "DaemonBlock")]
 [JsonSerializable(typeof(Transaction))]
 [JsonSerializable(typeof(Utxo[]))]
+[JsonSerializable(typeof(PPLNSPaymentScheme.Config), TypeInfoPropertyName = "PplnsConfig")]
 [JsonSerializable(typeof(string))]
-[JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(string[]), TypeInfoPropertyName = "StringArray")]
+[JsonSerializable(typeof(int))]
+[JsonSerializable(typeof(long))]
+[JsonSerializable(typeof(uint))]
+[JsonSerializable(typeof(ulong))]
 [JsonSerializable(typeof(double))]
 [JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(decimal))]
 [JsonSerializable(typeof(object[]))]
+[JsonSerializable(typeof(JsonElement))]
+[JsonSerializable(typeof(JsonElement[]), TypeInfoPropertyName = "JsonElementArray")]
 [JsonSerializable(typeof(Dictionary<string, object>))]
-[JsonSerializable(typeof(Dictionary<string, JsonElement>))]
+[JsonSerializable(typeof(Dictionary<string, decimal>), TypeInfoPropertyName = "DictionaryStringDecimal")]
+[JsonSerializable(typeof(Dictionary<string, JsonElement>), TypeInfoPropertyName = "DictionaryStringJsonElement")]
 [JsonSerializable(typeof(UpdateMinerSettingsRequest))]
 [JsonSerializable(typeof(AdminGcStats))]
 [JsonSerializable(typeof(GetPoolsResponse))]
@@ -78,5 +92,16 @@ public static class MiningcoreJson
 [JsonSerializable(typeof(Miningcore.Api.Responses.WorkerPerformanceStatsContainer[]))]
 [JsonSerializable(typeof(MinerSettings))]
 public partial class MiningcoreJsonContext : JsonSerializerContext
+{
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    WriteIndented = true,
+    UseStringEnumConverter = true)]
+[JsonSerializable(typeof(ClusterConfig))]
+public partial class MiningcoreIndentedJsonContext : JsonSerializerContext
 {
 }

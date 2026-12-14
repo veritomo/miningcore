@@ -114,7 +114,8 @@ public class AdminApiController : ApiControllerBase
             return await minerRepo.GetSettingsAsync(con, tx, mapped.PoolId, mapped.Address);
         });
 
-        logger.LogInformation("Updated settings for pool {PoolId}, miner {Address}", pool.Id, address);
+        var sanitizedAddress = address.Replace("\r", string.Empty).Replace("\n", string.Empty);
+        logger.LogInformation("Updated settings for pool {PoolId}, miner {Address}", pool.Id, sanitizedAddress);
 
         return ModelMapper.ToApiMinerSettings(result);
     }

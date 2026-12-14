@@ -557,7 +557,8 @@ public class PoolApiController : ApiControllerBase
         {
             await minerRepo.UpdateSettingsAsync(con, tx, mapped);
 
-            logger.LogInformation("Updated settings for pool {PoolId}, miner {Address}", pool.Id, address);
+            var sanitizedAddress = address.Replace("\r", string.Empty).Replace("\n", string.Empty);
+            logger.LogInformation("Updated settings for pool {PoolId}, miner {Address}", pool.Id, sanitizedAddress);
 
             var result = await minerRepo.GetSettingsAsync(con, tx, mapped.PoolId, mapped.Address);
             return ModelMapper.ToApiMinerSettings(result);

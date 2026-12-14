@@ -427,19 +427,11 @@ public class Program : BackgroundService
     private static string GetVersion()
     {
         var assembly = Assembly.GetEntryAssembly();
-        var gitVersionInformationType = assembly.GetType("GitVersionInformation");
+        var infoVersion = assembly?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 
-        if(gitVersionInformationType != null)
-        {
-            var assemblySemVer = gitVersionInformationType.GetField("AssemblySemVer").GetValue(null);
-            var branchName = gitVersionInformationType.GetField("BranchName").GetValue(null);
-            var sha = gitVersionInformationType.GetField("Sha").GetValue(null);
-
-            return $"{assemblySemVer}-{branchName} [{sha}]";
-        }
-
-        else
-            return "unknown";
+        return !string.IsNullOrEmpty(infoVersion)
+            ? infoVersion
+            : assembly?.GetName().Version?.ToString() ?? "unknown";
     }
 
     private static void ValidateConfig()

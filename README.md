@@ -69,7 +69,7 @@ This runs in a Linux container and produces a Linux build. Use a Linux host or L
 Build the container image:
 
 ```sh
-docker build -t <your_dockerhubid>/miningcore:v73-foo .
+docker build -t <your_dockerhubid>/miningcore:latest .
 ```
 
 The container expects your configuration file mounted as `/app/config.json`:
@@ -82,7 +82,7 @@ docker run -d \
     --name mc \
     -v "$(pwd)/config_prod.json:/app/config.json" \
     --restart=unless-stopped \
-    <your_dockerhubid>/miningcore:v73-foo
+    <your_dockerhubid>/miningcore:latest
 ```
 
 To clean up unused Docker images and containers afterwards:

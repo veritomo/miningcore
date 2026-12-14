@@ -32,6 +32,7 @@ public class BitcoinPool : StratumServer
         TimeProvider clock,
         MetricsPublisher metrics,
         ShareRecorder shareRecorder,
+        ClusterConfig clusterConfig,
         ILoggerFactory loggerFactory) :
         base(serviceProvider, metrics, clock)
     {
@@ -39,23 +40,26 @@ public class BitcoinPool : StratumServer
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(statsRepo);
         Contract.RequiresNonNull(shareRecorder);
+        Contract.RequiresNonNull(clusterConfig);
+        Contract.RequiresNonNull(clusterConfig.Pool);
         Contract.RequiresNonNull(loggerFactory);
 
         this.serializerOptions = serializerOptions;
         this.cf = cf;
         this.statsRepo = statsRepo;
         this.shareRecorder = shareRecorder;
-        this.loggerFactory = loggerFactory;
+        this.clusterConfig = clusterConfig;
+        poolConfig = clusterConfig.Pool;
+        logger = loggerFactory.CreateLogger<BitcoinPool>();
     }
 
     private readonly JsonSerializerOptions serializerOptions;
     private readonly NpgsqlDataSource cf;
     private readonly StatsRepository statsRepo;
     private readonly ShareRecorder shareRecorder;
-    private readonly ILoggerFactory loggerFactory;
 
     private PoolStats poolStats = new();
-    private BlockchainStats blockchainStats = null!;
+    private BlockchainStats blockchainStats = new();
     private BitcoinJobManager manager = null!;
     private object currentJobParams = null!;
 
@@ -690,16 +694,6 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
     public PoolStats PoolStats => poolStats;
     public BlockchainStats NetworkStats => blockchainStats;
     public double ShareMultiplier => BitcoinConstants.ShareMultiplier;
-
-    public void Configure(PoolConfig pc, ClusterConfig cc)
-    {
-        Contract.RequiresNonNull(pc);
-        Contract.RequiresNonNull(cc);
-
-        logger = loggerFactory.CreateLogger<BitcoinPool>();
-        poolConfig = pc;
-        clusterConfig = cc;
-    }
 
     public double HashrateFromShares(double shares, double interval)
     {

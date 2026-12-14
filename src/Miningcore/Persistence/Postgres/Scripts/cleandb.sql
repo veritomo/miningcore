@@ -1,4 +1,1 @@
-﻿DROP TABLE shares;
-DROP TABLE blocks;
-DROP TABLE balances;
-DROP TABLE payments;
+﻿DROP TABLE IF EXISTS shares, blocks, balances, balance_changes, miner_settings, payments, poolstats, minerstats;

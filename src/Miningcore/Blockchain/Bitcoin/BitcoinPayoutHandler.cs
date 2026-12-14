@@ -4,20 +4,16 @@ using System.Text.Json;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
-using Miningcore.Messaging;
-using Miningcore.Notifications.Messages;
+using Miningcore.Notifications;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
 using Miningcore.Rpc;
 using Miningcore.Serialization;
-using Miningcore.Time;
 using Miningcore.Util;
 using NLog;
-using Polly;
 using Block = Miningcore.Persistence.Model.Block;
 using Contract = Miningcore.Contracts.Contract;
-using static Miningcore.Util.ActionUtils;
 
 namespace Miningcore.Blockchain.Bitcoin;
 
@@ -30,8 +26,8 @@ public class BitcoinPayoutHandler
         IBlockRepository blockRepo,
         IBalanceRepository balanceRepo,
         IPaymentRepository paymentRepo,
-        IMasterClock clock,
-        IMessageBus messageBus)
+        TimeProvider clock,
+        MetricsPublisher metrics)
     {
         Contract.RequiresNonNull(jsonSerializerOptions);
         Contract.RequiresNonNull(cf);
@@ -40,7 +36,7 @@ public class BitcoinPayoutHandler
         Contract.RequiresNonNull(balanceRepo);
         Contract.RequiresNonNull(paymentRepo);
         Contract.RequiresNonNull(clock);
-        Contract.RequiresNonNull(messageBus);
+        Contract.RequiresNonNull(metrics);
 
         this.jsonSerializerOptions = jsonSerializerOptions;
         this.cf = cf;
@@ -49,9 +45,7 @@ public class BitcoinPayoutHandler
         this.balanceRepo = balanceRepo;
         this.paymentRepo = paymentRepo;
         this.clock = clock;
-        this.messageBus = messageBus;
-
-        BuildFaultHandlingPolicy();
+        this.metrics = metrics;
     }
 
     private readonly JsonSerializerOptions jsonSerializerOptions;
@@ -60,9 +54,8 @@ public class BitcoinPayoutHandler
     private readonly IConnectionFactory cf;
     private readonly IPaymentRepository paymentRepo;
     private readonly IShareRepository shareRepo;
-    private readonly IMasterClock clock;
-    private readonly IMessageBus messageBus;
-    private IAsyncPolicy faultPolicy;
+    private readonly TimeProvider clock;
+    private readonly MetricsPublisher metrics;
     private RpcClient rpcClient;
     private ClusterConfig clusterConfig;
     private PoolConfig poolConfig;
@@ -71,15 +64,7 @@ public class BitcoinPayoutHandler
     private const int RetryCount = 8;
     private const string LogCategory = "Bitcoin Payout Handler";
 
-    private void BuildFaultHandlingPolicy()
-    {
-        faultPolicy = Policy
-            .Handle<DbException>()
-            .Or<TimeoutException>()
-            .WaitAndRetryAsync(RetryCount, retryAttempt => TimeSpan.FromSeconds(Math.Pow(2, retryAttempt)), OnRetry);
-    }
-
-    private void OnRetry(Exception ex, TimeSpan timeSpan, int retry, object context)
+    private void OnRetry(Exception ex, TimeSpan timeSpan, int retry)
     {
         logger.Warn(() => $"[{LogCategory}] Retry {retry} in {timeSpan} due to: {ex}");
     }
@@ -91,9 +76,8 @@ public class BitcoinPayoutHandler
 
         try
         {
-            await faultPolicy.ExecuteAsync(async () =>
-            {
-                await cf.RunTx(async (con, tx) =>
+            await RetryHelper.ExecuteWithRetryAsync(
+                () => cf.RunTx(async (con, tx) =>
                 {
                     foreach(var balance in balances)
                     {
@@ -105,7 +89,7 @@ public class BitcoinPayoutHandler
                                 Coin = BitcoinConstants.CoinSymbol,
                                 Address = balance.Address,
                                 Amount = balance.Amount,
-                                Created = clock.Now,
+                                Created = clock.GetUtcNow().UtcDateTime,
                                 TransactionConfirmationData = transactionConfirmation
                             };
 
@@ -115,8 +99,11 @@ public class BitcoinPayoutHandler
                         logger.Info(() => $"[{LogCategory}] Resetting balance of {balance.Address}");
                         await balanceRepo.AddAmountAsync(con, tx, poolConfig.Id, balance.Address, -balance.Amount, "Balance reset after payment");
                     }
-                });
-            });
+                }),
+                RetryCount,
+                attempt => TimeSpan.FromSeconds(Math.Pow(2, attempt)),
+                ex => ex is DbException or TimeoutException,
+                OnRetry);
         }
 
         catch(Exception ex)
@@ -125,18 +112,6 @@ public class BitcoinPayoutHandler
                 $"{JsonSerializer.Serialize(balances.Where(x => x.Amount > 0).ToDictionary(x => x.Address, x => x.Amount), MiningcoreJson.Options)}");
             throw;
         }
-    }
-
-    private void NotifyPayoutSuccess(string poolId, Balance[] balances, string[] txHashes, decimal? txFee)
-    {
-        var explorerLinks = txHashes.Select(x => string.Format(BitcoinConstants.ExplorerTxLink, x)).ToArray();
-
-        messageBus.SendMessage(new PaymentNotification(poolId, null, balances.Sum(x => x.Amount), BitcoinConstants.CoinSymbol, balances.Length, txHashes, explorerLinks, txFee));
-    }
-
-    private void NotifyPayoutFailure(string poolId, Balance[] balances, string error, Exception ex)
-    {
-        messageBus.SendMessage(new PaymentNotification(poolId, error ?? ex?.Message, balances.Sum(x => x.Amount), BitcoinConstants.CoinSymbol));
     }
 
     public Task ConfigureAsync(ClusterConfig cc, PoolConfig pc, CancellationToken ct)
@@ -148,7 +123,7 @@ public class BitcoinPayoutHandler
 
         logger = LogUtil.GetPoolScopedLogger(typeof(BitcoinPayoutHandler), pc);
 
-        rpcClient = new RpcClient(pc.Daemons.First(), jsonSerializerOptions, messageBus, pc.Id);
+        rpcClient = new RpcClient(pc.Daemons.First(), jsonSerializerOptions, metrics, pc.Id);
 
         return Task.CompletedTask;
     }
@@ -165,17 +140,14 @@ public class BitcoinPayoutHandler
 
         for(var i = 0; i < pageCount; i++)
         {
-            // get a page full of blocks
             var page = blocks
                 .Skip(i * pageSize)
                 .Take(pageSize)
                 .ToArray();
 
-            // build command batch (block.TransactionConfirmationData is the hash of the blocks coinbase transaction)
             var batch = page.Select(block => new RpcRequest(BitcoinCommands.GetTransaction,
                 new[] { block.TransactionConfirmationData })).ToArray();
 
-            // execute batch
             var results = await rpcClient.ExecuteBatchAsync(logger, ct, batch);
 
             for(var j = 0; j < results.Length; j++)
@@ -185,10 +157,8 @@ public class BitcoinPayoutHandler
                 var transactionInfo = cmdResult.Response?.Deserialize<Transaction>(jsonSerializerOptions);
                 var block = page[j];
 
-                // check error
                 if(cmdResult.Error != null)
                 {
-                    // Code -5 interpreted as "orphaned"
                     if(cmdResult.Error.Code == -5)
                     {
                         block.Status = BlockStatus.Orphaned;
@@ -196,15 +166,12 @@ public class BitcoinPayoutHandler
                         result.Add(block);
 
                         logger.Info(() => $"[{LogCategory}] Block {block.BlockHeight} classified as orphaned due to daemon error {cmdResult.Error.Code}");
-
-                        messageBus.NotifyBlockUnlocked(poolConfig.Id, block);
                     }
 
                     else
                         logger.Warn(() => $"[{LogCategory}] Daemon reports error '{cmdResult.Error.Message}' (Code {cmdResult.Error.Code}) for transaction {page[j].TransactionConfirmationData}");
                 }
 
-                // missing transaction details are interpreted as "orphaned"
                 else if(transactionInfo?.Details == null || transactionInfo.Details.Length == 0)
                 {
                     block.Status = BlockStatus.Orphaned;
@@ -212,8 +179,6 @@ public class BitcoinPayoutHandler
                     result.Add(block);
 
                     logger.Info(() => $"[{LogCategory}] Block {block.BlockHeight} classified as orphaned due to missing tx details");
-
-                    messageBus.NotifyBlockUnlocked(poolConfig.Id, block);
                 }
 
                 else
@@ -221,24 +186,18 @@ public class BitcoinPayoutHandler
                     switch(transactionInfo.Details[0].Category)
                     {
                         case "immature":
-                            // update progress
                             block.ConfirmationProgress = Math.Min(1.0d, (double) transactionInfo.Confirmations / minConfirmations);
-                            block.Reward = transactionInfo.Amount;  // update actual block-reward from coinbase-tx
+                            block.Reward = transactionInfo.Amount;
                             result.Add(block);
-
-                            messageBus.NotifyBlockConfirmationProgress(poolConfig.Id, block);
                             break;
 
                         case "generate":
-                            // matured and spendable coinbase transaction
                             block.Status = BlockStatus.Confirmed;
                             block.ConfirmationProgress = 1;
-                            block.Reward = transactionInfo.Amount;  // update actual block-reward from coinbase-tx
+                            block.Reward = transactionInfo.Amount;
                             result.Add(block);
 
                             logger.Info(() => $"[{LogCategory}] Unlocked block {block.BlockHeight} worth {FormatAmount(block.Reward)}");
-
-                            messageBus.NotifyBlockUnlocked(poolConfig.Id, block);
                             break;
 
                         default:
@@ -247,8 +206,6 @@ public class BitcoinPayoutHandler
                             block.Status = BlockStatus.Orphaned;
                             block.Reward = 0;
                             result.Add(block);
-
-                            messageBus.NotifyBlockUnlocked(poolConfig.Id, block);
                             break;
                     }
                 }
@@ -262,7 +219,6 @@ public class BitcoinPayoutHandler
     {
         var blockRewardRemaining = block.Reward;
 
-        // Distribute funds to configured reward recipients
         foreach(var recipient in poolConfig.RewardRecipients.Where(x => x.Percentage > 0))
         {
             var amount = block.Reward * (recipient.Percentage / 100.0m);
@@ -270,7 +226,6 @@ public class BitcoinPayoutHandler
 
             blockRewardRemaining -= amount;
 
-            // skip transfers from pool wallet to pool wallet
             if(address != poolConfig.Address)
             {
                 logger.Info(() => $"Crediting {address} with {FormatAmount(amount)}");
@@ -285,7 +240,6 @@ public class BitcoinPayoutHandler
     {
         Contract.RequiresNonNull(balances);
 
-        // build args
         var amounts = balances
             .Where(x => x.Amount > 0)
             .ToDictionary(x => x.Address, x => Math.Round(x.Amount, 4));
@@ -308,25 +262,24 @@ public class BitcoinPayoutHandler
 
             args = new object[]
             {
-                string.Empty, // default account
-                amounts, // addresses and associated amounts
-                1, // only spend funds covered by this many confirmations
-                comment, // tx comment
-                subtractFeesFrom, // distribute transaction fee equally over all recipients
+                string.Empty,
+                amounts,
+                1,
+                comment,
+                subtractFeesFrom,
             };
         }
         else
         {
             args = new object[]
             {
-                string.Empty, // default account
-                amounts, // addresses and associated amounts
+                string.Empty,
+                amounts,
             };
         }
 
         var didUnlockWallet = false;
 
-        // send command
         tryTransfer:
         var result = await rpcClient.ExecuteAsync<string>(logger, BitcoinCommands.SendMany, ct, args);
 
@@ -334,12 +287,10 @@ public class BitcoinPayoutHandler
         {
             if(didUnlockWallet)
             {
-                // lock wallet
                 logger.Info(() => $"[{LogCategory}] Locking wallet");
                 await rpcClient.ExecuteAsync<JsonElement?>(logger, BitcoinCommands.WalletLock, ct);
             }
 
-            // check result
             var txId = result.Response;
 
             if(string.IsNullOrEmpty(txId))
@@ -348,8 +299,6 @@ public class BitcoinPayoutHandler
                 logger.Info(() => $"[{LogCategory}] Payment transaction id: {txId}");
 
             await PersistPaymentsAsync(balances, txId);
-
-            NotifyPayoutSuccess(poolConfig.Id, balances, new[] { txId }, null);
         }
         else
         {
@@ -363,7 +312,7 @@ public class BitcoinPayoutHandler
                     var unlockResult = await rpcClient.ExecuteAsync<JsonElement?>(logger, BitcoinCommands.WalletPassphrase, ct, new[]
                     {
                         walletPassword,
-                        (object) 5 // unlock for N seconds
+                        (object) 5
                     });
 
                     if(unlockResult.Error == null)
@@ -382,8 +331,6 @@ public class BitcoinPayoutHandler
             else
             {
                 logger.Error(() => $"[{LogCategory}] {BitcoinCommands.SendMany} returned error: {result.Error.Message} code {result.Error.Code}");
-
-                NotifyPayoutFailure(poolConfig.Id, balances, $"{BitcoinCommands.SendMany} returned error: {result.Error.Message} code {result.Error.Code}", null);
             }
         }
     }

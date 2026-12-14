@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
-using System.Reactive;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Authentication;
@@ -14,9 +13,7 @@ using Miningcore.Banning;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
-using Miningcore.Messaging;
-using Miningcore.Notifications.Messages;
-using Miningcore.Time;
+using Miningcore.Notifications;
 using Miningcore.Util;
 using NLog;
 using Contract = Miningcore.Contracts.Contract;
@@ -24,21 +21,23 @@ using static Miningcore.Util.ActionUtils;
 
 namespace Miningcore.Stratum;
 
+public readonly record struct TimestampedRequest(JsonRpcRequest Value, DateTimeOffset Timestamp);
+
 public abstract class StratumServer
 {
     protected StratumServer(
         IServiceProvider serviceProvider,
-        IMessageBus messageBus,
+        MetricsPublisher metrics,
         RecyclableMemoryStreamManager rmsm,
-        IMasterClock clock)
+        TimeProvider clock)
     {
         Contract.RequiresNonNull(serviceProvider);
-        Contract.RequiresNonNull(messageBus);
+        Contract.RequiresNonNull(metrics);
         Contract.RequiresNonNull(rmsm);
         Contract.RequiresNonNull(clock);
 
         this.serviceProvider = serviceProvider;
-        this.messageBus = messageBus;
+        this.metrics = metrics;
         this.rmsm = rmsm;
         this.clock = clock;
     }
@@ -77,9 +76,9 @@ public abstract class StratumServer
         new[] { typeof(Stream), typeof(Encoding), typeof(int), typeof(bool) });
 
     protected readonly IServiceProvider serviceProvider;
-    protected readonly IMessageBus messageBus;
+    protected readonly MetricsPublisher metrics;
     private readonly RecyclableMemoryStreamManager rmsm;
-    protected readonly IMasterClock clock;
+    protected readonly TimeProvider clock;
     protected ClusterConfig clusterConfig;
     protected PoolConfig poolConfig;
     protected IntegratedBanManager banManager;
@@ -119,13 +118,11 @@ public abstract class StratumServer
 
             catch(OperationCanceledException)
             {
-                // ignored
                 break;
             }
 
             catch(ObjectDisposedException)
             {
-                // ignored
                 break;
             }
 
@@ -148,11 +145,9 @@ public abstract class StratumServer
                 return;
             }
 
-            // dispose of banned clients as early as possible
-            if (DisconnectIfBanned(socket, remoteEndpoint))
+            if(DisconnectIfBanned(socket, remoteEndpoint))
                 return;
 
-            // init connection
             var connection = new StratumConnection(logger, rmsm, clock, CorrelationIdGenerator.GetNextId(), clusterConfig.Logging.GPDRCompliant);
 
             logger.Info(() => $"[{connection.ConnectionId}] Accepting connection from {remoteEndpoint.Address.CensorOrReturn(clusterConfig.Logging.GPDRCompliant)}:{remoteEndpoint.Port} ...");
@@ -161,7 +156,7 @@ public abstract class StratumServer
             OnConnect(connection, port.IPEndPoint);
 
             connection.DispatchAsync(socket, ct, port, remoteEndpoint, cert, OnRequestAsync, OnConnectionComplete, OnConnectionError);
-        }, ex=> logger.Error(ex)), ct);
+        }, ex => logger.Error(ex)), ct);
     }
 
     protected void RegisterConnection(StratumConnection connection)
@@ -169,7 +164,7 @@ public abstract class StratumServer
         var result = connections.TryAdd(connection.ConnectionId, connection);
         Debug.Assert(result);
 
-        PublishTelemetry(TelemetryCategory.Connections, TimeSpan.Zero, true, connections.Count);
+        metrics.RecordConnections(poolConfig.Id, connections.Count);
     }
 
     protected void UnregisterConnection(StratumConnection connection)
@@ -177,14 +172,13 @@ public abstract class StratumServer
         var result = connections.TryRemove(connection.ConnectionId, out _);
         Debug.Assert(result);
 
-        PublishTelemetry(TelemetryCategory.Connections, TimeSpan.Zero, true, connections.Count);
+        metrics.RecordConnections(poolConfig.Id, connections.Count);
     }
 
     protected abstract void OnConnect(StratumConnection connection, IPEndPoint portItem1);
 
     protected async Task OnRequestAsync(StratumConnection connection, JsonRpcRequest request, CancellationToken ct)
     {
-        // boot pre-connected clients
         if(banManager?.IsBanned(connection.RemoteEndpoint.Address) == true)
         {
             logger.Info(() => $"[{connection.ConnectionId}] Disconnecting banned client @ {connection.RemoteEndpoint.Address}");
@@ -194,11 +188,11 @@ public abstract class StratumServer
 
         logger.Debug(() => $"[{connection.ConnectionId}] Dispatching request '{request.Method}' [{request.Id}]");
 
-        var tsRequest = new Timestamped<JsonRpcRequest>(request, clock.Now);
+        var tsRequest = new TimestampedRequest(request, clock.GetUtcNow());
 
         await OnRequestAsync(connection, tsRequest, ct);
 
-        PublishTelemetry(TelemetryCategory.StratumRequest, request.Method, clock.Now - tsRequest.Timestamp);
+        metrics.RecordStratumRequest(poolConfig.Id, request.Method, clock.GetUtcNow() - tsRequest.Timestamp);
     }
 
     protected void OnConnectionError(StratumConnection connection, Exception ex)
@@ -221,7 +215,6 @@ public abstract class StratumServer
                 break;
 
             case JsonException jsonEx:
-                // junk received (invalid json)
                 logger.Error(() => $"[{connection.ConnectionId}] Connection json error: {jsonEx.Message}");
 
                 if(clusterConfig.Banning?.BanOnJunkReceive.HasValue == false || clusterConfig.Banning?.BanOnJunkReceive == true)
@@ -232,7 +225,6 @@ public abstract class StratumServer
                 break;
 
             case AuthenticationException authEx:
-                // junk received (SSL handshake)
                 logger.Error(() => $"[{connection.ConnectionId}] Connection json error: {authEx.Message}");
 
                 if(clusterConfig.Banning?.BanOnJunkReceive.HasValue == false || clusterConfig.Banning?.BanOnJunkReceive == true)
@@ -243,7 +235,6 @@ public abstract class StratumServer
                 break;
 
             case IOException ioEx:
-                // junk received (SSL handshake)
                 logger.Error(() => $"[{connection.ConnectionId}] Connection json error: {ioEx.Message}");
 
                 if(ioEx.Source == "System.Net.Security")
@@ -257,7 +248,6 @@ public abstract class StratumServer
                 break;
 
             case ObjectDisposedException:
-                // socket disposed
                 break;
 
             case ArgumentException argEx:
@@ -266,7 +256,6 @@ public abstract class StratumServer
                 break;
 
             case InvalidOperationException:
-                // The source completed without providing data to receive
                 break;
 
             default:
@@ -298,7 +287,7 @@ public abstract class StratumServer
 
         if(!certs.TryGetValue(port.PoolEndpoint.TlsPfxFile, out var cert))
         {
-            cert = Guard(()=> new X509Certificate2(port.PoolEndpoint.TlsPfxFile, port.PoolEndpoint.TlsPfxPassword), ex =>
+            cert = Guard(() => new X509Certificate2(port.PoolEndpoint.TlsPfxFile, port.PoolEndpoint.TlsPfxPassword), ex =>
             {
                 logger.Info(() => $"Failed to load TLS certificate {port.PoolEndpoint.TlsPfxFile}: {ex.Message}");
                 throw ex;
@@ -315,7 +304,7 @@ public abstract class StratumServer
         if(remoteEndpoint == null || banManager == null)
             return false;
 
-        if (banManager.IsBanned(remoteEndpoint.Address))
+        if(banManager.IsBanned(remoteEndpoint.Address))
         {
             logger.Debug(() => $"Disconnecting banned ip {remoteEndpoint.Address}");
             socket.Close();
@@ -326,15 +315,5 @@ public abstract class StratumServer
         return false;
     }
 
-    protected void PublishTelemetry(TelemetryCategory cat, TimeSpan elapsed, bool? success = null, int? total = null)
-    {
-        messageBus.SendTelemetry(poolConfig.Id, cat, elapsed, success, null, total);
-    }
-
-    protected void PublishTelemetry(TelemetryCategory cat, string info, TimeSpan elapsed, bool? success = null, int? total = null)
-    {
-        messageBus.SendTelemetry(poolConfig.Id, cat, info, elapsed, success, null, total);
-    }
-
-    protected abstract Task OnRequestAsync(StratumConnection connection, Timestamped<JsonRpcRequest> request, CancellationToken ct);
+    protected abstract Task OnRequestAsync(StratumConnection connection, TimestampedRequest request, CancellationToken ct);
 }

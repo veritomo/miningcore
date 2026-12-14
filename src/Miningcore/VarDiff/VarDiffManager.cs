@@ -2,7 +2,6 @@ using CircularBuffer;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
-using Miningcore.Time;
 
 namespace Miningcore.VarDiff;
 
@@ -11,11 +10,11 @@ public static class VarDiffManager
     private const int BufferSize = 10;  // Last 10 shares should be enough
     private const double SafetyMargin = 1;    // ensure we don't miss a cycle due a sub-second fraction delta;
 
-    public static double? Update(BitcoinWorkerContext context, VarDiffConfig options, IMasterClock clock)
+    public static double? Update(BitcoinWorkerContext context, VarDiffConfig options, TimeProvider clock)
     {
         var ctx = context.VarDiff;
         var difficulty = context.Difficulty;
-        var now = clock.Now;
+        var now = clock.GetUtcNow().UtcDateTime;
         var ts = now.ToUnixSeconds();
 
         try
@@ -70,7 +69,7 @@ public static class VarDiffManager
         return null;
     }
 
-    public static double? IdleUpdate(BitcoinWorkerContext context, VarDiffConfig options, IMasterClock clock)
+    public static double? IdleUpdate(BitcoinWorkerContext context, VarDiffConfig options, TimeProvider clock)
     {
         var ctx = context.VarDiff;
         var difficulty = context.Difficulty;
@@ -81,7 +80,7 @@ public static class VarDiffManager
 
         try
         {
-            var now = clock.Now;
+            var now = clock.GetUtcNow().UtcDateTime;
             var ts = now.ToUnixSeconds();
             double timeDelta;
 
@@ -125,7 +124,7 @@ public static class VarDiffManager
     /// Assumes to be called with lock held
     /// </summary>
     private static bool TryApplyNewDiff(ref double newDiff, double oldDiff, double minDiff, double maxDiff, double ts,
-        VarDiffContext ctx, VarDiffConfig options, IMasterClock clock)
+        VarDiffContext ctx, VarDiffConfig options, TimeProvider clock)
     {
         // Max delta
         if(options.MaxDelta is > 0)
@@ -152,7 +151,7 @@ public static class VarDiffManager
             return false;
 
         ctx.LastRetarget = ts;
-        ctx.LastUpdate = clock.Now;
+        ctx.LastUpdate = clock.GetUtcNow().UtcDateTime;
 
         // Due to change of diff, Buffer needs to be cleared
         if(ctx.TimeBuffer != null)

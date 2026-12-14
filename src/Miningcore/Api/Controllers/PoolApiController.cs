@@ -12,7 +12,6 @@ using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Model.Projections;
 using Miningcore.Persistence.Repositories;
-using Miningcore.Time;
 using System.Collections.Concurrent;
 using System.Data;
 using System.Globalization;
@@ -34,7 +33,7 @@ public class PoolApiController : ApiControllerBase
         IMinerRepository minerRepo,
         IShareRepository shareRepo,
         IPaymentRepository paymentsRepo,
-        IMasterClock clock,
+        TimeProvider clock,
         ConcurrentDictionary<string, BitcoinPool> pools,
         IActionDescriptorCollectionProvider _adcp) : base(clusterConfig, cf)
     {
@@ -53,7 +52,7 @@ public class PoolApiController : ApiControllerBase
     private readonly IPaymentRepository paymentsRepo;
     private readonly IMinerRepository minerRepo;
     private readonly IShareRepository shareRepo;
-    private readonly IMasterClock clock;
+    private readonly TimeProvider clock;
     private readonly IActionDescriptorCollectionProvider adcp;
     private readonly ConcurrentDictionary<string, BitcoinPool> pools;
 
@@ -86,11 +85,11 @@ public class PoolApiController : ApiControllerBase
                 if(lastBlockTime.HasValue)
                 {
                     DateTime startTime = lastBlockTime.Value;
-                    var poolEffort = await cf.Run(con => shareRepo.GetEffortBetweenCreatedAsync(con, config.Id, pool.ShareMultiplier, startTime, clock.Now));
+                    var poolEffort = await cf.Run(con => shareRepo.GetEffortBetweenCreatedAsync(con, config.Id, pool.ShareMultiplier, startTime, clock.GetUtcNow().UtcDateTime));
                     result.PoolEffort = poolEffort.Value;
                 }
 
-                var from = clock.Now.AddHours(-topMinersRange);
+                var from = clock.GetUtcNow().UtcDateTime.AddHours(-topMinersRange);
 
                 var minersByHashrate = await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, config.Id, from, 0, 15, ct));
 
@@ -154,11 +153,11 @@ public class PoolApiController : ApiControllerBase
         if(lastBlockTime.HasValue)
         {
             DateTime startTime = lastBlockTime.Value;
-            var poolEffort = await cf.Run(con => shareRepo.GetEffortBetweenCreatedAsync(con, pool.Id, poolInstance.ShareMultiplier, startTime, clock.Now));
+            var poolEffort = await cf.Run(con => shareRepo.GetEffortBetweenCreatedAsync(con, pool.Id, poolInstance.ShareMultiplier, startTime, clock.GetUtcNow().UtcDateTime));
             response.Pool.PoolEffort = poolEffort.Value;
         }
 
-        var from = clock.Now.AddHours(-topMinersRange);
+        var from = clock.GetUtcNow().UtcDateTime.AddHours(-topMinersRange);
 
         response.Pool.TopMiners = (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, pool.Id, from, 0, 15, ct)))
             .Select(ModelMapper.ToApiMinerPerformanceStats)
@@ -176,7 +175,7 @@ public class PoolApiController : ApiControllerBase
         var ct = HttpContext.RequestAborted;
 
         // set range
-        var end = clock.Now;
+        var end = clock.GetUtcNow().UtcDateTime;
         DateTime start;
 
         switch(range)
@@ -211,7 +210,7 @@ public class PoolApiController : ApiControllerBase
         var ct = HttpContext.RequestAborted;
 
         // set range
-        var end = clock.Now;
+        var end = clock.GetUtcNow().UtcDateTime;
         var start = end.AddHours(-topMinersRange);
 
         var miners = (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, pool.Id, start, page, pageSize, ct)))
@@ -570,7 +569,7 @@ public class PoolApiController : ApiControllerBase
         SampleRange mode, PoolConfig pool, string address, CancellationToken ct)
     {
         Persistence.Model.Projections.WorkerPerformanceStatsContainer[] stats = null;
-        var end = clock.Now;
+        var end = clock.GetUtcNow().UtcDateTime;
         DateTime start;
 
         switch(mode)

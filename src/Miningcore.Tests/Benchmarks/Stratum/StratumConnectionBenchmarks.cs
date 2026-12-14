@@ -9,7 +9,6 @@ using Microsoft.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Miningcore.JsonRpc;
 using Miningcore.Stratum;
-using Miningcore.Time;
 using NLog;
 #pragma warning disable 8974
 
@@ -24,7 +23,7 @@ public class StratumConnectionBenchmarks : TestBase
     private const string ProcessRequestAsyncMethod = "ProcessRequestAsync";
 
     private RecyclableMemoryStreamManager rmsm;
-    private IMasterClock clock;
+    private TimeProvider clock;
     private ILogger logger;
 
     private StratumConnection connection;
@@ -36,7 +35,7 @@ public class StratumConnectionBenchmarks : TestBase
         ModuleInitializer.Initialize();
 
         rmsm = ModuleInitializer.ServiceProvider.GetRequiredService<RecyclableMemoryStreamManager>();
-        clock = ModuleInitializer.ServiceProvider.GetRequiredService<IMasterClock>();
+        clock = ModuleInitializer.ServiceProvider.GetRequiredService<TimeProvider>();
         logger = new NullLogger(LogManager.LogFactory);
 
         connection = new(logger, rmsm, clock, ConnectionId, false);

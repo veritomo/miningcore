@@ -4,19 +4,18 @@ using Miningcore.Mapping;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Model.Projections;
 using Miningcore.Persistence.Repositories;
-using Miningcore.Time;
 using MinerStats = Miningcore.Persistence.Model.Projections.MinerStats;
 
 namespace Miningcore.Persistence.Postgres.Repositories;
 
 public class StatsRepository : IStatsRepository
 {
-    public StatsRepository(IMasterClock clock)
+    public StatsRepository(TimeProvider clock)
     {
         this.clock = clock;
     }
 
-    private readonly IMasterClock clock;
+    private readonly TimeProvider clock;
     private static readonly TimeSpan MinerStatsMaxAge = TimeSpan.FromMinutes(20);
 
     public async Task InsertPoolStatsAsync(IDbConnection con, IDbTransaction tx, PoolStats stats, CancellationToken ct)
@@ -106,7 +105,7 @@ public class StatsRepository : IStatsRepository
             var lastUpdate = await con.QuerySingleOrDefaultAsync<DateTime?>(new CommandDefinition(query, new { poolId, miner }, tx, cancellationToken: ct));
 
             // ignore stale minerstats
-            if(lastUpdate.HasValue && (clock.Now - DateTime.SpecifyKind(lastUpdate.Value, DateTimeKind.Utc) > MinerStatsMaxAge))
+            if(lastUpdate.HasValue && (clock.GetUtcNow().UtcDateTime - DateTime.SpecifyKind(lastUpdate.Value, DateTimeKind.Utc) > MinerStatsMaxAge))
                 lastUpdate = null;
 
             if(lastUpdate.HasValue)

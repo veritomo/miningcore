@@ -1,47 +1,42 @@
 using System.Collections.Concurrent;
 using System.Data;
-using System.Data.Common;
-using System.Net.Sockets;
-using System.Reactive.Concurrency;
-using System.Reactive.Disposables;
-using System.Reactive.Linq;
 using Microsoft.Extensions.Hosting;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Contracts;
 using Miningcore.Extensions;
 using Miningcore.Mapping;
-using Miningcore.Messaging;
-using Miningcore.Notifications.Messages;
+using Miningcore.Notifications;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
-using Miningcore.Time;
 using Miningcore.Util;
 using NLog;
-using Polly;
 
 namespace Miningcore.Mining;
 
 public class StatsRecorder : BackgroundService
 {
     public StatsRecorder(
-        IMasterClock clock,
+        TimeProvider clock,
         IConnectionFactory cf,
-        IMessageBus messageBus,
+        MetricsPublisher metrics,
         ClusterConfig clusterConfig,
+        ConcurrentDictionary<string, BitcoinPool> pools,
         IShareRepository shareRepo,
         IStatsRepository statsRepo)
     {
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(cf);
-        Contract.RequiresNonNull(messageBus);
+        Contract.RequiresNonNull(metrics);
+        Contract.RequiresNonNull(pools);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(statsRepo);
 
         this.clock = clock;
         this.cf = cf;
-        this.messageBus = messageBus;
+        this.metrics = metrics;
+        this.pools = pools;
         this.shareRepo = shareRepo;
         this.statsRepo = statsRepo;
         this.clusterConfig = clusterConfig;
@@ -49,42 +44,27 @@ public class StatsRecorder : BackgroundService
         updateInterval = TimeSpan.FromSeconds(clusterConfig.Statistics?.UpdateInterval ?? 120);
         gcInterval = TimeSpan.FromHours(clusterConfig.Statistics?.GcInterval ?? 4);
         hashrateCalculationWindow = TimeSpan.FromMinutes(clusterConfig.Statistics?.HashrateCalculationWindow ?? 10);
-        cleanupDays  = TimeSpan.FromDays(clusterConfig.Statistics?.CleanupDays ?? 180);
-
-        BuildFaultHandlingPolicy();
+        cleanupDays = TimeSpan.FromDays(clusterConfig.Statistics?.CleanupDays ?? 180);
     }
 
-    private readonly IMasterClock clock;
+    private readonly TimeProvider clock;
     private readonly IStatsRepository statsRepo;
     private readonly IConnectionFactory cf;
-    private readonly IMessageBus messageBus;
+    private readonly MetricsPublisher metrics;
     private readonly IShareRepository shareRepo;
     private readonly ClusterConfig clusterConfig;
-    private readonly CompositeDisposable disposables = new();
-    private readonly ConcurrentDictionary<string, BitcoinPool> pools = new();
+    private readonly ConcurrentDictionary<string, BitcoinPool> pools;
     private readonly TimeSpan updateInterval;
     private readonly TimeSpan cleanupDays;
     private readonly TimeSpan gcInterval;
     private readonly TimeSpan hashrateCalculationWindow;
     private const int RetryCount = 4;
-    private IAsyncPolicy readFaultPolicy;
 
     private static readonly ILogger logger = LogManager.GetCurrentClassLogger();
 
-    private void AttachPool(BitcoinPool pool)
-    {
-        pools.TryAdd(pool.Config.Id, pool);
-    }
-
-    private void OnPoolStatusNotification(PoolStatusNotification notification)
-    {
-        if(notification.Status == PoolStatus.Online)
-            AttachPool(notification.Pool);
-    }
-
     private async Task UpdatePoolHashratesAsync(CancellationToken ct)
     {
-        var now = clock.Now;
+        var now = clock.GetUtcNow().UtcDateTime;
         var timeFrom = now.Add(-hashrateCalculationWindow);
 
         var stats = new MinerWorkerPerformanceStats
@@ -103,51 +83,44 @@ public class StatsRecorder : BackgroundService
 
             var pool = pools[poolId];
 
-            // fetch stats for window
-            var result = await readFaultPolicy.ExecuteAsync(() =>
-                cf.Run(con => shareRepo.GetHashAccumulationBetweenAsync(con, poolId, timeFrom, now, ct)));
+            var result = await RetryHelper.ExecuteWithRetryAsync(
+                () => cf.Run(con => shareRepo.GetHashAccumulationBetweenAsync(con, poolId, timeFrom, now, ct)),
+                RetryCount,
+                _ => TimeSpan.Zero,
+                RetryHelper.IsTransientDbException,
+                OnPolicyRetry,
+                ct);
 
             var byMiner = result.GroupBy(x => x.Miner).ToArray();
 
-            if (result.Length > 0)
+            if(result.Length > 0)
             {
-                // pool miners
-                pool.PoolStats.ConnectedMiners = byMiner.Length; // update connected miners
-
-                // Stats calc windows
-                var timeFrameBeforeFirstShare = ((result.Min(x => x.FirstShare) - timeFrom).TotalSeconds);
-                var timeFrameAfterLastShare   = ((now - result.Max(x => x.LastShare)).TotalSeconds);
-                var timeFrameFirstLastShare   = (hashrateCalculationWindow.TotalSeconds - timeFrameBeforeFirstShare - timeFrameAfterLastShare);
-                //var poolHashTimeFrame         = Math.Floor(TimeFrameFirstLastShare + (TimeFrameBeforeFirstShare / 3) + (TimeFrameAfterLastShare * 3)) ;
+                pool.PoolStats.ConnectedMiners = byMiner.Length;
 
                 var poolHashTimeFrame = hashrateCalculationWindow.TotalSeconds;
 
-                // pool hashrate
                 var poolHashesAccumulated = result.Sum(x => x.Sum);
                 var poolHashrate = pool.HashrateFromShares(poolHashesAccumulated, poolHashTimeFrame);
                 poolHashrate = Math.Floor(poolHashrate);
                 pool.PoolStats.PoolHashrate = (ulong) poolHashrate;
 
-                // pool shares
                 var poolHashesCountAccumulated = result.Sum(x => x.Count);
                 pool.PoolStats.SharesPerSecond = (int) (poolHashesCountAccumulated / poolHashTimeFrame);
 
-                messageBus.NotifyHashrateUpdated(pool.Config.Id, poolHashrate);
+                metrics.RecordPoolHashrate(pool.Config.Id, poolHashrate);
             }
 
             else
             {
-                // reset
                 pool.PoolStats.ConnectedMiners = 0;
                 pool.PoolStats.PoolHashrate = 0;
                 pool.PoolStats.SharesPerSecond = 0;
 
-                messageBus.NotifyHashrateUpdated(pool.Config.Id, 0);
+                metrics.RecordPoolHashrate(pool.Config.Id, 0);
 
                 logger.Info(() => $"[{poolId}] Reset performance stats for pool");
             }
 
-            // persist
             await cf.RunTx(async (con, tx) =>
             {
                 var mapped = ModelMapper.ToPersistencePoolStats(poolId, now, pool.PoolStats, pool.NetworkStats);
@@ -155,13 +128,12 @@ public class StatsRecorder : BackgroundService
                 await statsRepo.InsertPoolStatsAsync(con, tx, mapped, ct);
             });
 
-            // retrieve most recent miner/worker non-zero hashrate sample
             var previousMinerWorkerHashrates = await cf.Run(con =>
                 statsRepo.GetPoolMinerWorkerHashratesAsync(con, poolId, ct));
 
             const char keySeparator = '.';
 
-            string BuildKey(string miner, string worker = null)
+            static string BuildKey(string miner, string worker = null)
             {
                 return !string.IsNullOrEmpty(worker) ? $"{miner}{keySeparator}{worker}" : miner;
             }
@@ -171,7 +143,7 @@ public class StatsRecorder : BackgroundService
 
             var currentNonZeroMinerWorkers = new HashSet<string>();
 
-            foreach (var minerHashes in byMiner)
+            foreach(var minerHashes in byMiner)
             {
                 if(ct.IsCancellationRequested)
                     return;
@@ -182,34 +154,30 @@ public class StatsRecorder : BackgroundService
                 {
                     stats.Miner = minerHashes.Key;
 
-                    // book keeping
                     currentNonZeroMinerWorkers.Add(BuildKey(stats.Miner));
 
-                    foreach (var item in minerHashes)
+                    foreach(var item in minerHashes)
                     {
-                        // set default values
                         stats.Hashrate = 0;
                         stats.SharesPerSecond = 0;
 
-                        // miner stats calculation windows
                         var timeFrameBeforeFirstShare = ((minerHashes.Min(x => x.FirstShare) - timeFrom).TotalSeconds);
-                        var timeFrameAfterLastShare   = ((now - minerHashes.Max(x => x.LastShare)).TotalSeconds);
+                        var timeFrameAfterLastShare = ((now - minerHashes.Max(x => x.LastShare)).TotalSeconds);
 
                         var minerHashTimeFrame = hashrateCalculationWindow.TotalSeconds;
 
-                        if(timeFrameBeforeFirstShare >= (hashrateCalculationWindow.TotalSeconds * 0.1) )
-                            minerHashTimeFrame = Math.Floor(hashrateCalculationWindow.TotalSeconds - timeFrameBeforeFirstShare );
+                        if(timeFrameBeforeFirstShare >= (hashrateCalculationWindow.TotalSeconds * 0.1))
+                            minerHashTimeFrame = Math.Floor(hashrateCalculationWindow.TotalSeconds - timeFrameBeforeFirstShare);
 
-                        if(timeFrameAfterLastShare   >= (hashrateCalculationWindow.TotalSeconds * 0.1) )
-                            minerHashTimeFrame = Math.Floor(hashrateCalculationWindow.TotalSeconds + timeFrameAfterLastShare   );
+                        if(timeFrameAfterLastShare >= (hashrateCalculationWindow.TotalSeconds * 0.1))
+                            minerHashTimeFrame = Math.Floor(hashrateCalculationWindow.TotalSeconds + timeFrameAfterLastShare);
 
-                        if( (timeFrameBeforeFirstShare >= (hashrateCalculationWindow.TotalSeconds * 0.1)) && (timeFrameAfterLastShare >= (hashrateCalculationWindow.TotalSeconds * 0.1)) )
+                        if((timeFrameBeforeFirstShare >= (hashrateCalculationWindow.TotalSeconds * 0.1)) && (timeFrameAfterLastShare >= (hashrateCalculationWindow.TotalSeconds * 0.1)))
                             minerHashTimeFrame = (hashrateCalculationWindow.TotalSeconds - timeFrameBeforeFirstShare + timeFrameAfterLastShare);
 
                         if(minerHashTimeFrame < 1)
                             minerHashTimeFrame = 1;
 
-                        // calculate miner/worker stats
                         var minerHashrate = pool.HashrateFromShares(item.Sum, minerHashTimeFrame);
                         minerHashrate = Math.Floor(minerHashrate);
                         minerTotalHashrate += minerHashrate;
@@ -218,32 +186,23 @@ public class StatsRecorder : BackgroundService
 
                         stats.SharesPerSecond = Math.Round(item.Count / minerHashTimeFrame, 3);
 
-                        // persist
                         await statsRepo.InsertMinerWorkerPerformanceStatsAsync(con, tx, stats, ct);
-
-                        // broadcast
-                        messageBus.NotifyHashrateUpdated(pool.Config.Id, minerHashrate, stats.Miner, stats.Worker);
 
                         logger.Info(() => $"[{poolId}] Worker {stats.Miner}{(!string.IsNullOrEmpty(stats.Worker) ? $".{stats.Worker}" : string.Empty)}: {FormatUtil.FormatHashrate(minerHashrate)}, {stats.SharesPerSecond} shares/sec");
 
-                        // book keeping
                         currentNonZeroMinerWorkers.Add(BuildKey(stats.Miner, stats.Worker));
                     }
                 });
 
-                messageBus.NotifyHashrateUpdated(pool.Config.Id, minerTotalHashrate, stats.Miner, null);
-
                 logger.Info(() => $"[{poolId}] Miner {stats.Miner}: {FormatUtil.FormatHashrate(minerTotalHashrate)}");
             }
 
-            // identify and reset "orphaned" miner stats
             var orphanedHashrateForMinerWorker = previousNonZeroMinerWorkers.Except(currentNonZeroMinerWorkers).ToArray();
 
             if(orphanedHashrateForMinerWorker.Any())
             {
                 async Task Action(IDbConnection con, IDbTransaction tx)
                 {
-                    // reset
                     stats.Hashrate = 0;
                     stats.SharesPerSecond = 0;
 
@@ -256,11 +215,7 @@ public class StatsRecorder : BackgroundService
                         stats.Miner = miner;
                         stats.Worker = worker;
 
-                        // persist
                         await statsRepo.InsertMinerWorkerPerformanceStatsAsync(con, tx, stats, ct);
-
-                        // broadcast
-                        messageBus.NotifyHashrateUpdated(pool.Config.Id, 0, stats.Miner, stats.Worker);
 
                         if(string.IsNullOrEmpty(stats.Worker))
                             logger.Info(() => $"[{poolId}] Reset performance stats for miner {stats.Miner}");
@@ -280,7 +235,7 @@ public class StatsRecorder : BackgroundService
 
         await cf.Run(async con =>
         {
-            var cutOff = clock.Now.Add(-cleanupDays);
+            var cutOff = clock.GetUtcNow().UtcDateTime.Add(-cleanupDays);
 
             var rowCount = await statsRepo.DeletePoolStatsBeforeAsync(con, cutOff, ct);
             if(rowCount > 0)
@@ -340,46 +295,22 @@ public class StatsRecorder : BackgroundService
         } while(await timer.WaitForNextTickAsync(ct));
     }
 
-    private void BuildFaultHandlingPolicy()
-    {
-        var retry = Policy
-            .Handle<DbException>()
-            .Or<SocketException>()
-            .Or<TimeoutException>()
-            .RetryAsync(RetryCount, OnPolicyRetry);
-
-        readFaultPolicy = retry;
-    }
-
-    private static void OnPolicyRetry(Exception ex, int retry, object context)
+    private static void OnPolicyRetry(Exception ex, TimeSpan _, int retry)
     {
         logger.Warn(() => $"Retry {retry} due to {ex.Source}: {ex.GetType().Name} ({ex.Message})");
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        try
-        {
-            // monitor pool lifetime
-            disposables.Add(messageBus.Listen<PoolStatusNotification>()
-                .ObserveOn(TaskPoolScheduler.Default)
-                .Subscribe(OnPoolStatusNotification));
+        logger.Info(() => "Online");
 
-            logger.Info(() => "Online");
+        // warm-up delay
+        await Task.Delay(TimeSpan.FromSeconds(15), ct);
 
-            // warm-up delay
-            await Task.Delay(TimeSpan.FromSeconds(15), ct);
+        await Task.WhenAll(
+            UpdateAsync(ct),
+            GcAsync(ct));
 
-            await Task.WhenAll(
-                UpdateAsync(ct),
-                GcAsync(ct));
-
-            logger.Info(() => "Offline");
-        }
-
-        finally
-        {
-            disposables.Dispose();
-        }
+        logger.Info(() => "Offline");
     }
 }

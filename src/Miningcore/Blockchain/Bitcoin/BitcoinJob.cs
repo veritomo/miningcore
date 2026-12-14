@@ -7,7 +7,6 @@ using Miningcore.Crypto;
 using Miningcore.Crypto.Hashing.Algorithms;
 using Miningcore.Extensions;
 using Miningcore.Stratum;
-using Miningcore.Time;
 using Miningcore.Util;
 using NBitcoin;
 using NBitcoin.DataEncoders;
@@ -18,7 +17,7 @@ namespace Miningcore.Blockchain.Bitcoin;
 
 public class BitcoinJob
 {
-    protected IMasterClock clock;
+    protected TimeProvider clock;
     protected int extraNoncePlaceHolderLength;
 
     protected Network network;
@@ -176,7 +175,7 @@ public class BitcoinJob
 
     protected virtual Script GenerateScriptSigInitial()
     {
-        var now = ((DateTimeOffset) clock.Now).ToUnixTimeSeconds();
+        var now = clock.GetUtcNow().ToUnixTimeSeconds();
 
         // script ops
         var ops = new List<Op>
@@ -368,7 +367,7 @@ public class BitcoinJob
     public string JobId { get; protected set; }
 
     public void Init(BlockTemplate blockTemplate, string jobId,
-        PoolConfig pc, ClusterConfig cc, IMasterClock clock,
+        PoolConfig pc, ClusterConfig cc, TimeProvider clock,
         IDestination poolAddressDestination, Network network)
     {
         Contract.RequiresNonNull(blockTemplate);
@@ -445,7 +444,7 @@ public class BitcoinJob
             throw new StratumException(StratumError.Other, "incorrect size of ntime");
 
         var nTimeInt = uint.Parse(nTime, NumberStyles.HexNumber);
-        if(nTimeInt < BlockTemplate.CurTime || nTimeInt > ((DateTimeOffset) clock.Now).ToUnixTimeSeconds() + 7200)
+        if(nTimeInt < BlockTemplate.CurTime || nTimeInt > clock.GetUtcNow().ToUnixTimeSeconds() + 7200)
             throw new StratumException(StratumError.Other, "ntime out of range");
 
         // validate nonce

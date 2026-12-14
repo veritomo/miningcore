@@ -9,7 +9,6 @@ using Miningcore.Mining;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
-using Miningcore.Time;
 
 namespace Miningcore.Api.Controllers;
 
@@ -23,7 +22,7 @@ public class ClusterApiController : ApiControllerBase
         IStatsRepository statsRepo,
         IBlockRepository blocksRepo,
         IPaymentRepository paymentsRepo,
-        IMasterClock clock,
+        TimeProvider clock,
         ConcurrentDictionary<string, BitcoinPool> pools) : base(clusterConfig, cf)
     {
         this.statsRepo = statsRepo;
@@ -37,7 +36,7 @@ public class ClusterApiController : ApiControllerBase
     private readonly IStatsRepository statsRepo;
     private readonly IBlockRepository blocksRepo;
     private readonly IPaymentRepository paymentsRepo;
-    private readonly IMasterClock clock;
+    private readonly TimeProvider clock;
     private readonly ConcurrentDictionary<string, BitcoinPool> pools;
     private readonly HashSet<string> enabledPools;
 

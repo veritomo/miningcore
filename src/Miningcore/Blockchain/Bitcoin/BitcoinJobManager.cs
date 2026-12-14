@@ -1,19 +1,16 @@
 using System.Globalization;
-using System.Reactive;
-using System.Reactive.Linq;
-using System.Reactive.Subjects;
 using System.Text.Json;
+using System.Threading.Channels;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.Contracts;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
-using Miningcore.Messaging;
 using Miningcore.Mining;
+using Miningcore.Notifications;
 using Miningcore.Rpc;
 using Miningcore.Serialization;
 using Miningcore.Stratum;
-using Miningcore.Time;
 using Miningcore.Util;
 using NBitcoin;
 using NLog;
@@ -26,28 +23,38 @@ public class BitcoinJobManager
 {
     public BitcoinJobManager(
         JsonSerializerOptions serializerOptions,
-        IMasterClock clock,
-        IMessageBus messageBus,
+        TimeProvider clock,
+        MetricsPublisher metrics,
         BitcoinExtraNonceProvider extraNonceProvider)
     {
         Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(clock);
-        Contract.RequiresNonNull(messageBus);
+        Contract.RequiresNonNull(metrics);
         Contract.RequiresNonNull(extraNonceProvider);
 
         this.serializerOptions = serializerOptions;
         this.clock = clock;
-        this.messageBus = messageBus;
+        this.metrics = metrics;
         this.extraNonceProvider = extraNonceProvider;
     }
 
     private readonly JsonSerializerOptions serializerOptions;
-    private readonly IMasterClock clock;
-    private readonly IMessageBus messageBus;
+    private readonly TimeProvider clock;
+    private readonly MetricsPublisher metrics;
     private readonly BitcoinExtraNonceProvider extraNonceProvider;
     private readonly List<BitcoinJob> validJobs = new();
     private readonly object jobLock = new();
-    private readonly Subject<Unit> blockFoundSubject = new();
+
+    private readonly Channel<object> jobChannel = Channel.CreateBounded<object>(new BoundedChannelOptions(16)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest,
+        SingleReader = true
+    });
+
+    private readonly Channel<bool> blockFoundSignal = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest
+    });
 
     private ClusterConfig clusterConfig;
     private PoolConfig poolConfig;
@@ -86,7 +93,7 @@ public class BitcoinJobManager
 
     private void OnBlockFound()
     {
-        blockFoundSubject.OnNext(Unit.Default);
+        blockFoundSignal.Writer.TryWrite(true);
     }
 
     private Task<RpcResponse<BlockTemplate>> GetBlockTemplateAsync(CancellationToken ct)
@@ -107,7 +114,7 @@ public class BitcoinJobManager
         try
         {
             if(forceUpdate)
-                lastJobRebroadcast = clock.Now;
+                lastJobRebroadcast = clock.GetUtcNow().UtcDateTime;
 
             var response = string.IsNullOrEmpty(json) ?
                 await GetBlockTemplateAsync(ct) :
@@ -127,9 +134,6 @@ public class BitcoinJobManager
                 (blockTemplate != null &&
                     (job.BlockTemplate?.PreviousBlockhash != blockTemplate.PreviousBlockhash ||
                         blockTemplate.Height > job.BlockTemplate?.Height));
-
-            if(isNew)
-                messageBus.NotifyChainHeight(poolConfig.Id, blockTemplate.Height);
 
             if(isNew || forceUpdate)
             {
@@ -155,7 +159,7 @@ public class BitcoinJobManager
                         logger.Info(() => $"Detected new block {blockTemplate.Height}");
 
                     // update stats
-                    BlockchainStats.LastNetworkBlockTime = clock.Now;
+                    BlockchainStats.LastNetworkBlockTime = clock.GetUtcNow().UtcDateTime;
                     BlockchainStats.BlockHeight = blockTemplate.Height;
                     BlockchainStats.NetworkDifficulty = job.Difficulty;
                     BlockchainStats.NextNetworkTarget = blockTemplate.Target;
@@ -194,56 +198,140 @@ public class BitcoinJobManager
         return currentJob?.GetJobParams(isNew);
     }
 
-    private void SetupJobUpdates(CancellationToken ct)
+    private async Task PublishInitialJobAsync(CancellationToken ct)
     {
-        jobRebroadcastTimeout = TimeSpan.FromSeconds(Math.Max(1, poolConfig.JobRebroadcastTimeout));
-        var blockFound = blockFoundSubject.Synchronize();
-
-        var triggers = new List<IObservable<(bool Force, string Via, string Data)>>
+        while(!hasInitialBlockTemplate && !ct.IsCancellationRequested)
         {
-            blockFound.Select(_ => (false, JobRefreshBy.BlockFound, (string) null))
-        };
+            var (isNew, force) = await UpdateJob(ct, false, JobRefreshBy.Initial);
 
-        if(poolConfig.BlockRefreshInterval > 0)
-        {
-            // periodically update block-template
-            var pollingInterval = poolConfig.BlockRefreshInterval;
-
-            triggers.Add(Observable.Timer(TimeSpan.FromMilliseconds(pollingInterval))
-                .TakeUntil(blockFound)
-                .Select(_ => (false, JobRefreshBy.Poll, (string) null))
-                .Repeat());
-        }
-
-        else
-        {
-            // get initial blocktemplate
-            triggers.Add(Observable.Interval(TimeSpan.FromMilliseconds(1000))
-                .Select(_ => (false, JobRefreshBy.Initial, (string) null))
-                .TakeWhile(_ => !hasInitialBlockTemplate));
-        }
-
-        // periodically update transactions for current template
-        if(poolConfig.JobRebroadcastTimeout > 0)
-        {
-            triggers.Add(Observable.Timer(jobRebroadcastTimeout)
-                .TakeUntil(blockFound)
-                .Select(_ => (true, JobRefreshBy.PollRefresh, (string) null))
-                .Repeat());
-        }
-
-        Jobs = triggers.Merge()
-            .Select(x => Observable.FromAsync(() => UpdateJob(ct, x.Force, x.Via, x.Data)))
-            .Concat()
-            .Where(x => x.IsNew || x.Force)
-            .Do(x =>
+            if(isNew || force)
             {
-                if(x.IsNew)
+                if(isNew)
                     hasInitialBlockTemplate = true;
-            })
-            .Select(x => GetJobParamsForStratum(x.IsNew))
-            .Publish()
-            .RefCount();
+
+                var jobParams = GetJobParamsForStratum(isNew);
+                if(jobParams != null)
+                    await jobChannel.Writer.WriteAsync(jobParams, ct);
+            }
+
+            if(!hasInitialBlockTemplate)
+                await Task.Delay(TimeSpan.FromMilliseconds(1000), ct);
+        }
+    }
+
+    private async Task RunJobUpdatesAsync(CancellationToken ct)
+    {
+        var hasPolling = poolConfig.BlockRefreshInterval > 0;
+        var pollInterval = hasPolling ? TimeSpan.FromMilliseconds(poolConfig.BlockRefreshInterval) : Timeout.InfiniteTimeSpan;
+        var hasRebroadcast = poolConfig.JobRebroadcastTimeout > 0;
+
+        var now = clock.GetUtcNow();
+        var nextPoll = hasPolling ? now + pollInterval : DateTimeOffset.MaxValue;
+        var nextRebroadcast = hasRebroadcast ? now + jobRebroadcastTimeout : DateTimeOffset.MaxValue;
+
+        try
+        {
+            while(!ct.IsCancellationRequested)
+            {
+                now = clock.GetUtcNow();
+                var nextTick = nextPoll < nextRebroadcast ? nextPoll : nextRebroadcast;
+                var waitDelay = nextTick == DateTimeOffset.MaxValue
+                    ? Timeout.InfiniteTimeSpan
+                    : nextTick > now ? nextTick - now : TimeSpan.Zero;
+
+                var triggeredByBlock = false;
+                if(waitDelay > TimeSpan.Zero || waitDelay == Timeout.InfiniteTimeSpan)
+                {
+                    using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    if(waitDelay != Timeout.InfiniteTimeSpan)
+                        waitCts.CancelAfter(waitDelay);
+
+                    try
+                    {
+                        if(await blockFoundSignal.Reader.WaitToReadAsync(waitCts.Token))
+                        {
+                            while(blockFoundSignal.Reader.TryRead(out _)) { }
+                            triggeredByBlock = true;
+                        }
+                    }
+                    catch(OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        // Timer deadline elapsed
+                    }
+                }
+                else if(blockFoundSignal.Reader.TryRead(out _))
+                {
+                    while(blockFoundSignal.Reader.TryRead(out _)) { }
+                    triggeredByBlock = true;
+                }
+
+                if(ct.IsCancellationRequested)
+                    break;
+
+                bool forceUpdate;
+                string via;
+
+                if(triggeredByBlock)
+                {
+                    forceUpdate = false;
+                    via = JobRefreshBy.BlockFound;
+                    now = clock.GetUtcNow();
+                    if(hasPolling)
+                        nextPoll = now + pollInterval;
+                    if(hasRebroadcast)
+                        nextRebroadcast = now + jobRebroadcastTimeout;
+                }
+                else if(nextPoll <= nextRebroadcast)
+                {
+                    forceUpdate = false;
+                    via = JobRefreshBy.Poll;
+                    nextPoll = clock.GetUtcNow() + pollInterval;
+                }
+                else
+                {
+                    forceUpdate = true;
+                    via = JobRefreshBy.PollRefresh;
+                    nextRebroadcast = clock.GetUtcNow() + jobRebroadcastTimeout;
+                }
+
+                var (isNew, force) = await UpdateJob(ct, forceUpdate, via);
+                if(isNew || force)
+                {
+                    if(isNew)
+                        hasInitialBlockTemplate = true;
+
+                    var jobParams = GetJobParamsForStratum(isNew);
+                    if(jobParams != null)
+                        await jobChannel.Writer.WriteAsync(jobParams, ct);
+                }
+            }
+        }
+        catch(OperationCanceledException)
+        {
+            // Shutting down
+        }
+        finally
+        {
+            jobChannel.Writer.TryComplete();
+        }
+    }
+
+    private async Task RunNetworkStatsLoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(10));
+
+        try
+        {
+            while(await timer.WaitForNextTickAsync(ct))
+            {
+                await Guard(() => UpdateNetworkStatsAsync(ct),
+                    ex => logger.Error(ex));
+            }
+        }
+        catch(OperationCanceledException)
+        {
+            // Shutting down
+        }
     }
 
     private async Task ShowDaemonSyncProgressAsync(CancellationToken ct)
@@ -466,15 +554,12 @@ public class BitcoinJobManager
 
         await UpdateNetworkStatsAsync(ct);
 
-        // Periodically update network stats
-        Observable.Interval(TimeSpan.FromMinutes(10))
-            .Select(_ => Observable.FromAsync(() =>
-                Guard(() => UpdateNetworkStatsAsync(ct),
-                    ex => logger.Error(ex))))
-            .Concat()
-            .Subscribe();
+        jobRebroadcastTimeout = TimeSpan.FromSeconds(Math.Max(1, poolConfig.JobRebroadcastTimeout));
 
-        SetupJobUpdates(ct);
+        await PublishInitialJobAsync(ct);
+
+        _ = RunNetworkStatsLoopAsync(ct);
+        _ = RunJobUpdatesAsync(ct);
     }
 
     private IDestination AddressToDestination(string address, BitcoinAddressType addressType)
@@ -489,7 +574,7 @@ public class BitcoinJobManager
     #region API-Surface
 
     public Network Network => network;
-    public IObservable<object> Jobs { get; private set; }
+    public ChannelReader<object> Jobs => jobChannel.Reader;
     public BlockchainStats BlockchainStats { get; } = new();
     public double ShareMultiplier => BitcoinConstants.ShareMultiplier;
 
@@ -505,7 +590,7 @@ public class BitcoinJobManager
         if(pc.MaxActiveJobs.HasValue)
             maxActiveJobs = pc.MaxActiveJobs.Value;
 
-        rpc = new RpcClient(pc.Daemons.First(), serializerOptions, messageBus, pc.Id);
+        rpc = new RpcClient(pc.Daemons.First(), serializerOptions, metrics, pc.Id);
     }
 
     public async Task StartAsync(CancellationToken ct)
@@ -579,7 +664,7 @@ public class BitcoinJobManager
         share.Worker = context.Worker;
         share.UserAgent = context.UserAgent;
         share.Source = clusterConfig.ClusterName;
-        share.Created = clock.Now;
+        share.Created = clock.GetUtcNow().UtcDateTime;
 
         // if block candidate, submit & check if accepted by network
         if(share.IsBlockCandidate)

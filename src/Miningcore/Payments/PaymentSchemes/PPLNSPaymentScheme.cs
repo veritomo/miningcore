@@ -1,18 +1,14 @@
 using System.Data;
-using System.Data.Common;
-using System.Net.Sockets;
 using System.Text.Json;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
-using Miningcore.Mining;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
 using Miningcore.Serialization;
 using Miningcore.Util;
 using NLog;
-using Polly;
 using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Payments.PaymentSchemes;
@@ -38,8 +34,6 @@ public class PPLNSPaymentScheme : IPayoutScheme
         this.shareRepo = shareRepo;
         this.blockRepo = blockRepo;
         this.balanceRepo = balanceRepo;
-
-        BuildFaultHandlingPolicy();
     }
 
     private readonly IBalanceRepository balanceRepo;
@@ -49,7 +43,6 @@ public class PPLNSPaymentScheme : IPayoutScheme
     private static readonly ILogger logger = LogManager.GetLogger("PPLNS Payment", typeof(PPLNSPaymentScheme));
 
     private const int RetryCount = 4;
-    private IAsyncPolicy shareReadFaultPolicy;
 
     private class Config
     {
@@ -117,8 +110,13 @@ public class PPLNSPaymentScheme : IPayoutScheme
         {
             logger.Info(() => $"Fetching page {currentPage} of discarded shares for pool {poolConfig.Id}, block {block.BlockHeight}");
 
-            var page = await shareReadFaultPolicy.ExecuteAsync(() =>
-                cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, poolConfig.Id, before, false, pageSize, ct)));
+            var page = await RetryHelper.ExecuteWithRetryAsync(
+                () => cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, poolConfig.Id, before, false, pageSize, ct)),
+                RetryCount,
+                _ => TimeSpan.Zero,
+                RetryHelper.IsTransientDbException,
+                OnPolicyRetry,
+                ct);
 
             currentPage++;
 
@@ -171,8 +169,13 @@ public class PPLNSPaymentScheme : IPayoutScheme
         {
             logger.Info(() => $"Fetching page {currentPage} of shares for pool {poolConfig.Id}, block {block.BlockHeight}");
 
-            var page = await shareReadFaultPolicy.ExecuteAsync(() =>
-                cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, poolConfig.Id, before, inclusive, pageSize, ct))); //, sw, logger));
+            var page = await RetryHelper.ExecuteWithRetryAsync(
+                () => cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, poolConfig.Id, before, inclusive, pageSize, ct)),
+                RetryCount,
+                _ => TimeSpan.Zero,
+                RetryHelper.IsTransientDbException,
+                OnPolicyRetry,
+                ct);
 
             inclusive = false;
             currentPage++;
@@ -230,18 +233,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
         return shareCutOffDate;
     }
 
-    private void BuildFaultHandlingPolicy()
-    {
-        var retry = Policy
-            .Handle<DbException>()
-            .Or<SocketException>()
-            .Or<TimeoutException>()
-            .RetryAsync(RetryCount, OnPolicyRetry);
-
-        shareReadFaultPolicy = retry;
-    }
-
-    private static void OnPolicyRetry(Exception ex, int retry, object context)
+    private static void OnPolicyRetry(Exception ex, TimeSpan _, int retry)
     {
         logger.Warn(() => $"Retry {retry} due to {ex.Source}: {ex.GetType().Name} ({ex.Message})");
     }

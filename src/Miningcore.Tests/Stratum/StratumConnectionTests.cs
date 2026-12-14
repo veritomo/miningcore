@@ -9,7 +9,6 @@ using Microsoft.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Miningcore.JsonRpc;
 using Miningcore.Stratum;
-using Miningcore.Time;
 using NLog;
 using NSubstitute;
 using Xunit;
@@ -26,7 +25,7 @@ public class StratumConnectionTests : TestBase
     private const string ProcessRequestAsyncMethod = "ProcessRequestAsync";
 
     private static readonly RecyclableMemoryStreamManager rmsm = ModuleInitializer.ServiceProvider.GetRequiredService<RecyclableMemoryStreamManager>();
-    private static readonly IMasterClock clock = ModuleInitializer.ServiceProvider.GetRequiredService<IMasterClock>();
+    private static readonly TimeProvider clock = ModuleInitializer.ServiceProvider.GetRequiredService<TimeProvider>();
     private static readonly ILogger logger = new NullLogger(LogManager.LogFactory);
 
     [Fact]

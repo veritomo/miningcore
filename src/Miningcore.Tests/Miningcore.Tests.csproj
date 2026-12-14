@@ -3,21 +3,13 @@
         <IsPackable>false</IsPackable>
         <AssemblyName>Miningcore.Tests</AssemblyName>
         <RootNamespace>Miningcore.Tests</RootNamespace>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
-
-    <ItemGroup>
-        <Compile Remove="JsonRpc\**" />
-        <EmbeddedResource Remove="JsonRpc\**" />
-        <None Remove="JsonRpc\**" />
-    </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="BenchmarkDotNet" />
         <PackageReference Include="BenchmarkDotNet.Annotations" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
         <PackageReference Include="Npgsql" />
-        <PackageReference Include="NSubstitute" />
         <PackageReference Include="xunit" />
         <PackageReference Include="xunit.runner.visualstudio">
             <PrivateAssets>all</PrivateAssets>
@@ -30,9 +22,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <None Update="test.runsettings">
-            <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-        </None>
         <None Update="xunit.runner.json">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>

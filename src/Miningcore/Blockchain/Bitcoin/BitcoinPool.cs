@@ -20,8 +20,6 @@ using Npgsql;
 using Contract = Miningcore.Contracts.Contract;
 using static Miningcore.Util.ActionUtils;
 
-// ReSharper disable InconsistentlySynchronizedField
-
 namespace Miningcore.Blockchain.Bitcoin;
 
 public class BitcoinPool : StratumServer

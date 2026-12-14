@@ -25,9 +25,6 @@ using Miningcore.Serialization;
 using Miningcore.Util;
 using static Miningcore.Util.ActionUtils;
 
-// ReSharper disable AssignNullToNotNullAttribute
-// ReSharper disable PossibleNullReferenceException
-
 [assembly: InternalsVisibleToAttribute("Miningcore.Tests")]
 
 namespace Miningcore;

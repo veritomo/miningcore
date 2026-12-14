@@ -15,7 +15,6 @@ namespace Miningcore.Payments.PaymentSchemes;
 /// <summary>
 /// PPLNS payout scheme implementation
 /// </summary>
-// ReSharper disable once InconsistentNaming
 public class PPLNSPaymentScheme : IPayoutScheme
 {
     public PPLNSPaymentScheme(

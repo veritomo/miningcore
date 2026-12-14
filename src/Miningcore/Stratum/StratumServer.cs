@@ -39,17 +39,7 @@ public abstract class StratumServer
 
     static StratumServer()
     {
-        if(RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-        {
-            ignoredSocketErrors = new HashSet<int>
-            {
-                (int) SocketError.ConnectionReset,
-                (int) SocketError.ConnectionAborted,
-                (int) SocketError.OperationAborted
-            };
-        }
-
-        else if(RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+        if(RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
             // see: http://www.virtsync.com/c-error-codes-include-errno
             ignoredSocketErrors = new HashSet<int>

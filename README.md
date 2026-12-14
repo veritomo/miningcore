@@ -1,7 +1,7 @@
+# Miningcore
+
 [![.NET](https://github.com/veritomo/miningcore/actions/workflows/dotnet.yml/badge.svg)](https://github.com/veritomo/miningcore/actions/workflows/dotnet.yml)
 [![license](https://img.shields.io/github/license/veritomo/miningcore)](LICENSE)
-
-<img src="https://github.com/veritomo/miningcore/raw/master/logo.png" width="150">
 
 ### Features
 
@@ -34,19 +34,19 @@ cd miningcore
 Depending on your OS Version run either of these scripts:
 
 ```console
-./build-debian-11.sh
+./scripts/build-debian-11.sh
 ```
 or
 ```console
-./build-ubuntu-20.04.sh
+./scripts/build-ubuntu-20.04.sh
 ```
 or
 ```console
-./build-ubuntu-21.04.sh
+./scripts/build-ubuntu-21.04.sh
 ```
 or
 ```console
-./build-ubuntu-22.04.sh
+./scripts/build-ubuntu-22.04.sh
 ```
 
 ## Building on Windows
@@ -56,7 +56,7 @@ Download and install the [.NET 6 SDK](https://dotnet.microsoft.com/download/dotn
 ```dosbatch
 git clone https://github.com/veritomo/miningcore
 cd miningcore
-build-windows.bat
+scripts\build-windows.bat
 ```
 
 ### Building in Visual Studio

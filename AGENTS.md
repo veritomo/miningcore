@@ -18,8 +18,8 @@ Use **Conventional Commits** strictly: `<type>(<optional-scope>): <imperative su
 Authoritative specification lives in [`docs/bitcoin-protocol.md`](docs/bitcoin-protocol.md). Preserve all consensus invariants when modifying Bitcoin/Stratum code:
 
 - **BIP16 / P2PKH / P2SH (`scriptPubKey`):** Base58Check address decoding (`1...`, `3...`, testnet/regtest equivalents) with double-SHA256 checksum and network prefix verification.
-- **BIP22 / BIP23 (`getblocktemplate`):** Witness transactions, `default_witness_commitment`, target/nBits, and `submitblock`.
-- **BIP34 (`coinbase`):** Minimally encoded block height push in coinbase `scriptSig`; total `scriptSig` length strictly within `[2, 100]` bytes.
+- **BIP22 / BIP23 (`getblocktemplate`):** Mandatory `'!'-prefixed` rule enforcement, witness transactions, `default_witness_commitment`, `mintime`/`curtime` timestamp bounds, target/`bits` hex validation, `submitblock`, and `preciousblock`.
+- **BIP34 / BIP54 (`coinbase`):** Minimally encoded block height push + `coinbaseaux.flags` + explicit `0x08` extranonce push in coinbase `scriptSig`; `scriptSig` length strictly within `[2, 100]` bytes; BIP54 `nSequence = 0xfffffffe` and `nLockTime = height - 1`; startup `decoderawtransaction` verification.
 - **BIP141 (SegWit Block Serialization):** Non-witness coinbase `txid` for Merkle root vs. witness coinbase (`0x00 0x01` marker/flag + 32 zero-byte witness reserved stack item) for `submitblock` when `default_witness_commitment` is present.
 - **BIP173 / BIP341 / BIP350 (Bech32 & Bech32m):** Witness v0 (`const = 1`) and Taproot v1–v16 (`const = 0x2bc830a3`) decoding, case-mixing rejection, and padding verification.
 - **BIP320 (Overt ASICBoost):** Version-rolling mask (`0x1fffe000`) validation and inclusion of `versionBits` in Stratum duplicate-share keys.

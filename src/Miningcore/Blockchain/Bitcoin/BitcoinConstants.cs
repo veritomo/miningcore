@@ -130,6 +130,9 @@ public static class BitcoinCommands
     public const string SubmitBlock = "submitblock";
     public const string GetBlockchainInfo = "getblockchaininfo";
     public const string GetBlock = "getblock";
+    public const string GetBlockHash = "getblockhash";
+    public const string PreciousBlock = "preciousblock";
+    public const string DecodeRawTransaction = "decoderawtransaction";
     public const string GetTransaction = "gettransaction";
     public const string SendMany = "sendmany";
     public const string WalletPassphrase = "walletpassphrase";

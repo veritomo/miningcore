@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Numerics;
 using System.Security.Cryptography;
+using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Util;
 
 namespace Miningcore.Blockchain.Bitcoin;
@@ -22,6 +23,50 @@ public static class BitcoinUtils
     private const uint Bech32Const = 1u;
     private const uint Bech32mConst = 0x2bc830a3u;
     private static readonly uint[] Bech32Generator = [0x3b6a57b2u, 0x26508e6du, 0x1ea119fau, 0x3d4233ddu, 0x2a1462b3u];
+
+    public static bool IsHexString(ReadOnlySpan<char> value)
+    {
+        foreach(var c in value)
+        {
+            if(!Uri.IsHexDigit(c))
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Validates critical BIP22/BIP23 getblocktemplate fields and enforces mandatory ('!') rules.
+    /// </summary>
+    public static void ValidateBlockTemplate(BlockTemplate template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+
+        if(string.IsNullOrEmpty(template.PreviousBlockhash) || template.PreviousBlockhash.Length != 64 || !IsHexString(template.PreviousBlockhash))
+            throw new InvalidOperationException($"Invalid getblocktemplate previousblockhash '{template.PreviousBlockhash}'");
+
+        if(string.IsNullOrEmpty(template.Bits) || template.Bits.Length != 8 || !IsHexString(template.Bits))
+            throw new InvalidOperationException($"Invalid getblocktemplate bits '{template.Bits}'");
+
+        if(!string.IsNullOrEmpty(template.Target) && (template.Target.Length != 64 || !IsHexString(template.Target)))
+            throw new InvalidOperationException($"Invalid getblocktemplate target '{template.Target}'");
+
+        if(template.CurTime == 0)
+            throw new InvalidOperationException("Invalid getblocktemplate curtime 0");
+
+        if(template.Rules == null)
+            return;
+
+        foreach(var rule in template.Rules)
+        {
+            if(string.IsNullOrEmpty(rule) || rule[0] != '!')
+                continue;
+
+            var ruleName = rule.AsSpan(1);
+            if(!ruleName.Equals("segwit", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Unsupported mandatory getblocktemplate rule '{rule}'");
+        }
+    }
 
     public static BitcoinNetwork ParseNetwork(string chain)
     {

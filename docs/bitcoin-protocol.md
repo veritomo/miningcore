@@ -43,21 +43,26 @@ Collision between two miners or cluster nodes is prevented strictly via [`Bitcoi
 
 Implemented in [`BitcoinJob`](../src/Miningcore/Blockchain/Bitcoin/BitcoinJob.cs):
 
-### Coinbase `scriptSig` (BIP34)
+### Coinbase `scriptSig` (BIP34) & BIP54 Compliance
 1. **BIP34 Block Height:** Minimally encoded signed little-endian CScriptNum (`WriteScriptPushInt`).
-2. **Creation Timestamp** (Unix seconds, CScriptNum) + `OP_0` (`0x00`).
-3. **`ExtraNonce1` (4 bytes) + `ExtraNonce2` (4 bytes)** inserted at the coinbase split point.
-4. **Coinbase Pool Tag** (`WriteScriptPushData(coinbaseString)`).
-5. **Consensus Bounds:** Total `scriptSig` length is strictly checked to lie within **`[2, 100]` bytes**.
+2. **Optional `coinbaseaux.flags`:** Validated hex bytes from `getblocktemplate` (capped at 32 bytes) pushed via `WriteScriptPushData`.
+3. **Creation Timestamp** (Unix seconds, CScriptNum) + explicit push-data opcode (`0x08`) matching the 8-byte extranonce space so the full coinbase parses cleanly as valid Bitcoin Script (`decoderawtransaction`).
+4. **`ExtraNonce1` (4 bytes) + `ExtraNonce2` (4 bytes)** inserted at the coinbase split point.
+5. **Coinbase Pool Tag** (`WriteScriptPushData(coinbaseString)`).
+6. **Consensus Bounds:** Total `scriptSig` length is strictly checked to lie within **`[2, 100]` bytes**.
+7. **BIP54 Inputs/Locktime:** Sets coinbase input `nSequence = 0xfffffffe` and `nLockTime = height - 1`.
+8. **Startup Self-Check:** Verifies the first assembled sample coinbase via `bitcoind`'s `decoderawtransaction` RPC before mining work is dispatched.
 
-### Dual Serialization (`txid` vs Block Witness — BIP141)
+### Dual Serialization (`txid` vs Block Witness — BIP141) & Submission Safety
 Per **BIP141** and **BIP22/23** (`getblocktemplate` with `rules: ["segwit"]`):
+- **Mandatory GBT Rules:** Rejects templates with unsupported `'!'-prefixed` mandatory BIP22 rules, invalid 64-char hex `previousblockhash`/`target`, or missing `bits`/`curtime`.
 - **Merkle Root / Share Check (`txid`):** Uses **non-witness** coinbase serialization (`version | inputs | outputs | locktime`), where `outputs` places `default_witness_commitment` (0 satoshis) before the pool payout output when present.
 - **Block Submission (`submitblock`):** When `default_witness_commitment` is present, [`BitcoinJob.SerializeBlock`](../src/Miningcore/Blockchain/Bitcoin/BitcoinJob.cs) emits the **witness-encoded** coinbase:
   ```
   version (4B) || marker (0x00) || flag (0x01) || inputs_and_outputs || witness_stack (0x01, 0x20, 32 zero bytes) || locktime (4B)
   ```
-  followed by raw block transactions (which `bitcoind` supplies with witnesses in `getblocktemplate`).
+  followed by raw block transactions (which `bitcoind` supplies with witnesses in `getblocktemplate`), batched with `preciousblock` and confirmed via `getblock` (treating `"duplicate"` as already received).
+- **Emergency Disk Backup:** If `submitblock` fails due to a daemon/RPC error, the raw block hex is saved to `block-<height>-<hash>.hex` alongside `ShareRecoveryFile` for manual `bitcoin-cli submitblock` recovery.
 
 ---
 
@@ -67,7 +72,7 @@ Per **BIP141** and **BIP22/23** (`getblocktemplate` with `rules: ["segwit"]`):
    - `0..4`: `nVersion = (template.Version & ~mask) | (versionBits & mask)` (BIP320 pool mask `0x1fffe000`)
    - `4..36`: `hashPrevBlock` (32 bytes, byte-reversed from RPC display hex)
    - `36..68`: `hashMerkleRoot` (`Sha256D` tree over `[coinbase_txid, tx1_txid, ...]` computed in [`MerkleTree.WithFirst`](../src/Miningcore/Crypto/MerkleTree.cs))
-   - `68..72`: `nTime` (checked within `[BlockTemplate.CurTime, now + 7200]`)
+   - `68..72`: `nTime` (checked within `[BlockTemplate.MinTime, now + 7200]`, falling back to `CurTime` if `MinTime == 0`)
    - `72..76`: `nBits` (compact target parsed little-endian)
    - `76..80`: `nNonce`
 2. **Duplicate-Share Key:** Includes `(ExtraNonce1, ExtraNonce2, nTime, nNonce, VersionBits)` so ASICBoost miners rolling BIP320 version bits on the same nonce are accepted cleanly while identical tuples are rejected.

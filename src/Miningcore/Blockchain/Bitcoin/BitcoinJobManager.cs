@@ -68,6 +68,7 @@ public class BitcoinJobManager
     private bool hasInitialBlockTemplate;
     private DateTime? lastJobRebroadcast;
     private bool hasSubmitBlockMethod;
+    private bool coinbaseValidated;
     private TimeSpan jobRebroadcastTimeout;
     private BitcoinNetwork network;
     private byte[] poolScriptPubKey;
@@ -143,6 +144,24 @@ public class BitcoinJobManager
                 job.Init(blockTemplate, NextJobId(),
                     poolConfig, clusterConfig, clock, poolScriptPubKey);
 
+                if(!coinbaseValidated && string.IsNullOrEmpty(json))
+                {
+                    var sampleCoinbaseHex = job.BuildSampleCoinbaseHex();
+                    var decodeResponse = await rpc.ExecuteAsync<JsonElement?>(logger,
+                        BitcoinCommands.DecodeRawTransaction, ct, new[] { sampleCoinbaseHex });
+
+                    if(decodeResponse.Error != null)
+                    {
+                        logger.LogCritical("Startup coinbase failed decoderawtransaction self-check: {Message} (Code {Code})",
+                            decodeResponse.Error.Message, decodeResponse.Error.Code);
+                        throw new PoolStartupException(
+                            $"Coinbase failed decoderawtransaction self-check: {decodeResponse.Error.Message}", poolConfig.Id);
+                    }
+
+                    coinbaseValidated = true;
+                    logger.LogInformation("Startup coinbase transaction verified via decoderawtransaction");
+                }
+
                 lock(jobLock)
                 {
                     validJobs.Insert(0, job);
@@ -182,6 +201,11 @@ public class BitcoinJobManager
         catch(OperationCanceledException)
         {
             // ignored
+        }
+
+        catch(PoolStartupException)
+        {
+            throw;
         }
 
         catch(Exception ex)
@@ -393,33 +417,66 @@ public class BitcoinJobManager
         var batch = new[]
         {
             submitBlockRequest,
+            new RpcRequest(BitcoinCommands.PreciousBlock, new[] { share.BlockHash }),
             new RpcRequest(BitcoinCommands.GetBlock, new[] { share.BlockHash })
         };
 
         var results = await rpc.ExecuteBatchAsync(logger, ct, batch);
 
         var submitResult = results[0];
-        var submitError = submitResult.Error?.Message ??
-            submitResult.Error?.Code.ToString(CultureInfo.InvariantCulture) ??
-            submitResult.Response?.ToString();
-
-        if(!string.IsNullOrEmpty(submitError))
+        if(submitResult.Error != null)
         {
-            logger.LogWarning("Block {BlockHeight} submission failed with: {Error}", share.BlockHeight, submitError);
+            logger.LogWarning("Block {BlockHeight} [{BlockHash}] submission RPC error: {Message} (Code {Code})",
+                share.BlockHeight, share.BlockHash, submitResult.Error.Message, submitResult.Error.Code);
+            await SaveUnsubmittedBlockAsync(share.BlockHeight, share.BlockHash, blockHex);
             return new SubmitResult(false, null);
         }
 
-        var acceptResult = results[1];
+        var submitMessage = submitResult.Response is { ValueKind: JsonValueKind.String }
+            ? submitResult.Response.Value.GetString()
+            : null;
+
+        if(!string.IsNullOrEmpty(submitMessage) && !submitMessage.Equals("duplicate", StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogWarning("Block {BlockHeight} [{BlockHash}] submission rejected: {Reason}",
+                share.BlockHeight, share.BlockHash, submitMessage);
+            return new SubmitResult(false, null);
+        }
+
+        var acceptResult = results[2];
         var block = acceptResult.Response?.Deserialize(MiningcoreJsonContext.Default.DaemonBlock);
         var accepted = acceptResult.Error == null && block?.Hash == share.BlockHash;
 
         if(!accepted)
         {
-            logger.LogWarning("Block {BlockHeight} submission failed for pool {PoolId} because block was not found after submission",
-                share.BlockHeight, poolConfig.Id);
+            logger.LogWarning("Block {BlockHeight} [{BlockHash}] submission failed for pool {PoolId} because block was not found after submission",
+                share.BlockHeight, share.BlockHash, poolConfig.Id);
+
+            if(acceptResult.Error != null)
+                await SaveUnsubmittedBlockAsync(share.BlockHeight, share.BlockHash, blockHex);
         }
 
         return new SubmitResult(accepted, block?.Transactions.FirstOrDefault());
+    }
+
+    private async Task SaveUnsubmittedBlockAsync(long blockHeight, string blockHash, string blockHex)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(clusterConfig.ShareRecoveryFile);
+            if(string.IsNullOrWhiteSpace(dir))
+                dir = ".";
+
+            var path = Path.Combine(dir, $"block-{blockHeight}-{blockHash}.hex");
+            await File.WriteAllTextAsync(path, blockHex + Environment.NewLine);
+            logger.LogCritical("Saved unsubmitted block {BlockHeight} [{BlockHash}] to {Path} for manual submission",
+                blockHeight, blockHash, path);
+        }
+        catch(Exception ex)
+        {
+            logger.LogCritical(ex, "Failed to persist unsubmitted block {BlockHeight} [{BlockHash}] to disk",
+                blockHeight, blockHash);
+        }
     }
 
     private async Task StartDaemonAsync(CancellationToken ct)

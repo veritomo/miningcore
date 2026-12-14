@@ -58,10 +58,10 @@ public class ShareRepository
                 Difficulty = reader.GetDouble(2),
                 NetworkDifficulty = reader.GetDouble(3),
                 Miner = reader.GetString(4),
-                Worker = reader.IsDBNull(5) ? null : reader.GetString(5),
-                UserAgent = reader.IsDBNull(6) ? null : reader.GetString(6),
+                Worker = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                UserAgent = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
                 IpAddress = reader.GetString(7),
-                Source = reader.IsDBNull(8) ? null : reader.GetString(8),
+                Source = reader.IsDBNull(8) ? string.Empty : reader.GetString(8),
                 Created = reader.GetDateTime(9)
             });
         }
@@ -177,7 +177,7 @@ public class ShareRepository
                 FirstShare = reader.GetDateTime(2),
                 LastShare = reader.GetDateTime(3),
                 Miner = reader.GetString(4),
-                Worker = reader.IsDBNull(5) ? null : reader.GetString(5)
+                Worker = reader.IsDBNull(5) ? string.Empty : reader.GetString(5)
             });
         }
 

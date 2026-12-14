@@ -20,7 +20,7 @@ public class AdminGcStats
     /// <summary>
     /// Assumed amount of allocated memory
     /// </summary>
-    public string MemAllocated { get; set; }
+    public string? MemAllocated { get; set; }
 
     /// <summary>
     /// Maximum time in seconds spent in full GC

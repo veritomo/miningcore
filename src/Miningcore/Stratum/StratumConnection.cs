@@ -46,10 +46,10 @@ public class StratumConnection
     private const int MaxInboundRequestLength = 0x8000;
     public static readonly Encoding Encoding = new UTF8Encoding(false);
 
-    private Stream networkStream;
+    private Stream networkStream = null!;
     private readonly Pipe receivePipe;
     private readonly Channel<object> sendQueue;
-    private BitcoinWorkerContext context;
+    private BitcoinWorkerContext context = null!;
     private readonly CancellationTokenSource terminatedCts = new();
     private bool expectingProxyHeader;
     private readonly bool gpdrCompliantLogging;
@@ -60,7 +60,7 @@ public class StratumConnection
     #region API-Surface
 
     public async void DispatchAsync(Socket socket, CancellationToken ct,
-        StratumEndpoint endpoint, IPEndPoint remoteEndpoint, X509Certificate2 cert,
+        StratumEndpoint endpoint, IPEndPoint remoteEndpoint, X509Certificate2? cert,
         Func<StratumConnection, JsonRpcRequest, CancellationToken, Task> onRequestAsync,
         Action<StratumConnection> onCompleted,
         Action<StratumConnection, Exception> onError)
@@ -98,7 +98,7 @@ public class StratumConnection
                     {
                         ServerCertificate = cert,
                         ClientCertificateRequired = false,
-                        EnabledSslProtocols = SslProtocols.Tls11 | SslProtocols.Tls12 | SslProtocols.Tls13,
+                        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                         CertificateRevocationCheckMode = X509RevocationMode.NoCheck
                     }, cts.Token);
 
@@ -108,7 +108,7 @@ public class StratumConnection
                         logger,
                         ConnectionId,
                         sslStream.SslProtocol.ToString().ToUpperInvariant(),
-                        sslStream.CipherAlgorithm.ToString().ToUpperInvariant(),
+                        sslStream.NegotiatedCipherSuite.ToString().ToUpperInvariant(),
                         censoredAddress,
                         RemoteEndpoint.Port,
                         endpoint.IPEndPoint.Port);
@@ -163,8 +163,8 @@ public class StratumConnection
     }
 
     public string ConnectionId { get; }
-    public IPEndPoint LocalEndpoint { get; private set; }
-    public IPEndPoint RemoteEndpoint { get; private set; }
+    public IPEndPoint LocalEndpoint { get; private set; } = null!;
+    public IPEndPoint RemoteEndpoint { get; private set; } = null!;
     public DateTime? LastReceive { get; set; }
     public bool IsAlive { get; set; }
     public CancellationToken ConnectionAborted => terminatedCts.Token;
@@ -175,12 +175,12 @@ public class StratumConnection
         context = value;
     }
 
-    public Task RespondAsync<T>(T payload, object id)
+    public Task RespondAsync<T>(T payload, object? id)
     {
         return RespondAsync(new JsonRpcResponse<T>(payload, id));
     }
 
-    public Task RespondErrorAsync(StratumError code, string message, object id, object result = null)
+    public Task RespondErrorAsync(StratumError code, string message, object? id, object? result = null)
     {
         return RespondAsync(new JsonRpcResponse(new JsonRpcError((int) code, message, null), id, result));
     }
@@ -243,7 +243,7 @@ public class StratumConnection
     }
 
     private async Task ProcessReceivePipeAsync(CancellationToken ct,
-        TcpProxyProtocolConfig proxyProtocol,
+        TcpProxyProtocolConfig? proxyProtocol,
         Func<StratumConnection, JsonRpcRequest, CancellationToken, Task> onRequestAsync)
     {
         while(!ct.IsCancellationRequested)
@@ -269,7 +269,7 @@ public class StratumConnection
                 {
                     var slice = buffer.Slice(0, position.Value);
 
-                    if(!expectingProxyHeader || !ProcessProxyHeader(slice, proxyProtocol))
+                    if(!expectingProxyHeader || proxyProtocol == null || !ProcessProxyHeader(slice, proxyProtocol))
                         await ProcessRequestAsync(ct, onRequestAsync, slice);
 
                     buffer = buffer.Slice(buffer.GetPosition(1, position.Value));
@@ -341,7 +341,7 @@ public class StratumConnection
         await networkStream.FlushAsync(cts.Token);
     }
 
-    private async Task ProcessRequestAsync(
+    internal async Task ProcessRequestAsync(
         CancellationToken ct,
         Func<StratumConnection, JsonRpcRequest, CancellationToken, Task> onRequestAsync,
         ReadOnlySequence<byte> lineBuffer)

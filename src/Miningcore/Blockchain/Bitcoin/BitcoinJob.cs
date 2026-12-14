@@ -16,30 +16,30 @@ namespace Miningcore.Blockchain.Bitcoin;
 
 public class BitcoinJob
 {
-    protected TimeProvider clock;
+    protected TimeProvider clock = null!;
     protected int extraNoncePlaceHolderLength;
 
-    protected byte[] poolScriptPubKey;
+    protected byte[] poolScriptPubKey = null!;
     protected readonly ConcurrentDictionary<string, bool> submissions = new(StringComparer.OrdinalIgnoreCase);
-    protected byte[] blockTargetBytes;
-    protected byte[] previousBlockHashInternal;
+    protected byte[] blockTargetBytes = null!;
+    protected byte[] previousBlockHashInternal = null!;
     protected uint bitsCompact;
-    protected byte[] coinbaseFinal;
-    protected string coinbaseFinalHex;
-    protected byte[] coinbaseInitial;
-    protected string coinbaseInitialHex;
-    protected string[] merkleBranchesHex;
-    protected MerkleTree mt;
+    protected byte[] coinbaseFinal = null!;
+    protected string coinbaseFinalHex = null!;
+    protected byte[] coinbaseInitial = null!;
+    protected string coinbaseInitialHex = null!;
+    protected string[] merkleBranchesHex = null!;
+    protected MerkleTree mt = null!;
 
     ///////////////////////////////////////////
     // GetJobParams related properties
 
-    protected object[] jobParams;
-    protected string previousBlockHashReversedHex;
+    protected object[] jobParams = null!;
+    protected string previousBlockHashReversedHex = null!;
     protected long rewardToPoolSatoshi;
 
     // serialization constants
-    protected byte[] scriptSigFinalBytes;
+    protected byte[] scriptSigFinalBytes = null!;
 
     protected static readonly byte[] sha256Empty = new byte[32];
     protected uint txVersion = 1u; // transaction version (currently 1) - see https://en.bitcoin.it/wiki/Transaction
@@ -53,7 +53,7 @@ public class BitcoinJob
     protected virtual void BuildMerkleBranches()
     {
         var transactionHashes = BlockTemplate.Transactions
-            .Select(tx => (tx.TxId ?? tx.Hash)
+            .Select(tx => (tx.TxId ?? tx.Hash)!
                 .HexToByteArray()
                 .ReverseInPlace())
             .ToArray();
@@ -311,10 +311,10 @@ public class BitcoinJob
 
     #region API-Surface
 
-    public BlockTemplate BlockTemplate { get; protected set; }
+    public BlockTemplate BlockTemplate { get; protected set; } = null!;
     public double Difficulty { get; protected set; }
 
-    public string JobId { get; protected set; }
+    public string JobId { get; protected set; } = null!;
 
     public void Init(BlockTemplate blockTemplate, string jobId,
         PoolConfig pc, ClusterConfig cc, TimeProvider clock,
@@ -335,7 +335,7 @@ public class BitcoinJob
         JobId = jobId;
 
         var coinbaseString = !string.IsNullOrEmpty(cc.PaymentProcessing?.CoinbaseString) ?
-            cc.PaymentProcessing?.CoinbaseString.Trim() : "Miningcore";
+            cc.PaymentProcessing.CoinbaseString.Trim() : "Miningcore";
 
         var coinbaseWriter = new ArrayBufferWriter<byte>(coinbaseString.Length + 5);
         BitcoinUtils.WriteScriptPushData(coinbaseWriter, Encoding.UTF8.GetBytes(coinbaseString));

@@ -235,7 +235,7 @@ public class BitcoinJobTests : TestBase
         var flagsJson = coinbaseAuxFlags == null ? "null" : $"\"{coinbaseAuxFlags}\"";
         var blockTemplate = JsonSerializer.Deserialize<Miningcore.Blockchain.Bitcoin.DaemonResponses.BlockTemplate>(
             "{\"version\":536870912,\"previousBlockhash\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609\",\"coinbaseValue\":625000000,\"target\":\"" + targetHex + "\",\"nonceRange\":\"00000000ffffffff\",\"curTime\":1665423220,\"bits\":\"1f00ffff\",\"height\":813750,\"transactions\":[],\"coinbaseAux\":{\"flags\":" + flagsJson + "},\"default_witness_commitment\":" + witnessJson + ",\"capabilities\":[\"proposal\"],\"rules\":[\"csv\",\"!segwit\"],\"vbavailable\":{},\"vbrequired\":0,\"longpollid\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609814670\",\"mintime\":1665422408,\"mutable\":[\"time\",\"transactions\",\"prevblock\"],\"sigoplimit\":80000,\"sizelimit\":4000000}",
-            jsonSerializerOptions);
+            jsonSerializerOptions)!;
         var clock = MockMasterClock.FromTicks(638010200200475015);
         var poolScriptPubKey = BitcoinUtils.AddressToScriptPubKey(poolAddress, BitcoinNetwork.Main);
 

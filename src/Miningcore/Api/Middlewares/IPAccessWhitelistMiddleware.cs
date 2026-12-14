@@ -29,13 +29,13 @@ public class IPAccessWhitelistMiddleware
 
     public async Task Invoke(HttpContext context)
     {
-        if(locations.Any(x => context.Request.Path.Value.StartsWith(x)))
+        if(locations.Any(x => context.Request.Path.Value?.StartsWith(x) == true))
         {
             var remoteAddress = context.Connection.RemoteIpAddress;
-            if(!whitelist.Any(x => x.Equals(remoteAddress)))
+            if(remoteAddress == null || !whitelist.Any(x => x.Equals(remoteAddress)))
             {
                 logger.LogInformation("Unauthorized request attempt to {Path} from {RemoteAddress}",
-                    context.Request.Path.Value, remoteAddress.CensorOrReturn(gpdrCompliantLogging));
+                    context.Request.Path.Value, remoteAddress?.CensorOrReturn(gpdrCompliantLogging));
 
                 context.Response.StatusCode = (int) HttpStatusCode.Forbidden;
                 await context.Response.WriteAsync("You are not in my access list. Good Bye.\n");

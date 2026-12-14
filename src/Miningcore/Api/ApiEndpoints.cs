@@ -580,7 +580,7 @@ public static class ApiEndpoints
         var sanitizedAddress = address.Replace("\r", string.Empty).Replace("\n", string.Empty);
         logger.LogInformation("Updated settings for pool {PoolId}, miner {Address}", pool.Id, sanitizedAddress);
 
-        return ModelMapper.ToApiMinerSettings(result);
+        return ModelMapper.ToApiMinerSettings(result!);
     }
 
     private static async Task<Responses.WorkerPerformanceStatsContainer[]> GetMinerPerformanceAsync(
@@ -627,7 +627,7 @@ public static class ApiEndpoints
                 throw new ApiException("invalid interval");
         }
 
-        return stats.Select(ModelMapper.ToApiWorkerPerformanceStatsContainer).ToArray();
+        return stats.Select(static x => ModelMapper.ToApiWorkerPerformanceStatsContainer(x)!).ToArray();
     }
 
     private static Responses.Block[] EnrichBlocks(Responses.Block[] blocks)

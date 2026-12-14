@@ -2,8 +2,8 @@ namespace Miningcore.Persistence.Model;
 
 public record Balance
 {
-    public string PoolId { get; init; }
-    public string Address { get; init; }
+    public string PoolId { get; init; } = string.Empty;
+    public string Address { get; init; } = string.Empty;
 
     /// <summary>
     /// Amount owed in pool-base-currency (ie. Bitcoin, not Satoshis)

@@ -17,7 +17,7 @@ public enum PayoutScheme
 
 public partial class ClusterLoggingConfig
 {
-    public string Level { get; set; }
+    public string? Level { get; set; }
     public bool EnableConsoleLog { get; set; }
     public bool EnableConsoleColors { get; set; }
     public bool GPDRCompliant { get; set; }
@@ -25,14 +25,14 @@ public partial class ClusterLoggingConfig
 
 public partial class NetworkEndpointConfig
 {
-    public string Host { get; set; }
+    public string Host { get; set; } = string.Empty;
     public int Port { get; set; }
 }
 
 public partial class AuthenticatedNetworkEndpointConfig : NetworkEndpointConfig
 {
-    public string User { get; set; }
-    public string Password { get; set; }
+    public string? User { get; set; }
+    public string? Password { get; set; }
 }
 
 public class DaemonEndpointConfig : AuthenticatedNetworkEndpointConfig
@@ -50,17 +50,17 @@ public class DaemonEndpointConfig : AuthenticatedNetworkEndpointConfig
     /// <summary>
     /// Optional endpoint category
     /// </summary>
-    public string Category { get; set; }
+    public string? Category { get; set; }
 
     /// <summary>
     /// Optional request path for RPC requests
     /// </summary>
-    public string HttpPath { get; set; }
+    public string? HttpPath { get; set; }
 }
 
 public class DatabaseConfig : AuthenticatedNetworkEndpointConfig
 {
-    public string Database { get; set; }
+    public string Database { get; set; } = string.Empty;
 }
 
 public class PostgresConfig : DatabaseConfig
@@ -73,17 +73,17 @@ public class PostgresConfig : DatabaseConfig
     /// <summary>
     /// Location of a client certificate to be sent to the server (.PFX or .PEM)
     /// </summary>
-    public string TlsCert { get; set; }
+    public string? TlsCert { get; set; }
 
     /// <summary>
     /// Location of a client certificate private key to be sent to the server
     /// </summary>
-    public string TlsKey { get; set; }
+    public string? TlsKey { get; set; }
 
     /// <summary>
     /// Client certificate password
     /// </summary>
-    public string TlsPassword { get; set; }
+    public string? TlsPassword { get; set; }
 
     /// <summary>
     /// Trust (self-signed) server certificate
@@ -108,16 +108,16 @@ public class TcpProxyProtocolConfig
     /// <summary>
     /// List of IP addresses of valid proxy addresses. If absent, localhost is used
     /// </summary>
-    public string[] ProxyAddresses { get; set; }
+    public string[]? ProxyAddresses { get; set; }
 }
 
 public partial class PoolEndpoint
 {
-    public string ListenAddress { get; set; }
-    public string Name { get; set; }
+    public string? ListenAddress { get; set; }
+    public string? Name { get; set; }
     public double Difficulty { get; set; }
-    public TcpProxyProtocolConfig TcpProxyProtocol { get; set; }
-    public VarDiffConfig VarDiff { get; set; }
+    public TcpProxyProtocolConfig? TcpProxyProtocol { get; set; }
+    public VarDiffConfig? VarDiff { get; set; }
 
     /// <summary>
     /// Enable Transport layer security (TLS)
@@ -135,12 +135,12 @@ public partial class PoolEndpoint
     /// <summary>
     /// PKCS certificate file
     /// </summary>
-    public string TlsPfxFile { get; set; }
+    public string? TlsPfxFile { get; set; }
 
     /// <summary>
     /// Certificate file password
     /// </summary>
-    public string TlsPfxPassword { get; set; }
+    public string? TlsPfxPassword { get; set; }
 }
 
 public partial class VarDiffConfig
@@ -212,7 +212,7 @@ public partial class PoolPaymentProcessingConfig
     /// <summary>
     /// Wallet Password if the daemon is running with an encrypted wallet (used for unlocking wallet during payment processing)
     /// </summary>
-    public string WalletPassword { get; set; }
+    public string? WalletPassword { get; set; }
 
     /// <summary>
     /// If true, miners pay payment tx fees
@@ -228,40 +228,40 @@ public partial class ClusterPaymentProcessingConfig
     /// <summary>
     /// Indentifier used in coinbase transactions to identify the pool
     /// </summary>
-    public string CoinbaseString  { get; set; }
+    public string? CoinbaseString  { get; set; }
 }
 
 public partial class PersistenceConfig
 {
-    public PostgresConfig Postgres { get; set; }
+    public PostgresConfig? Postgres { get; set; }
 }
 
 public class RewardRecipient
 {
-    public string Address { get; set; }
+    public string Address { get; set; } = string.Empty;
     public decimal Percentage { get; set; }
 
     /// <summary>
     /// Optional recipient type
     /// </summary>
-    public string Type { get; set; }
+    public string? Type { get; set; }
 }
 
 public class ApiTlsConfig
 {
     public bool Enabled { get; set; }
-    public string TlsPfxFile { get; set; }
-    public string TlsPfxPassword { get; set; }
+    public string? TlsPfxFile { get; set; }
+    public string? TlsPfxPassword { get; set; }
 }
 
 
 public partial class ApiConfig
 {
     public bool Enabled { get; set; }
-    public string ListenAddress { get; set; }
+    public string? ListenAddress { get; set; }
     public int Port { get; set; }
 
-    public ApiTlsConfig Tls { get; set; }
+    public ApiTlsConfig? Tls { get; set; }
 
     /// <summary>
     /// Port for admin-apis
@@ -277,13 +277,13 @@ public partial class ApiConfig
     /// Restricts access to the admin API to these IP addresses
     /// If this list null or empty, the default is 127.0.0.1
     /// </summary>
-    public string[] AdminIpWhitelist { get; set; }
+    public string[]? AdminIpWhitelist { get; set; }
 
     /// <summary>
     /// Restricts access to the /metrics endpoint to these IP addresses
     /// If this list null or empty, the default is 127.0.0.1
     /// </summary>
-    public string[] MetricsIpWhitelist { get; set; }
+    public string[]? MetricsIpWhitelist { get; set; }
 
     /// <summary>
     /// Optional fixed-window API rate limiting configuration
@@ -328,20 +328,20 @@ public partial class PoolConfig
     /// unique id
     /// </summary>
     [Required]
-    public string Id { get; set; }
+    public string Id { get; set; } = string.Empty;
 
     public bool Enabled { get; set; }
 
     [Required]
-    public Dictionary<int, PoolEndpoint> Ports { get; set; }
+    public Dictionary<int, PoolEndpoint> Ports { get; set; } = new();
 
     [Required]
-    public DaemonEndpointConfig[] Daemons { get; set; }
+    public DaemonEndpointConfig[] Daemons { get; set; } = [];
 
-    public PoolPaymentProcessingConfig PaymentProcessing { get; set; }
-    public PoolShareBasedBanningConfig Banning { get; set; }
-    public RewardRecipient[] RewardRecipients { get; set; }
-    public string Address { get; set; }
+    public PoolPaymentProcessingConfig? PaymentProcessing { get; set; }
+    public PoolShareBasedBanningConfig? Banning { get; set; }
+    public RewardRecipient[]? RewardRecipients { get; set; }
+    public string Address { get; set; } = string.Empty;
     public int? MaxActiveJobs { get; set; }
     public JsonElement? GBTArgs { get; set; }
     public int? MinimumConfirmations { get; set; }
@@ -362,16 +362,16 @@ public partial class ClusterConfig
     /// </summary>
     public byte? InstanceId { get; set; }
 
-    public string ClusterName { get; set; }
-    public ClusterLoggingConfig Logging { get; set; }
-    public ClusterBanningConfig Banning { get; set; }
-    public PersistenceConfig Persistence { get; set; }
-    public ClusterPaymentProcessingConfig PaymentProcessing { get; set; }
-    public ApiConfig Api { get; set; }
-    public Statistics Statistics { get; set; }
+    public string? ClusterName { get; set; }
+    public ClusterLoggingConfig? Logging { get; set; }
+    public ClusterBanningConfig? Banning { get; set; }
+    public PersistenceConfig? Persistence { get; set; }
+    public ClusterPaymentProcessingConfig? PaymentProcessing { get; set; }
+    public ApiConfig? Api { get; set; }
+    public Statistics? Statistics { get; set; }
 
-    public string ShareRecoveryFile { get; set; }
+    public string? ShareRecoveryFile { get; set; }
 
     [Required]
-    public PoolConfig[] Pools { get; set; }
+    public PoolConfig[] Pools { get; set; } = [];
 }

@@ -5,10 +5,10 @@ namespace Miningcore.Blockchain.Bitcoin.DaemonResponses;
 public class AddressInfo
 {
     [JsonPropertyName("address")]
-    public string Address { get; set; }
+    public string? Address { get; set; }
 
     [JsonPropertyName("scriptPubKey")]
-    public string ScriptPubKey { get; set; }
+    public string? ScriptPubKey { get; set; }
 
     [JsonPropertyName("ismine")]
     public bool IsMine { get; set; }

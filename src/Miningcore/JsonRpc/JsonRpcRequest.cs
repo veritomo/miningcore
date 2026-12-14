@@ -4,13 +4,13 @@ using Miningcore.Serialization;
 
 namespace Miningcore.JsonRpc;
 
-public class JsonRpcRequest : JsonRpcRequest<object>
+public class JsonRpcRequest : JsonRpcRequest<object?>
 {
     public JsonRpcRequest()
     {
     }
 
-    public JsonRpcRequest(string method, object parameters, object id) : base(method, parameters, id)
+    public JsonRpcRequest(string method, object? parameters, object? id) : base(method, parameters, id)
     {
     }
 }
@@ -21,7 +21,7 @@ public class JsonRpcRequest<T>
     {
     }
 
-    public JsonRpcRequest(string method, T parameters, object id)
+    public JsonRpcRequest(string method, T parameters, object? id)
     {
         Method = method;
         Params = parameters;
@@ -33,16 +33,16 @@ public class JsonRpcRequest<T>
 
     [JsonPropertyName("method")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string Method { get; set; }
+    public string Method { get; set; } = string.Empty;
 
     [JsonPropertyName("params")]
-    public object Params { get; set; }
+    public object? Params { get; set; }
 
     [JsonPropertyName("id")]
-    public object Id { get; set; }
+    public object? Id { get; set; }
 
     [JsonExtensionData]
-    public IDictionary<string, object> Extra { get; set; }
+    public IDictionary<string, object>? Extra { get; set; }
 
     public TParam? ParamsAs<TParam>() where TParam : class
     {

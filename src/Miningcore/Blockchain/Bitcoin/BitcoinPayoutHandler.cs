@@ -59,10 +59,10 @@ public class BitcoinPayoutHandler
     private readonly TimeProvider clock;
     private readonly MetricsPublisher metrics;
     private readonly ILoggerFactory loggerFactory;
-    private RpcClient rpcClient;
-    private ClusterConfig clusterConfig;
-    private PoolConfig poolConfig;
-    private ILogger logger;
+    private RpcClient rpcClient = null!;
+    private ClusterConfig clusterConfig = null!;
+    private PoolConfig poolConfig = null!;
+    private ILogger logger = null!;
 
     private const int RetryCount = 8;
     private const string LogCategory = "Bitcoin Payout Handler";
@@ -84,7 +84,7 @@ public class BitcoinPayoutHandler
                 {
                     foreach(var balance in balances)
                     {
-                        if(!string.IsNullOrEmpty(transactionConfirmation) && poolConfig.RewardRecipients.All(x => x.Address != balance.Address))
+                        if(!string.IsNullOrEmpty(transactionConfirmation) && (poolConfig.RewardRecipients?.All(x => x.Address != balance.Address) ?? true))
                         {
                             var payment = new Payment
                             {
@@ -228,7 +228,7 @@ public class BitcoinPayoutHandler
     {
         var blockRewardRemaining = block.Reward;
 
-        foreach(var recipient in poolConfig.RewardRecipients.Where(x => x.Percentage > 0))
+        foreach(var recipient in poolConfig.RewardRecipients?.Where(x => x.Percentage > 0) ?? [])
         {
             var amount = block.Reward * (recipient.Percentage / 100.0m);
             var address = recipient.Address;

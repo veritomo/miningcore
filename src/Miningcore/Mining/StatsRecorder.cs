@@ -134,7 +134,7 @@ public class StatsRecorder : BackgroundService
 
             const char keySeparator = '.';
 
-            static string BuildKey(string miner, string worker = null)
+            static string BuildKey(string miner, string? worker = null)
             {
                 return !string.IsNullOrEmpty(worker) ? $"{miner}{keySeparator}{worker}" : miner;
             }
@@ -218,7 +218,7 @@ public class StatsRecorder : BackgroundService
                         var worker = parts.Length > 1 ? parts[1] : null;
 
                         stats.Miner = miner;
-                        stats.Worker = worker;
+                        stats.Worker = worker ?? string.Empty;
 
                         await statsRepo.InsertMinerWorkerPerformanceStatsAsync(con, tx, stats, ct);
 

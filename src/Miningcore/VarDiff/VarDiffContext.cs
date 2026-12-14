@@ -9,5 +9,5 @@ public class VarDiffContext
     public DoubleRingBuffer? TimeBuffer { get; set; }
     public DateTime Created { get; set; }
     public DateTime? LastUpdate { get; set; }
-    public VarDiffConfig Config { get; set; }
+    public VarDiffConfig Config { get; set; } = default!;
 }

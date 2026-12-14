@@ -59,7 +59,7 @@ public class MerkleTree
 
         var steps = new List<byte[]>();
 
-        var L = new List<byte[]> { null };
+        var L = new List<byte[]> { Array.Empty<byte>() };
         L.AddRange(hashList);
 
         var startL = 2;
@@ -82,7 +82,7 @@ public class MerkleTree
                 for(var i = startL; i < Ll; i += 2)
                     Ld.Add(MerkleJoin(L[i], L[i + 1]));
 
-                L = new List<byte[]> { null };
+                L = new List<byte[]> { Array.Empty<byte>() };
                 L.AddRange(Ld);
                 Ll = L.Count;
             }

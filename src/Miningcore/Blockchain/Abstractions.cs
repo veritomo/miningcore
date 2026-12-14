@@ -2,11 +2,11 @@ namespace Miningcore.Blockchain;
 
 public class BlockchainStats
 {
-    public string NetworkType { get; set; }
+    public string? NetworkType { get; set; }
     public double NetworkHashrate { get; set; }
     public double NetworkDifficulty { get; set; }
-    public string NextNetworkTarget { get; set; }
-    public string NextNetworkBits { get; set; }
+    public string? NextNetworkTarget { get; set; }
+    public string? NextNetworkBits { get; set; }
     public DateTime? LastNetworkBlockTime { get; set; }
     public ulong BlockHeight { get; set; }
     public int ConnectedPeers { get; set; }

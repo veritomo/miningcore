@@ -6,10 +6,11 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.Json.Serialization.Metadata;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -79,21 +80,6 @@ public class Program : BackgroundService
 
             var postgresConnectionString = BuildPostgresConnectionString();
 
-            var hostBuilder = new HostBuilder();
-
-            hostBuilder
-                .ConfigureLogging(ConfigureLogging)
-                .ConfigureServices((_, services) =>
-                {
-                    services.AddHttpClient();
-                    services.AddMemoryCache();
-
-                    services.AddMiningcoreServices(clusterConfig, pools, gcStats, postgresConnectionString);
-
-                    // MUST BE THE LAST REGISTERED HOSTED SERVICE!
-                    services.AddHostedService<Program>();
-                });
-
             if(clusterConfig.Api == null || clusterConfig.Api.Enabled)
             {
                 var address = clusterConfig.Api?.ListenAddress != null
@@ -103,68 +89,54 @@ public class Program : BackgroundService
                 var port = clusterConfig.Api?.Port ?? 4000;
                 var apiTlsEnable = clusterConfig.Api?.Tls?.Enabled == true || !string.IsNullOrEmpty(clusterConfig.Api?.Tls?.TlsPfxFile);
 
-                if(apiTlsEnable)
+                if(apiTlsEnable && !File.Exists(clusterConfig.Api!.Tls.TlsPfxFile))
+                    throw new PoolStartupException($"Certificate file {clusterConfig.Api.Tls.TlsPfxFile} does not exist!");
+
+                var builder = WebApplication.CreateSlimBuilder();
+                ConfigureLogging(builder.Logging);
+
+                builder.WebHost.ConfigureKestrel(options =>
                 {
-                    if(!File.Exists(clusterConfig.Api.Tls.TlsPfxFile))
-                        throw new PoolStartupException($"Certificate file {clusterConfig.Api.Tls.TlsPfxFile} does not exist!");
-                }
-
-                hostBuilder.ConfigureWebHost(builder =>
-                {
-                    builder.ConfigureServices(services =>
+                    options.Listen(address, port, listenOptions =>
                     {
-                        services.AddRouting();
-                        services.ConfigureHttpJsonOptions(options =>
-                        {
-                            options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
-                            options.SerializerOptions.PropertyNameCaseInsensitive = true;
-                            options.SerializerOptions.WriteIndented = true;
-                            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
-                            options.SerializerOptions.TypeInfoResolverChain.Insert(0, MiningcoreJsonContext.Default);
-
-                            if(clusterConfig.Api?.LegacyNullValueHandling != true)
-                                options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
-                        });
-
-                        services.AddResponseCompression();
-                        services.AddCors();
-                    })
-                    .UseKestrel(options =>
-                    {
-                        options.Listen(address, port, listenOptions =>
-                        {
-                            if(apiTlsEnable)
-                                listenOptions.UseHttps(clusterConfig.Api.Tls.TlsPfxFile, clusterConfig.Api.Tls.TlsPfxPassword);
-                        });
-                    })
-                    .Configure(app =>
-                    {
-                        var apiLogger = app.ApplicationServices.GetRequiredService<ILogger<Program>>();
-
-                        app.UseMiddleware<ApiExceptionHandlingMiddleware>();
-
-                        UseIpWhiteList(app, apiLogger, true, new[]
-                        {
-                            "/api/admin"
-                        }, clusterConfig.Api?.AdminIpWhitelist);
-                        UseIpWhiteList(app, apiLogger, true, new[]
-                        {
-                            "/metrics"
-                        }, clusterConfig.Api?.MetricsIpWhitelist);
-
-                        app.UseResponseCompression();
-                        app.UseCors(corsPolicyBuilder => corsPolicyBuilder.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
-                        app.UseMiddleware<ApiRequestMetricsMiddleware>();
-                        app.UseRouting();
-                        app.UseEndpoints(endpoints => endpoints.MapMiningcoreApi(clusterConfig));
-
-                        apiLogger.LogInformation("Metrics API listening on http{Scheme}://{Address}:{Port}/metrics",
-                            apiTlsEnable ? "s" : "", address, port);
+                        if(apiTlsEnable)
+                            listenOptions.UseHttps(clusterConfig.Api!.Tls.TlsPfxFile, clusterConfig.Api.Tls.TlsPfxPassword);
                     });
                 });
-            }
 
-            host = hostBuilder.UseConsoleLifetime().Build();
+                builder.Services.AddHttpClient();
+                builder.Services.AddMemoryCache();
+                builder.Services.AddMiningcoreServices(clusterConfig, pools, postgresConnectionString);
+                ConfigureApiServices(builder.Services, clusterConfig);
+
+                // MUST BE THE LAST REGISTERED HOSTED SERVICE!
+                builder.Services.AddHostedService<Program>();
+
+                var app = builder.Build();
+                var apiLogger = app.Services.GetRequiredService<ILogger<Program>>();
+                ConfigureApiPipeline(app, clusterConfig, apiLogger);
+
+                apiLogger.LogInformation("Metrics API listening on http{Scheme}://{Address}:{Port}/metrics",
+                    apiTlsEnable ? "s" : "", address, port);
+
+                host = app;
+            }
+            else
+            {
+                host = new HostBuilder()
+                    .ConfigureLogging(ConfigureLogging)
+                    .ConfigureServices((_, services) =>
+                    {
+                        services.AddHttpClient();
+                        services.AddMemoryCache();
+                        services.AddMiningcoreServices(clusterConfig, pools, postgresConnectionString);
+
+                        // MUST BE THE LAST REGISTERED HOSTED SERVICE!
+                        services.AddHostedService<Program>();
+                    })
+                    .UseConsoleLifetime()
+                    .Build();
+            }
 
             var startupLogger = host.Services.GetRequiredService<ILogger<Program>>();
             LogRuntimeInfo(startupLogger);
@@ -226,7 +198,60 @@ public class Program : BackgroundService
     private static bool isShareRecoveryMode;
     private static ClusterConfig clusterConfig;
     private static readonly ConcurrentDictionary<string, BitcoinPool> pools = new();
-    private static readonly AdminGcStats gcStats = new();
+
+    internal static void ConfigureApiServices(IServiceCollection services, ClusterConfig config)
+    {
+        services.ConfigureHttpJsonOptions(options =>
+        {
+            options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+            options.SerializerOptions.PropertyNameCaseInsensitive = true;
+            options.SerializerOptions.WriteIndented = true;
+            options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+            options.SerializerOptions.TypeInfoResolverChain.Insert(0, MiningcoreJsonContext.Default);
+        });
+
+        services.AddResponseCompression();
+        services.AddCors();
+
+        var rateLimitConfig = config.Api?.RateLimiting;
+        if(rateLimitConfig == null || rateLimitConfig.Enabled)
+        {
+            var permitLimit = Math.Max(1, rateLimitConfig?.PermitLimit ?? 120);
+            var windowSeconds = Math.Max(1, rateLimitConfig?.WindowSeconds ?? 60);
+
+            services.AddRateLimiter(options =>
+            {
+                options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+                options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+                    RateLimitPartition.GetFixedWindowLimiter(
+                        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = permitLimit,
+                            Window = TimeSpan.FromSeconds(windowSeconds),
+                            AutoReplenishment = true,
+                            QueueLimit = 0
+                        }));
+            });
+        }
+    }
+
+    internal static void ConfigureApiPipeline(WebApplication app, ClusterConfig config, ILogger logger)
+    {
+        app.UseMiddleware<ApiExceptionHandlingMiddleware>();
+
+        UseIpWhiteList(app, logger, config, true, ["/api/admin"], config.Api?.AdminIpWhitelist);
+        UseIpWhiteList(app, logger, config, true, ["/metrics"], config.Api?.MetricsIpWhitelist);
+
+        app.UseResponseCompression();
+        app.UseCors(corsPolicyBuilder => corsPolicyBuilder.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
+
+        if(config.Api?.RateLimiting == null || config.Api.RateLimiting.Enabled)
+            app.UseRateLimiter();
+
+        app.UseMiddleware<ApiRequestMetricsMiddleware>();
+        app.MapMiningcoreApi(config);
+    }
 
     public Program(IServiceProvider serviceProvider, IHostApplicationLifetime hal, ILogger<Program> logger)
     {
@@ -516,7 +541,7 @@ public class Program : BackgroundService
         return connectionString.ToString();
     }
 
-    private static void UseIpWhiteList(IApplicationBuilder app, ILogger logger, bool defaultToLoopback, string[] locations, string[] whitelist)
+    private static void UseIpWhiteList(IApplicationBuilder app, ILogger logger, ClusterConfig config, bool defaultToLoopback, string[] locations, string[]? whitelist)
     {
         var ipList = whitelist?.Select(IPAddress.Parse).ToList();
         if(defaultToLoopback && (ipList == null || ipList.Count == 0))
@@ -538,7 +563,7 @@ public class Program : BackgroundService
             logger.LogInformation("API Access to {Locations} restricted to {Whitelist}",
                 string.Join(",", locations), string.Join(",", ipList.Select(x => x.ToString())));
 
-            app.UseMiddleware<IPAccessWhitelistMiddleware>(locations, ipList.ToArray(), clusterConfig.Logging?.GPDRCompliant ?? false);
+            app.UseMiddleware<IPAccessWhitelistMiddleware>(locations, ipList.ToArray(), config.Logging?.GPDRCompliant ?? false);
         }
     }
 

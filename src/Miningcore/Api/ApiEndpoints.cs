@@ -430,13 +430,12 @@ public static class ApiEndpoints
         });
 
         // Admin endpoints
-        endpoints.MapGet("/api/admin/stats/gc", (AdminGcStats gcStats) =>
+        endpoints.MapGet("/api/admin/stats/gc", () => new AdminGcStats
         {
-            gcStats.GcGen0 = GC.CollectionCount(0);
-            gcStats.GcGen1 = GC.CollectionCount(1);
-            gcStats.GcGen2 = GC.CollectionCount(2);
-            gcStats.MemAllocated = FormatUtil.FormatCapacity(GC.GetTotalMemory(false));
-            return gcStats;
+            GcGen0 = GC.CollectionCount(0),
+            GcGen1 = GC.CollectionCount(1),
+            GcGen2 = GC.CollectionCount(2),
+            MemAllocated = FormatUtil.FormatCapacity(GC.GetTotalMemory(false))
         });
 
         endpoints.MapPost("/api/admin/forcegc", () =>

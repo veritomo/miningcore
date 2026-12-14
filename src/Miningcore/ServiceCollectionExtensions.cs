@@ -14,9 +14,8 @@ using Miningcore.Persistence;
 using Miningcore.Persistence.Postgres;
 using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Persistence.Repositories;
+using Miningcore.Serialization;
 using Miningcore.Time;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Serialization;
 
 namespace Miningcore;
 
@@ -33,16 +32,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(pools);
         services.AddSingleton(gcStats);
 
-        services.AddSingleton(new JsonSerializerSettings
-        {
-            ContractResolver = new DefaultContractResolver
-            {
-                NamingStrategy = new CamelCaseNamingStrategy
-                {
-                    ProcessDictionaryKeys = false
-                }
-            }
-        });
+        services.AddSingleton(MiningcoreJson.Options);
 
         services.AddSingleton<IMessageBus, MessageBus>();
         services.AddSingleton(new RecyclableMemoryStreamManager

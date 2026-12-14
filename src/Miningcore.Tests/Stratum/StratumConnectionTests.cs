@@ -1,7 +1,7 @@
-using System;
 using System.Buffers;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,8 +10,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Miningcore.JsonRpc;
 using Miningcore.Stratum;
 using Miningcore.Time;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using NLog;
 using NSubstitute;
 using Xunit;
@@ -39,13 +37,14 @@ public class StratumConnectionTests : TestBase
 
         Task handler(StratumConnection con, JsonRpcRequest request, CancellationToken ct)
         {
-            Assert.Equal(request.JsonRpc, JsonRpcVersion);
-            Assert.Equal((long) request.Id, 42);
-            Assert.Equal(request.Method, "mining.authorize");
-            Assert.True(request.Params is JArray);
-            Assert.Equal(request.ParamsAs<JArray>().Count, 2);
-            Assert.Equal(request.ParamsAs<JArray>()[0], "slush.miner1");
-            Assert.Equal(request.ParamsAs<JArray>()[1], "password");
+            Assert.Equal(JsonRpcVersion, request.JsonRpc);
+            Assert.Equal(42, ((JsonElement) request.Id).GetInt64());
+            Assert.Equal("mining.authorize", request.Method);
+            Assert.True(request.Params is JsonElement { ValueKind: JsonValueKind.Array });
+            var arr = (JsonElement) request.Params;
+            Assert.Equal(2, arr.GetArrayLength());
+            Assert.Equal("slush.miner1", arr[0].GetString());
+            Assert.Equal("password", arr[1].GetString());
 
             return Task.CompletedTask;
         }

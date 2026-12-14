@@ -1,5 +1,5 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Newtonsoft.Json;
 
 namespace Miningcore.Tests;
 
@@ -10,9 +10,9 @@ public abstract class TestBase
         ModuleInitializer.Initialize();
 
         serviceProvider = ModuleInitializer.ServiceProvider;
-        jsonSerializerSettings = serviceProvider.GetRequiredService<JsonSerializerSettings>();
+        jsonSerializerOptions = serviceProvider.GetRequiredService<JsonSerializerOptions>();
     }
 
     protected readonly IServiceProvider serviceProvider;
-    protected readonly JsonSerializerSettings jsonSerializerSettings;
+    protected readonly JsonSerializerOptions jsonSerializerOptions;
 }

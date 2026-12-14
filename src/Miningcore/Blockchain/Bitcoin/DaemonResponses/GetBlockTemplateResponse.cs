@@ -1,4 +1,4 @@
-using Newtonsoft.Json;
+using System.Text.Json.Serialization;
 
 namespace Miningcore.Blockchain.Bitcoin.DaemonResponses;
 
@@ -85,7 +85,7 @@ public class BlockTemplate
     /// <summary>
     /// SegWit
     /// </summary>
-    [JsonProperty("default_witness_commitment")]
+    [JsonPropertyName("default_witness_commitment")]
     public string DefaultWitnessCommitment { get; set; }
 
     [JsonExtensionData]

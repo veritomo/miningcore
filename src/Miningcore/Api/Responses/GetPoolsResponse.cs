@@ -1,8 +1,8 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Miningcore.Blockchain;
 using Miningcore.Configuration;
 using Miningcore.Mining;
-using Newtonsoft.Json.Linq;
 
 namespace Miningcore.Api.Responses;
 
@@ -42,9 +42,9 @@ public class ApiPoolPaymentProcessingConfig
     public bool Enabled { get; set; }
     public decimal MinimumPayment { get; set; } // in pool-base-currency (ie. Bitcoin, not Satoshis)
     public string PayoutScheme { get; set; }
-    public JToken PayoutSchemeConfig { get; set; }
+    public JsonElement? PayoutSchemeConfig { get; set; }
 
-    [Newtonsoft.Json.JsonExtensionData]
+    [JsonExtensionData]
     public IDictionary<string, object> Extra { get; set; }
 }
 

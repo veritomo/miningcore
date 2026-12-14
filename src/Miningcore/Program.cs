@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -18,9 +19,8 @@ using Miningcore.Api.Responses;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mining;
+using Miningcore.Serialization;
 using Miningcore.Util;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Serialization;
 using NLog;
 using NLog.Conditions;
 using NLog.Config;
@@ -360,11 +360,7 @@ public class Program : BackgroundService
     {
         Console.WriteLine("\nCurrent configuration as parsed from config file:");
 
-        Console.WriteLine(JsonConvert.SerializeObject(config, new JsonSerializerSettings
-        {
-            ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            Formatting = Formatting.Indented
-        }));
+        Console.WriteLine(JsonSerializer.Serialize(config, MiningcoreJson.IndentedOptions));
     }
 
     private static CliOptions ParseCommandLine(string[] args)
@@ -436,23 +432,8 @@ public class Program : BackgroundService
         {
             Console.WriteLine($"Using configuration file '{file}'");
 
-            var serializer = JsonSerializer.Create(new JsonSerializerSettings
-            {
-                ContractResolver = new CamelCasePropertyNamesContractResolver()
-            });
-
-            using(var reader = new StreamReader(file, Encoding.UTF8))
-            {
-                using(var jsonReader = new JsonTextReader(reader))
-                {
-                    return serializer.Deserialize<ClusterConfig>(jsonReader);
-                }
-            }
-        }
-
-        catch(JsonSerializationException ex)
-        {
-            throw new PoolStartupException($"Configuration file error: {ex.Message}");
+            using var stream = File.OpenRead(file);
+            return JsonSerializer.Deserialize<ClusterConfig>(stream, MiningcoreJson.Options)!;
         }
 
         catch(JsonException ex)

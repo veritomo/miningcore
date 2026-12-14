@@ -1,12 +1,9 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Serialization;
+using System.Text.Json;
+using Miningcore.Serialization;
 
 namespace Miningcore.Tests.Util;
 
 public class Globals
 {
-    public static readonly JsonSerializerSettings JsonSerializerSettings = new JsonSerializerSettings
-    {
-        ContractResolver = new CamelCasePropertyNamesContractResolver()
-    };
+    public static readonly JsonSerializerOptions JsonSerializerOptions = MiningcoreJson.Options;
 }

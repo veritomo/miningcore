@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
@@ -19,7 +20,6 @@ using Miningcore.Stratum;
 using Miningcore.Time;
 using Miningcore.Util;
 using Miningcore.VarDiff;
-using Newtonsoft.Json;
 using NLog;
 using Contract = Miningcore.Contracts.Contract;
 using static Miningcore.Util.ActionUtils;
@@ -33,7 +33,7 @@ public abstract class PoolBase : StratumServer,
 {
     protected PoolBase(
         IServiceProvider serviceProvider,
-        JsonSerializerSettings serializerSettings,
+        JsonSerializerOptions serializerOptions,
         IConnectionFactory cf,
         IStatsRepository statsRepo,
         IMasterClock clock,
@@ -41,19 +41,19 @@ public abstract class PoolBase : StratumServer,
         RecyclableMemoryStreamManager rmsm) : base(serviceProvider, messageBus, rmsm, clock)
     {
         Contract.RequiresNonNull(serviceProvider);
-        Contract.RequiresNonNull(serializerSettings);
+        Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(statsRepo);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(messageBus);
 
-        this.serializerSettings = serializerSettings;
+        this.serializerOptions = serializerOptions;
         this.cf = cf;
         this.statsRepo = statsRepo;
     }
 
     protected PoolStats poolStats = new();
-    protected readonly JsonSerializerSettings serializerSettings;
+    protected readonly JsonSerializerOptions serializerOptions;
     protected readonly IConnectionFactory cf;
     protected readonly IStatsRepository statsRepo;
     protected readonly CompositeDisposable disposables = new();

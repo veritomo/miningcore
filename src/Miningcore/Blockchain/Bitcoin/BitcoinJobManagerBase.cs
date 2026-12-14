@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reactive.Linq;
+using System.Text.Json;
 using Miningcore.Blockchain.Bitcoin.Configuration;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
@@ -8,10 +9,9 @@ using Miningcore.Extensions;
 using Miningcore.Messaging;
 using Miningcore.Mining;
 using Miningcore.Rpc;
+using Miningcore.Serialization;
 using Miningcore.Time;
 using NBitcoin;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using static Miningcore.Util.ActionUtils;
 
 namespace Miningcore.Blockchain.Bitcoin;
@@ -19,23 +19,23 @@ namespace Miningcore.Blockchain.Bitcoin;
 public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
 {
     protected BitcoinJobManagerBase(
-        JsonSerializerSettings serializerSettings,
+        JsonSerializerOptions serializerOptions,
         IMasterClock clock,
         IMessageBus messageBus,
         IExtraNonceProvider extraNonceProvider) :
         base(messageBus)
     {
-        Contract.RequiresNonNull(serializerSettings);
+        Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(messageBus);
         Contract.RequiresNonNull(extraNonceProvider);
 
-        this.serializerSettings = serializerSettings;
+        this.serializerOptions = serializerOptions;
         this.clock = clock;
         this.extraNonceProvider = extraNonceProvider;
     }
 
-    protected readonly JsonSerializerSettings serializerSettings;
+    protected readonly JsonSerializerOptions serializerOptions;
     protected readonly IMasterClock clock;
     protected RpcClient rpc;
     protected readonly IExtraNonceProvider extraNonceProvider;
@@ -161,15 +161,15 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
                     logger.Warn(() => $"Error(s) refreshing network stats: {string.Join(", ", errors.Select(y => y.Error.Message))}");
             }
 
-            var miningInfoResponse = results[0].Response.ToObject<MiningInfo>();
-            var networkInfoResponse = results[1].Response.ToObject<NetworkInfo>();
+            var miningInfoResponse = results[0].Response!.Value.Deserialize<MiningInfo>(serializerOptions)!;
+            var networkInfoResponse = results[1].Response!.Value.Deserialize<NetworkInfo>(serializerOptions)!;
 
             BlockchainStats.NetworkHashrate = miningInfoResponse.NetworkHashps;
             BlockchainStats.ConnectedPeers = networkInfoResponse.Connections;
 
             // Fall back to alternative RPC if coin does not report Network HPS (Digibyte)
-            if(BlockchainStats.NetworkHashrate == 0 && results[2].Error == null)
-                BlockchainStats.NetworkHashrate = results[2].Response.Value<double>();
+            if(BlockchainStats.NetworkHashrate == 0 && results[2].Error == null && results[2].Response.HasValue)
+                BlockchainStats.NetworkHashrate = results[2].Response.Value.GetDouble();
         }
 
         catch(Exception e)
@@ -208,7 +208,7 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
 
         // was it accepted?
         var acceptResult = results[1];
-        var block = acceptResult.Response?.ToObject<DaemonResponses.Block>();
+        var block = acceptResult.Response?.Deserialize<DaemonResponses.Block>(serializerOptions);
         var accepted = acceptResult.Error == null && block?.Hash == share.BlockHash;
 
         if(!accepted)
@@ -273,10 +273,8 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
                     logger.Warn(() => $"Error(s) refreshing network stats: {string.Join(", ", errors.Select(y => y.Error.Message))}");
             }
 
-            var connectionCountResponse = results[0].Response.ToObject<object>();
-
             //BlockchainStats.NetworkHashrate = miningInfoResponse.NetworkHashps;
-            BlockchainStats.ConnectedPeers = (int) (long) connectionCountResponse!;
+            BlockchainStats.ConnectedPeers = results[0].Response?.GetInt32() ?? 0;
         }
 
         catch(Exception e)
@@ -291,7 +289,7 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
 
     protected override void ConfigureDaemons()
     {
-        rpc = new RpcClient(poolConfig.Daemons.First(), serializerSettings, messageBus, poolConfig.Id);
+        rpc = new RpcClient(poolConfig.Daemons.First(), serializerOptions, messageBus, poolConfig.Id);
     }
 
     protected override async Task<bool> AreDaemonsHealthyAsync(CancellationToken ct)
@@ -370,12 +368,12 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
         }
 
         // extract results
-        var validateAddressResponse = responses[0].Error == null ? responses[0].Response.ToObject<ValidateAddressResponse>() : null;
+        var validateAddressResponse = responses[0].Error == null ? responses[0].Response?.Deserialize<ValidateAddressResponse>(serializerOptions) : null;
         var submitBlockResponse = responses[1];
-        var blockchainInfoResponse = !hasLegacyDaemon ? responses[2].Response.ToObject<BlockchainInfo>() : null;
-        var daemonInfoResponse = hasLegacyDaemon ? responses[2].Response.ToObject<DaemonInfo>() : null;
-        var difficultyResponse = responses[3].Response.ToObject<JToken>();
-        var addressInfoResponse = responses[4].Error == null ? responses[4].Response.ToObject<AddressInfo>() : null;
+        var blockchainInfoResponse = !hasLegacyDaemon ? responses[2].Response?.Deserialize<BlockchainInfo>(serializerOptions) : null;
+        var daemonInfoResponse = hasLegacyDaemon ? responses[2].Response?.Deserialize<DaemonInfo>(serializerOptions) : null;
+        var difficultyResponse = responses[3].Response;
+        var addressInfoResponse = responses[4].Error == null ? responses[4].Response?.Deserialize<AddressInfo>(serializerOptions) : null;
 
         // chain detection
         if(!hasLegacyDaemon)
@@ -390,7 +388,9 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
             throw new PoolStartupException($"Daemon reports pool-address '{poolConfig.Address}' as invalid", poolConfig.Id);
 
         isPoS = poolConfig.Template is BitcoinTemplate {IsPseudoPoS: true} ||
-            (difficultyResponse.Values().Any(x => x.Path == "proof-of-stake" && !difficultyResponse.Values().Any(x => x.Path == "proof-of-work")));
+            (difficultyResponse is { ValueKind: JsonValueKind.Object } diffObj &&
+             diffObj.TryGetProperty("proof-of-stake", out _) &&
+             !diffObj.TryGetProperty("proof-of-work", out _));
 
         // Create pool address script from response
         if(!isPoS)

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Text.Json;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Messaging;
@@ -8,8 +9,8 @@ using Miningcore.Notifications.Messages;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
+using Miningcore.Serialization;
 using Miningcore.Time;
-using Newtonsoft.Json;
 using NLog;
 using Polly;
 using Contract = Miningcore.Contracts.Contract;
@@ -142,7 +143,7 @@ public abstract class PayoutHandlerBase
         catch(Exception ex)
         {
             logger.Error(ex, () => $"[{LogCategory}] Failed to persist the following payments: " +
-                $"{JsonConvert.SerializeObject(balances.Where(x => x.Amount > 0).ToDictionary(x => x.Address, x => x.Amount))}");
+                $"{JsonSerializer.Serialize(balances.Where(x => x.Amount > 0).ToDictionary(x => x.Address, x => x.Amount), MiningcoreJson.Options)}");
             throw;
         }
     }
@@ -191,7 +192,7 @@ public abstract class PayoutHandlerBase
         catch(Exception ex)
         {
             logger.Error(ex, () => $"[{LogCategory}] Failed to persist the following payments: " +
-                $"{JsonConvert.SerializeObject(balances.Where(x => x.Key.Amount > 0).ToDictionary(x => x.Key.Address, x => x.Key.Amount))}");
+                $"{JsonSerializer.Serialize(balances.Where(x => x.Key.Amount > 0).ToDictionary(x => x.Key.Address, x => x.Key.Amount), MiningcoreJson.Options)}");
             throw;
         }
     }

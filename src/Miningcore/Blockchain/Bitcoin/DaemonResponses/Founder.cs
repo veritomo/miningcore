@@ -1,5 +1,5 @@
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Miningcore.Blockchain.Bitcoin.DaemonResponses
 {
@@ -12,9 +12,9 @@ namespace Miningcore.Blockchain.Bitcoin.DaemonResponses
 
     public class FounderBlockTemplateExtra
     {
-        public JToken Founder { get; set; }
+        public JsonElement? Founder { get; set; }
 
-        [JsonProperty("founder_payments_started")]
+        [JsonPropertyName("founder_payments_started")]
         public bool FounderPaymentsStarted { get; set; }
     }
 }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reactive;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
 using Miningcore.Configuration;
@@ -14,8 +15,6 @@ using Miningcore.Persistence;
 using Miningcore.Persistence.Repositories;
 using Miningcore.Stratum;
 using Miningcore.Time;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using NLog;
 using static Miningcore.Util.ActionUtils;
 
@@ -25,13 +24,13 @@ public class BitcoinPool : PoolBase
 {
     public BitcoinPool(
         IServiceProvider serviceProvider,
-        JsonSerializerSettings serializerSettings,
+        JsonSerializerOptions serializerOptions,
         IConnectionFactory cf,
         IStatsRepository statsRepo,
         IMasterClock clock,
         IMessageBus messageBus,
         RecyclableMemoryStreamManager rmsm) :
-        base(serviceProvider, serializerSettings, cf, statsRepo, clock, messageBus, rmsm)
+        base(serviceProvider, serializerOptions, cf, statsRepo, clock, messageBus, rmsm)
     {
     }
 
@@ -213,7 +212,17 @@ public class BitcoinPool : PoolBase
 
         try
         {
-            var requestedDiff = (double) Convert.ChangeType(request.Params, TypeCode.Double)!;
+            double requestedDiff;
+            if(request.Params is JsonElement je)
+            {
+                requestedDiff = je.ValueKind == JsonValueKind.Array
+                    ? je[0].GetDouble()
+                    : je.GetDouble();
+            }
+            else
+            {
+                requestedDiff = (double) Convert.ChangeType(request.Params, TypeCode.Double)!;
+            }
 
             // client may suggest higher-than-base difficulty, but not a lower one
             var poolEndpoint = poolConfig.Ports[connection.LocalEndpoint.Port];
@@ -238,9 +247,9 @@ public class BitcoinPool : PoolBase
         var request = tsRequest.Value;
         var context = connection.ContextAs<BitcoinWorkerContext>();
 
-        var requestParams = request.ParamsAs<JToken[]>();
-        var extensions = requestParams[0].ToObject<string[]>();
-        var extensionParams = requestParams[1].ToObject<Dictionary<string, JToken>>();
+        var requestParams = request.ParamsAs<JsonElement[]>();
+        var extensions = requestParams![0].Deserialize<string[]>(serializerOptions);
+        var extensionParams = requestParams[1].Deserialize<Dictionary<string, JsonElement>>(serializerOptions);
         var result = new Dictionary<string, object>();
 
         if(extensions != null)
@@ -250,11 +259,11 @@ public class BitcoinPool : PoolBase
                 switch(extension)
                 {
                     case BitcoinStratumExtensions.VersionRolling:
-                        ConfigureVersionRolling(connection, context, extensionParams, result);
+                        ConfigureVersionRolling(connection, context, extensionParams!, result);
                         break;
 
                     case BitcoinStratumExtensions.MinimumDiff:
-                        ConfigureMinimumDiff(connection, context, extensionParams, result);
+                        ConfigureMinimumDiff(connection, context, extensionParams!, result);
                         break;
                 }
             }
@@ -264,13 +273,13 @@ public class BitcoinPool : PoolBase
     }
 
     private void ConfigureVersionRolling(StratumConnection connection, BitcoinWorkerContext context,
-        IReadOnlyDictionary<string, JToken> extensionParams, Dictionary<string, object> result)
+        IReadOnlyDictionary<string, JsonElement> extensionParams, Dictionary<string, object> result)
     {
         //var requestedBits = extensionParams[BitcoinStratumExtensions.VersionRollingBits].Value<int>();
         var requestedMask = BitcoinConstants.VersionRollingPoolMask;
 
         if(extensionParams.TryGetValue(BitcoinStratumExtensions.VersionRollingMask, out var requestedMaskValue))
-            requestedMask = uint.Parse(requestedMaskValue.Value<string>(), NumberStyles.HexNumber);
+            requestedMask = uint.Parse(requestedMaskValue.GetString()!, NumberStyles.HexNumber);
 
         // Compute effective mask
         context.VersionRollingMask = BitcoinConstants.VersionRollingPoolMask & requestedMask;
@@ -283,9 +292,9 @@ public class BitcoinPool : PoolBase
     }
 
     private void ConfigureMinimumDiff(StratumConnection connection, BitcoinWorkerContext context,
-        IReadOnlyDictionary<string, JToken> extensionParams, Dictionary<string, object> result)
+        IReadOnlyDictionary<string, JsonElement> extensionParams, Dictionary<string, object> result)
     {
-        var requestedDiff = extensionParams[BitcoinStratumExtensions.MinimumDiffValue].Value<double>();
+        var requestedDiff = extensionParams[BitcoinStratumExtensions.MinimumDiffValue].GetDouble();
 
         // client may suggest higher-than-base difficulty, but not a lower one
         var poolEndpoint = poolConfig.Ports[connection.LocalEndpoint.Port];
@@ -421,7 +430,7 @@ public class BitcoinPool : PoolBase
                     break;
 
                 default:
-                    logger.Debug(() => $"[{connection.ConnectionId}] Unsupported RPC request: {JsonConvert.SerializeObject(request, serializerSettings)}");
+                    logger.Debug(() => $"[{connection.ConnectionId}] Unsupported RPC request: {JsonSerializer.Serialize(request, serializerOptions)}");
 
                     await connection.RespondErrorAsync(StratumError.Other, $"Unsupported request {request.Method}", request.Id);
                     break;

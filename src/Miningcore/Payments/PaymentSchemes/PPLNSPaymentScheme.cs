@@ -1,12 +1,14 @@
 using System.Data;
 using System.Data.Common;
 using System.Net.Sockets;
+using System.Text.Json;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mining;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
+using Miningcore.Serialization;
 using Miningcore.Util;
 using NLog;
 using Polly;
@@ -62,7 +64,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
         var payoutConfig = poolConfig.PaymentProcessing.PayoutSchemeConfig;
 
         // PPLNS window (see https://bitcointalk.org/index.php?topic=39832)
-        var window = payoutConfig?.ToObject<Config>()?.Factor ?? 2.0m;
+        var window = payoutConfig?.Deserialize<Config>(MiningcoreJson.Options)?.Factor ?? 2.0m;
 
         // calculate rewards
         var shares = new Dictionary<string, double>();

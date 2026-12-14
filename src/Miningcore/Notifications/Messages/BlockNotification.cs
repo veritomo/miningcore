@@ -1,6 +1,5 @@
+using System.Text.Json.Serialization;
 using Miningcore.Persistence.Model;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Converters;
 
 namespace Miningcore.Notifications.Messages;
 
@@ -31,7 +30,7 @@ public class BlockConfirmationProgressNotification : BlockNotification
 
 public class BlockUnlockedNotification : BlockNotification
 {
-    [JsonConverter(typeof(StringEnumConverter), true)]
+    [JsonConverter(typeof(JsonStringEnumConverter<BlockStatus>))]
     public BlockStatus Status { get; set; }
 
     public string BlockType { get; set; }

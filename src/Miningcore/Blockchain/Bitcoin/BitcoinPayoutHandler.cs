@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Miningcore.Blockchain.Bitcoin.Configuration;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
@@ -11,8 +12,6 @@ using Miningcore.Persistence.Repositories;
 using Miningcore.Rpc;
 using Miningcore.Time;
 using Miningcore.Util;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 using Block = Miningcore.Persistence.Model.Block;
 using Contract = Miningcore.Contracts.Contract;
 using static Miningcore.Util.ActionUtils;
@@ -23,7 +22,7 @@ public class BitcoinPayoutHandler : PayoutHandlerBase,
     IPayoutHandler
 {
     public BitcoinPayoutHandler(
-        JsonSerializerSettings jsonSerializerSettings,
+        JsonSerializerOptions jsonSerializerOptions,
         IConnectionFactory cf,
         IShareRepository shareRepo,
         IBlockRepository blockRepo,
@@ -33,14 +32,14 @@ public class BitcoinPayoutHandler : PayoutHandlerBase,
         IMessageBus messageBus) :
         base(cf, shareRepo, blockRepo, balanceRepo, paymentRepo, clock, messageBus)
     {
-        Contract.RequiresNonNull(jsonSerializerSettings);
+        Contract.RequiresNonNull(jsonSerializerOptions);
         Contract.RequiresNonNull(balanceRepo);
         Contract.RequiresNonNull(paymentRepo);
 
-        this.jsonSerializerSettings = jsonSerializerSettings;
+        this.jsonSerializerOptions = jsonSerializerOptions;
     }
 
-    protected readonly JsonSerializerSettings jsonSerializerSettings;
+    protected readonly JsonSerializerOptions jsonSerializerOptions;
     protected RpcClient rpcClient;
     protected BitcoinPoolConfigExtra extraPoolConfig;
     protected BitcoinDaemonEndpointConfigExtra extraPoolEndpointConfig;
@@ -63,7 +62,7 @@ public class BitcoinPayoutHandler : PayoutHandlerBase,
 
         logger = LogUtil.GetPoolScopedLogger(typeof(BitcoinPayoutHandler), pc);
 
-        rpcClient = new RpcClient(pc.Daemons.First(), jsonSerializerSettings, messageBus, pc.Id);
+        rpcClient = new RpcClient(pc.Daemons.First(), jsonSerializerOptions, messageBus, pc.Id);
 
         return Task.CompletedTask;
     }
@@ -103,7 +102,7 @@ public class BitcoinPayoutHandler : PayoutHandlerBase,
             {
                 var cmdResult = results[j];
 
-                var transactionInfo = cmdResult.Response?.ToObject<Transaction>();
+                var transactionInfo = cmdResult.Response?.Deserialize<Transaction>(jsonSerializerOptions);
                 var block = page[j];
 
                 // check error
@@ -255,7 +254,7 @@ public class BitcoinPayoutHandler : PayoutHandlerBase,
                 {
                     // lock wallet
                     logger.Info(() => $"[{LogCategory}] Locking wallet");
-                    await rpcClient.ExecuteAsync<JToken>(logger, BitcoinCommands.WalletLock, ct);
+                    await rpcClient.ExecuteAsync<JsonElement?>(logger, BitcoinCommands.WalletLock, ct);
                 }
 
                 // check result
@@ -282,7 +281,7 @@ public class BitcoinPayoutHandler : PayoutHandlerBase,
                     {
                         logger.Info(() => $"[{LogCategory}] Unlocking wallet");
 
-                        var unlockResult = await rpcClient.ExecuteAsync<JToken>(logger, BitcoinCommands.WalletPassphrase, ct, new[]
+                        var unlockResult = await rpcClient.ExecuteAsync<JsonElement?>(logger, BitcoinCommands.WalletPassphrase, ct, new[]
                         {
                             extraPoolPaymentProcessingConfig.WalletPassword,
                             (object) 5 // unlock for N seconds

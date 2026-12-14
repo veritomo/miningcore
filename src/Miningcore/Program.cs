@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -14,7 +15,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
 using Microsoft.IO;
-using Miningcore.Api.Controllers;
+using Miningcore.Api;
 using Miningcore.Api.Middlewares;
 using Miningcore.Api.Responses;
 using Miningcore.Blockchain.Bitcoin;
@@ -23,7 +24,6 @@ using Miningcore.Extensions;
 using Miningcore.Mining;
 using Miningcore.Serialization;
 using Miningcore.Util;
-using Prometheus;
 using static Miningcore.Util.ActionUtils;
 
 // ReSharper disable AssignNullToNotNullAttribute
@@ -113,25 +113,17 @@ public class Program : BackgroundService
                 {
                     builder.ConfigureServices(services =>
                     {
-                        // Controllers
-                        services.AddSingleton<PoolApiController>();
-                        services.AddSingleton<AdminApiController>();
-                        services.AddSingleton<ClusterApiController>();
-
-                        // MVC
-                        services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
-
-                        services.AddMvc(options =>
+                        services.AddRouting();
+                        services.ConfigureHttpJsonOptions(options =>
                         {
-                            options.EnableEndpointRouting = false;
-                        })
-                        .AddControllersAsServices()
-                        .AddJsonOptions(options =>
-                        {
-                            options.JsonSerializerOptions.WriteIndented = true;
+                            options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+                            options.SerializerOptions.PropertyNameCaseInsensitive = true;
+                            options.SerializerOptions.WriteIndented = true;
+                            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+                            options.SerializerOptions.TypeInfoResolverChain.Insert(0, MiningcoreJsonContext.Default);
 
                             if(clusterConfig.Api?.LegacyNullValueHandling != true)
-                                options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+                                options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
                         });
 
                         services.AddResponseCompression();
@@ -162,13 +154,11 @@ public class Program : BackgroundService
 
                         app.UseResponseCompression();
                         app.UseCors(corsPolicyBuilder => corsPolicyBuilder.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
-                        app.UseMetricServer();
-
                         app.UseMiddleware<ApiRequestMetricsMiddleware>();
+                        app.UseRouting();
+                        app.UseEndpoints(endpoints => endpoints.MapMiningcoreApi(clusterConfig));
 
-                        app.UseMvc();
-
-                        apiLogger.LogInformation("Prometheus Metrics API listening on http{Scheme}://{Address}:{Port}/metrics",
+                        apiLogger.LogInformation("Metrics API listening on http{Scheme}://{Address}:{Port}/metrics",
                             apiTlsEnable ? "s" : "", address, port);
                     });
                 });
@@ -456,8 +446,6 @@ public class Program : BackgroundService
 
         logging.ClearProviders();
         logging.SetMinimumLevel(level);
-        logging.AddFilter("Microsoft.AspNetCore.Mvc.Internal", LogLevel.Warning);
-        logging.AddFilter("Microsoft.AspNetCore.Mvc.Infrastructure", LogLevel.Warning);
         logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
         logging.AddFilter("Microsoft.Extensions.Hosting.Internal", LogLevel.Critical);
 

@@ -9,7 +9,6 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
-using Microsoft.IO;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -22,10 +21,9 @@ namespace Miningcore.Stratum;
 
 public class StratumConnection
 {
-    public StratumConnection(ILogger logger, RecyclableMemoryStreamManager rmsm, TimeProvider clock, string connectionId, bool gpdrCompliantLogging)
+    public StratumConnection(ILogger logger, TimeProvider clock, string connectionId, bool gpdrCompliantLogging)
     {
         this.logger = logger;
-        this.rmsm = rmsm;
 
         receivePipe = new Pipe(PipeOptions.Default);
 
@@ -42,8 +40,8 @@ public class StratumConnection
     }
 
     private readonly ILogger logger;
-    private readonly RecyclableMemoryStreamManager rmsm;
     private readonly TimeProvider clock;
+    private readonly ArrayBufferWriter<byte> sendBuffer = new(512);
 
     private const int MaxInboundRequestLength = 0x8000;
     public static readonly Encoding Encoding = new UTF8Encoding(false);
@@ -322,20 +320,24 @@ public class StratumConnection
 
     private async Task SendMessage(object msg, CancellationToken ct)
     {
-        await using var stream = rmsm.GetStream(nameof(StratumConnection)) as RecyclableMemoryStream;
+        sendBuffer.ResetWrittenCount();
 
-        await JsonSerializer.SerializeAsync(stream!, msg, msg.GetType(), MiningcoreJson.Options, ct);
+        using(var writer = new Utf8JsonWriter(sendBuffer))
+        {
+            JsonSerializer.Serialize(writer, msg, msg.GetType(), MiningcoreJson.Options);
+        }
 
         if(logger.IsEnabled(LogLevel.Debug))
-            logger.LogDebug("[{ConnectionId}] Sending: {Data}", ConnectionId, Encoding.GetString(stream!.GetReadOnlySequence()));
+            logger.LogDebug("[{ConnectionId}] Sending: {Data}", ConnectionId, Encoding.GetString(sendBuffer.WrittenSpan));
 
-        stream!.WriteByte((byte) '\n');
+        var newlineSpan = sendBuffer.GetSpan(1);
+        newlineSpan[0] = (byte) '\n';
+        sendBuffer.Advance(1);
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(sendTimeout);
 
-        stream.Position = 0;
-        await stream.CopyToAsync(networkStream, cts.Token);
+        await networkStream.WriteAsync(sendBuffer.WrittenMemory, cts.Token);
         await networkStream.FlushAsync(cts.Token);
     }
 
@@ -355,7 +357,7 @@ public class StratumConnection
     private static JsonRpcRequest? DeserializeRequest(ReadOnlySequence<byte> lineBuffer)
     {
         var reader = new Utf8JsonReader(lineBuffer);
-        return JsonSerializer.Deserialize<JsonRpcRequest>(ref reader, MiningcoreJson.Options);
+        return JsonSerializer.Deserialize(ref reader, MiningcoreJsonContext.Default.JsonRpcRequest);
     }
 
     /// <summary>

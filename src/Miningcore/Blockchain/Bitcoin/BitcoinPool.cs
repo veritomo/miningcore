@@ -4,7 +4,6 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.IO;
 using Miningcore.Banning;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -34,9 +33,8 @@ public class BitcoinPool : StratumServer
         TimeProvider clock,
         MetricsPublisher metrics,
         ShareRecorder shareRecorder,
-        ILoggerFactory loggerFactory,
-        RecyclableMemoryStreamManager rmsm) :
-        base(serviceProvider, metrics, rmsm, clock)
+        ILoggerFactory loggerFactory) :
+        base(serviceProvider, metrics, clock)
     {
         Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(cf);

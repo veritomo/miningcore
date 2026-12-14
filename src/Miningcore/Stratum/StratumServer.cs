@@ -9,7 +9,6 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
-using Microsoft.IO;
 using Miningcore.Banning;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -28,17 +27,14 @@ public abstract class StratumServer
     protected StratumServer(
         IServiceProvider serviceProvider,
         MetricsPublisher metrics,
-        RecyclableMemoryStreamManager rmsm,
         TimeProvider clock)
     {
         Contract.RequiresNonNull(serviceProvider);
         Contract.RequiresNonNull(metrics);
-        Contract.RequiresNonNull(rmsm);
         Contract.RequiresNonNull(clock);
 
         this.serviceProvider = serviceProvider;
         this.metrics = metrics;
-        this.rmsm = rmsm;
         this.clock = clock;
     }
 
@@ -77,7 +73,6 @@ public abstract class StratumServer
 
     protected readonly IServiceProvider serviceProvider;
     protected readonly MetricsPublisher metrics;
-    private readonly RecyclableMemoryStreamManager rmsm;
     protected readonly TimeProvider clock;
     protected ClusterConfig clusterConfig;
     protected PoolConfig poolConfig;
@@ -148,7 +143,7 @@ public abstract class StratumServer
             if(DisconnectIfBanned(socket, remoteEndpoint))
                 return;
 
-            var connection = new StratumConnection(logger, rmsm, clock, CorrelationIdGenerator.GetNextId(), clusterConfig.Logging.GPDRCompliant);
+            var connection = new StratumConnection(logger, clock, CorrelationIdGenerator.GetNextId(), clusterConfig.Logging.GPDRCompliant);
 
             logger.LogInformation("[{ConnectionId}] Accepting connection from {RemoteAddress}:{RemotePort} ...",
                 connection.ConnectionId, remoteEndpoint.Address.CensorOrReturn(clusterConfig.Logging.GPDRCompliant), remoteEndpoint.Port);

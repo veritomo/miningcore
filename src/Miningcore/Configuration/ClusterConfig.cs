@@ -322,21 +322,6 @@ public class Statistics
 
 }
 
-public class ClusterMemoryConfig
-{
-    /// <summary>
-    /// RecyclableMemoryStream MaximumFreeSmallPoolBytes
-    /// WARNING: Don't use this if you don't know what you are doing
-    /// </summary>
-    public int? RmsmMaximumFreeSmallPoolBytes { get; set; }
-
-    /// <summary>
-    /// RecyclableMemoryStream MaximumFreeLargePoolBytes
-    /// WARNING: Don't use this if you don't know what you are doing
-    /// </summary>
-    public int? RmsmMaximumFreeLargePoolBytes { get; set; }
-}
-
 public partial class PoolConfig
 {
     /// <summary>
@@ -385,7 +370,6 @@ public partial class ClusterConfig
     public ClusterPaymentProcessingConfig PaymentProcessing { get; set; }
     public ApiConfig Api { get; set; }
     public Statistics Statistics { get; set; }
-    public ClusterMemoryConfig Memory { get; set; }
 
     public string ShareRecoveryFile { get; set; }
 

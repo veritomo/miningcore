@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.IO;
 using Miningcore.Banning;
 using Miningcore.Notifications;
 using Miningcore.Serialization;
@@ -30,10 +29,6 @@ public static class ModuleInitializer
 
             services.AddSingleton(MiningcoreJson.Options);
             services.AddSingleton<MetricsPublisher>();
-            services.AddSingleton(new RecyclableMemoryStreamManager
-            {
-                ThrowExceptionOnToArray = true
-            });
             services.AddSingleton<TimeProvider, MockMasterClock>();
 
             services.AddSingleton<IntegratedBanManager>();

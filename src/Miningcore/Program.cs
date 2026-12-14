@@ -15,10 +15,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
-using Microsoft.IO;
 using Miningcore.Api;
 using Miningcore.Api.Middlewares;
-using Miningcore.Api.Responses;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -145,8 +143,6 @@ public class Program : BackgroundService
             if(clusterConfig.PaymentProcessing?.Enabled != true ||
                !clusterConfig.Pools.Any(x => x.PaymentProcessing?.Enabled == true))
                 startupLogger.LogInformation("Payment processing is not enabled");
-
-            await PreFlightChecks(host.Services);
 
             await host.RunAsync();
         }
@@ -485,17 +481,6 @@ public class Program : BackgroundService
                     : LoggerColorBehavior.Disabled;
             });
         }
-    }
-
-    private static Task PreFlightChecks(IServiceProvider services)
-    {
-        var rmsm = services.GetRequiredService<RecyclableMemoryStreamManager>();
-
-        // Configure RecyclableMemoryStream
-        rmsm.MaximumFreeSmallPoolBytes = clusterConfig.Memory?.RmsmMaximumFreeSmallPoolBytes ?? 0x100000;   // 1 MB
-        rmsm.MaximumFreeLargePoolBytes = clusterConfig.Memory?.RmsmMaximumFreeLargePoolBytes ?? 0x800000;   // 8 MB
-
-        return Task.CompletedTask;
     }
 
     private static string BuildPostgresConnectionString()

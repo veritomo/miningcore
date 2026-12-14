@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.IO;
 using Miningcore.Banning;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
@@ -27,10 +26,6 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton(MiningcoreJson.Options);
         services.AddSingleton<MetricsPublisher>();
-        services.AddSingleton(new RecyclableMemoryStreamManager
-        {
-            ThrowExceptionOnToArray = true
-        });
         services.AddSingleton(TimeProvider.System);
 
         services.AddSingleton<IntegratedBanManager>();

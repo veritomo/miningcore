@@ -22,9 +22,11 @@
 
 For general questions visit the [Discussions Area](https://github.com/veritomo/miningcore/discussions).
 
-## Contributions
+## Contributions & Security
 
-Code contributions are very welcome and should be submitted as standard [pull requests](https://docs.github.com/en/pull-requests) (PR) based on the [`master` branch](https://github.com/veritomo/miningcore/tree/master).
+This repository is maintainer-led with tightly restricted external contributions. Please read [CONTRIBUTING.md](CONTRIBUTING.md) (and [AGENTS.md](AGENTS.md) for AI coding agent guidelines) before opening issues or pull requests. All commits must follow Conventional Commits.
+
+To report a security issue, see [SECURITY.md](SECURITY.md).
 
 ## Building on Debian/Ubuntu
 

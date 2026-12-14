@@ -1,14 +1,13 @@
-using System.Data;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
-using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
-using Miningcore.Persistence.Repositories;
+using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Serialization;
 using Miningcore.Util;
+using Npgsql;
 using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Payments.PaymentSchemes;
@@ -20,10 +19,10 @@ namespace Miningcore.Payments.PaymentSchemes;
 public class PPLNSPaymentScheme : IPayoutScheme
 {
     public PPLNSPaymentScheme(
-        IConnectionFactory cf,
-        IShareRepository shareRepo,
-        IBlockRepository blockRepo,
-        IBalanceRepository balanceRepo,
+        NpgsqlDataSource cf,
+        ShareRepository shareRepo,
+        BlockRepository blockRepo,
+        BalanceRepository balanceRepo,
         ILogger<PPLNSPaymentScheme> logger)
     {
         Contract.RequiresNonNull(cf);
@@ -39,10 +38,10 @@ public class PPLNSPaymentScheme : IPayoutScheme
         this.logger = logger;
     }
 
-    private readonly IBalanceRepository balanceRepo;
-    private readonly IBlockRepository blockRepo;
-    private readonly IConnectionFactory cf;
-    private readonly IShareRepository shareRepo;
+    private readonly BalanceRepository balanceRepo;
+    private readonly BlockRepository blockRepo;
+    private readonly NpgsqlDataSource cf;
+    private readonly ShareRepository shareRepo;
     private readonly ILogger<PPLNSPaymentScheme> logger;
 
     private const int RetryCount = 4;
@@ -54,7 +53,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
     #region IPayoutScheme
 
-    public async Task UpdateBalancesAsync(IDbConnection con, IDbTransaction tx, BitcoinPool pool, BitcoinPayoutHandler payoutHandler,
+    public async Task UpdateBalancesAsync(NpgsqlConnection con, NpgsqlTransaction tx, BitcoinPool pool, BitcoinPayoutHandler payoutHandler,
         Block block, decimal blockReward, CancellationToken ct)
     {
         var poolConfig = pool.Config;

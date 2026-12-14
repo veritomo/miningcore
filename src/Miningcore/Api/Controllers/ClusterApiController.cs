@@ -6,9 +6,9 @@ using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mapping;
 using Miningcore.Mining;
-using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
-using Miningcore.Persistence.Repositories;
+using Miningcore.Persistence.Postgres.Repositories;
+using Npgsql;
 
 namespace Miningcore.Api.Controllers;
 
@@ -18,10 +18,10 @@ public class ClusterApiController : ApiControllerBase
 {
     public ClusterApiController(
         ClusterConfig clusterConfig,
-        IConnectionFactory cf,
-        IStatsRepository statsRepo,
-        IBlockRepository blocksRepo,
-        IPaymentRepository paymentsRepo,
+        NpgsqlDataSource cf,
+        StatsRepository statsRepo,
+        BlockRepository blocksRepo,
+        PaymentRepository paymentsRepo,
         TimeProvider clock,
         ConcurrentDictionary<string, BitcoinPool> pools) : base(clusterConfig, cf)
     {
@@ -33,9 +33,9 @@ public class ClusterApiController : ApiControllerBase
         enabledPools = new HashSet<string>(clusterConfig.Pools.Where(x => x.Enabled).Select(x => x.Id));
     }
 
-    private readonly IStatsRepository statsRepo;
-    private readonly IBlockRepository blocksRepo;
-    private readonly IPaymentRepository paymentsRepo;
+    private readonly StatsRepository statsRepo;
+    private readonly BlockRepository blocksRepo;
+    private readonly PaymentRepository paymentsRepo;
     private readonly TimeProvider clock;
     private readonly ConcurrentDictionary<string, BitcoinPool> pools;
     private readonly HashSet<string> enabledPools;

@@ -5,9 +5,9 @@ using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
-using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
-using Miningcore.Persistence.Repositories;
+using Miningcore.Persistence.Postgres.Repositories;
+using Npgsql;
 using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Payments;
@@ -16,10 +16,10 @@ public class PayoutManager : BackgroundService
 {
     public PayoutManager(
         IServiceProvider serviceProvider,
-        IConnectionFactory cf,
-        IBlockRepository blockRepo,
-        IShareRepository shareRepo,
-        IBalanceRepository balanceRepo,
+        NpgsqlDataSource cf,
+        BlockRepository blockRepo,
+        ShareRepository shareRepo,
+        BalanceRepository balanceRepo,
         ClusterConfig clusterConfig,
         ConcurrentDictionary<string, BitcoinPool> pools,
         ILogger<PayoutManager> logger)
@@ -46,11 +46,11 @@ public class PayoutManager : BackgroundService
     }
 
     private readonly ILogger<PayoutManager> logger;
-    private readonly IBalanceRepository balanceRepo;
-    private readonly IBlockRepository blockRepo;
-    private readonly IConnectionFactory cf;
+    private readonly BalanceRepository balanceRepo;
+    private readonly BlockRepository blockRepo;
+    private readonly NpgsqlDataSource cf;
     private readonly IServiceProvider serviceProvider;
-    private readonly IShareRepository shareRepo;
+    private readonly ShareRepository shareRepo;
     private readonly TimeSpan interval;
     private readonly ConcurrentDictionary<string, BitcoinPool> pools;
     private readonly ClusterConfig clusterConfig;

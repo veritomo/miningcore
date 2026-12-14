@@ -6,7 +6,6 @@
         <PackageVersion Include="BenchmarkDotNet" Version="0.14.0" />
         <PackageVersion Include="BenchmarkDotNet.Annotations" Version="0.14.0" />
         <PackageVersion Include="CircularBuffer" Version="1.4.0" />
-        <PackageVersion Include="Dapper" Version="2.1.35" />
         <PackageVersion Include="JetBrains.Annotations" Version="2024.3.0" />
         <PackageVersion Include="Microsoft.IO.RecyclableMemoryStream" Version="2.3.2" />
         <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />

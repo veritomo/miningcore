@@ -8,10 +8,10 @@ using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mapping;
 using Miningcore.Mining;
-using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Model.Projections;
-using Miningcore.Persistence.Repositories;
+using Miningcore.Persistence.Postgres.Repositories;
+using Npgsql;
 using System.Collections.Concurrent;
 using System.Data;
 using System.Globalization;
@@ -27,12 +27,12 @@ public class PoolApiController : ApiControllerBase
 {
     public PoolApiController(
         ClusterConfig clusterConfig,
-        IConnectionFactory cf,
-        IStatsRepository statsRepo,
-        IBlockRepository blocksRepo,
-        IMinerRepository minerRepo,
-        IShareRepository shareRepo,
-        IPaymentRepository paymentsRepo,
+        NpgsqlDataSource cf,
+        StatsRepository statsRepo,
+        BlockRepository blocksRepo,
+        MinerRepository minerRepo,
+        ShareRepository shareRepo,
+        PaymentRepository paymentsRepo,
         TimeProvider clock,
         ConcurrentDictionary<string, BitcoinPool> pools,
         IActionDescriptorCollectionProvider _adcp,
@@ -49,11 +49,11 @@ public class PoolApiController : ApiControllerBase
         this.logger = logger;
     }
 
-    private readonly IStatsRepository statsRepo;
-    private readonly IBlockRepository blocksRepo;
-    private readonly IPaymentRepository paymentsRepo;
-    private readonly IMinerRepository minerRepo;
-    private readonly IShareRepository shareRepo;
+    private readonly StatsRepository statsRepo;
+    private readonly BlockRepository blocksRepo;
+    private readonly PaymentRepository paymentsRepo;
+    private readonly MinerRepository minerRepo;
+    private readonly ShareRepository shareRepo;
     private readonly TimeProvider clock;
     private readonly IActionDescriptorCollectionProvider adcp;
     private readonly ConcurrentDictionary<string, BitcoinPool> pools;

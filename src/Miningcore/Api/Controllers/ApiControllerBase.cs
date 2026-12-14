@@ -1,20 +1,20 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
 using Miningcore.Configuration;
-using Miningcore.Persistence;
+using Npgsql;
 
 namespace Miningcore.Api.Controllers;
 
 public abstract class ApiControllerBase : ControllerBase
 {
-    protected ApiControllerBase(ClusterConfig clusterConfig, IConnectionFactory cf)
+    protected ApiControllerBase(ClusterConfig clusterConfig, NpgsqlDataSource cf)
     {
         this.clusterConfig = clusterConfig;
         this.cf = cf;
     }
 
     protected readonly ClusterConfig clusterConfig;
-    protected readonly IConnectionFactory cf;
+    protected readonly NpgsqlDataSource cf;
 
     protected PoolConfig? GetPoolNoThrow(string poolId)
     {

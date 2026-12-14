@@ -1,4 +1,3 @@
-using System.Data;
 using System.Data.Common;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -6,12 +5,12 @@ using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Notifications;
-using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
-using Miningcore.Persistence.Repositories;
+using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Rpc;
 using Miningcore.Serialization;
 using Miningcore.Util;
+using Npgsql;
 using Block = Miningcore.Persistence.Model.Block;
 using Contract = Miningcore.Contracts.Contract;
 
@@ -21,11 +20,11 @@ public class BitcoinPayoutHandler
 {
     public BitcoinPayoutHandler(
         JsonSerializerOptions jsonSerializerOptions,
-        IConnectionFactory cf,
-        IShareRepository shareRepo,
-        IBlockRepository blockRepo,
-        IBalanceRepository balanceRepo,
-        IPaymentRepository paymentRepo,
+        NpgsqlDataSource cf,
+        ShareRepository shareRepo,
+        BlockRepository blockRepo,
+        BalanceRepository balanceRepo,
+        PaymentRepository paymentRepo,
         TimeProvider clock,
         MetricsPublisher metrics,
         ILoggerFactory loggerFactory)
@@ -52,11 +51,11 @@ public class BitcoinPayoutHandler
     }
 
     private readonly JsonSerializerOptions jsonSerializerOptions;
-    private readonly IBalanceRepository balanceRepo;
-    private readonly IBlockRepository blockRepo;
-    private readonly IConnectionFactory cf;
-    private readonly IPaymentRepository paymentRepo;
-    private readonly IShareRepository shareRepo;
+    private readonly BalanceRepository balanceRepo;
+    private readonly BlockRepository blockRepo;
+    private readonly NpgsqlDataSource cf;
+    private readonly PaymentRepository paymentRepo;
+    private readonly ShareRepository shareRepo;
     private readonly TimeProvider clock;
     private readonly MetricsPublisher metrics;
     private readonly ILoggerFactory loggerFactory;
@@ -224,7 +223,7 @@ public class BitcoinPayoutHandler
         return result.ToArray();
     }
 
-    public async Task<decimal> UpdateBlockRewardBalancesAsync(IDbConnection con, IDbTransaction tx, BitcoinPool pool, Block block, CancellationToken ct)
+    public async Task<decimal> UpdateBlockRewardBalancesAsync(NpgsqlConnection con, NpgsqlTransaction tx, BitcoinPool pool, Block block, CancellationToken ct)
     {
         var blockRewardRemaining = block.Reward;
 

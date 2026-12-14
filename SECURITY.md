@@ -17,7 +17,7 @@ This repository uses **GitHub Private Vulnerability Reporting**.
 
 **Do not** disclose potential vulnerabilities in public issues or pull requests.
 
-1. Go to the repository's **Security** tab → **Advisories** → **Report a vulnerability** (`https://github.com/veritomo/miningcore/security/advisories/new`).
+1. Open [GitHub Security Advisories](https://github.com/veritomo/miningcore/security/advisories/new) (**Security** → **Advisories** → **Report a vulnerability**).
 2. Provide a clear, specific report including:
    - Affected component/file (e.g., Stratum parser, REST/Admin API, payout handler, SQL query, RPC client)
    - Concrete reproduction steps or proof of concept
@@ -32,6 +32,7 @@ Low-effort automated scanner output, generic theoretical reports, or unverified 
 ## Built-In GitHub Security Controls
 
 This repository relies on GitHub's native security tooling:
+
 - **Private Vulnerability Reporting** for coordinated disclosure
 - **Dependabot Alerts & Security Updates** for NuGet/workflow dependency advisories
 - **Secret Scanning & Push Protection** to block accidental credential commits

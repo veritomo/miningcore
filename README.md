@@ -3,19 +3,19 @@
 [![.NET](https://github.com/veritomo/miningcore/actions/workflows/dotnet.yml/badge.svg)](https://github.com/veritomo/miningcore/actions/workflows/dotnet.yml)
 [![license](https://img.shields.io/github/license/veritomo/miningcore)](LICENSE)
 
-### Features
+## Features
 
 - Supports clusters of pools each running individual currencies
 - Ultra-low-latency, multi-threaded Stratum implementation using asynchronous I/O
-- Adaptive share difficulty ("vardiff")
+- Adaptive share difficulty (`varDiff`)
 - PoW validation (hashing) using native code for maximum performance
-- Session management for purging DDoS/flood initiated zombie workers
+- Session management for purging DDoS/flood-initiated zombie workers
 - Payment processing
-- Banning System
-- Live Stats [API](https://github.com/veritomo/miningcore/wiki/API) on Port 4000
-- WebSocket streaming of notable events like Blocks found, Blocks unlocked, Payments and more
-- POW (proof-of-work) & POS (proof-of-stake) support
-- Detailed per-pool logging to console & filesystem
+- Banning system
+- Live stats [API](https://github.com/veritomo/miningcore/wiki/API) on port 4000
+- WebSocket streaming of notable events (blocks found, blocks unlocked, payments, etc.)
+- PoW (proof-of-work) and PoS (proof-of-stake) support
+- Detailed per-pool logging to console and filesystem
 - Supported on Linux (production and development)
 
 ## Contributions & Security
@@ -26,60 +26,68 @@ To report a security issue, see [SECURITY.md](SECURITY.md).
 
 ## Building on Debian/Ubuntu
 
-```console
+```sh
 git clone https://github.com/veritomo/miningcore
 cd miningcore
 ```
 
-Depending on your OS Version run either of these scripts:
+Depending on your OS version, run either of these scripts:
 
-```console
+```sh
 ./scripts/build-debian-11.sh
 ```
+
 or
-```console
+
+```sh
 ./scripts/build-ubuntu-22.04.sh
 ```
 
 > **Note:** Native Windows is not supported for production or development. Windows developers should use Linux via [WSL](https://learn.microsoft.com/en-us/windows/wsl/) or a Linux development machine.
 
 ## Building using Docker Engine
-In case you don't want to install any dependencies then you can build the app using the official Microsoft .NET SDK Docker image.
 
-```console
+In case you don't want to install build dependencies locally, you can build the app using the official Microsoft .NET SDK Docker image:
+
+```sh
 git clone https://github.com/veritomo/miningcore
 cd miningcore
 ```
+
 Then build using Docker:
 
-```console
+```sh
 docker run --rm -v $(pwd):/app -w /app mcr.microsoft.com/dotnet/sdk:6.0 /bin/bash -c 'apt update && apt install libssl-dev pkg-config libboost-all-dev libsodium-dev build-essential cmake -y --no-install-recommends && cd src/Miningcore && dotnet publish -c Release --framework net6.0 -o /app/build/'
 ```
-It runs in a Linux container and produces a Linux build. Use a Linux host or Linux container runtime (including WSL on Windows).
 
-### Building and Running Miningcore from a container
+This runs in a Linux container and produces a Linux build. Use a Linux host or Linux container runtime (including WSL on Windows).
 
-**note** - The build scripts optimize  the build for the hardware platform the container is built on ( does it have avx for example).  If you run this container on a platform that does NOT have the same architecture you could have unexplained crashes.  YOU SHOULD BUILD THIS CONTAINER ON THE HOST YOU ARE GOING TO RUN THIS CONTAINER ON.
+### Building and Running Miningcore from a Container
 
-Commands to build container: `docker build -t <your_dockerhubid>/miningcore:v73-foo .`
+> **Note:** The build scripts optimize native binaries for the CPU features of the host where the image is built (for example, AVX). Running the container on a host with a different CPU architecture can cause crashes—build the image on the same host architecture you plan to run it on.
 
-The docker build assumes you are going to mount your  config file  in a volume mount.  for example:
+Build the container image:
 
 ```sh
+docker build -t <your_dockerhubid>/miningcore:v73-foo .
+```
 
+The container expects your configuration file mounted as `/app/config.json`:
+
+```sh
 docker run -d \
     -p 4000:4000 \
     -p 4066:4066 \
     -p 4067:4067 \
-    --name mc    \
-    -v `pwd`/config_prod.json:/app/config.json \
+    --name mc \
+    -v "$(pwd)/config_prod.json:/app/config.json" \
     --restart=unless-stopped \
     <your_dockerhubid>/miningcore:v73-foo
-
 ```
 
-To delete used images and containers you can run after all:
-```console
+To clean up unused Docker images and containers afterwards:
+
+```sh
 docker system prune -af
 ```
 
@@ -87,94 +95,94 @@ docker system prune -af
 
 ### Supported OS
 
-Linux is the only supported operating system for both production and development. Windows is **not** supported; Windows developers should use Linux via WSL or a dedicated Linux dev box. Please do not file issues related to running or building natively on Windows.
+Linux is the only supported operating system for both production and development. Windows is **not** supported; Windows developers should use Linux via [WSL](https://learn.microsoft.com/en-us/windows/wsl/) or a dedicated Linux dev box. Please do not file issues related to running or building natively on Windows.
 
-### Database setup
+### Database Setup
 
 Miningcore currently requires PostgreSQL 10 or higher.
 
-Run Postgres's `psql` tool:
+Run PostgreSQL's `psql` tool:
 
-```console
+```sh
 sudo -u postgres psql
 ```
 
-In `psql` execute:
+In `psql`, execute:
 
 ```sql
 CREATE ROLE miningcore WITH LOGIN ENCRYPTED PASSWORD 'your-secure-password';
 CREATE DATABASE miningcore OWNER miningcore;
 ```
 
-Quit `psql` with \q
+Quit `psql` with `\q`.
 
 Import the database schema:
 
-```console
-sudo -u postgres psql -d miningcore -f miningcore/src/Miningcore/Persistence/Postgres/Scripts/createdb.sql
+```sh
+sudo -u postgres psql -d miningcore -f src/Miningcore/Persistence/Postgres/Scripts/createdb.sql
 ```
 
-#### Advanced setup
+#### Advanced Setup
 
-If you are planning to run a Multipool-Cluster, the simple setup might not perform well enough under high load. In this case you are strongly advised to use PostgreSQL 11 or higher. After performing the steps outlined in the basic setup above, perform these additional steps:
+If you are planning to run a multipool cluster, the simple setup might not perform well enough under high load. In that case, you are strongly advised to use PostgreSQL 11 or higher. After performing the basic setup steps above, apply the partitioning script:
 
-**WARNING**: The following step will delete all recorded shares. Do **NOT** do this on a production pool unless you backup your `shares` table using `pg_backup` first!
+> **Warning:** The following step deletes all recorded shares. Do **not** run this on a production pool unless you back up your `shares` table using `pg_dump` first.
 
-```console
-sudo -u postgres psql -d miningcore -f miningcore/src/Miningcore/Persistence/Postgres/Scripts/createdb_postgresql_11_appendix.sql
+```sh
+sudo -u postgres psql -d miningcore -f src/Miningcore/Persistence/Postgres/Scripts/createdb_postgresql_11_appendix.sql
 ```
 
-After executing the command, your `shares` table is now a [list-partitioned table](https://www.postgresql.org/docs/11/ddl-partitioning.html) which dramatically improves query performance, since almost all database operations Miningcore performs are scoped to a certain pool.
+After executing the command, your `shares` table is a [list-partitioned table](https://www.postgresql.org/docs/11/ddl-partitioning.html), which dramatically improves query performance since almost all database operations Miningcore performs are scoped to a single pool.
 
-The following step needs to performed **once for every new pool** you add to your cluster. Be sure to **replace all occurences** of `mypool1` in the statement below with the id of your pool from your Miningcore configuration file:
+The following statement must be executed **once for every new pool** you add to your cluster. Be sure to replace all occurrences of `mypool1` with the `id` of your pool from `config.json`:
 
 ```sql
 CREATE TABLE shares_mypool1 PARTITION OF shares FOR VALUES IN ('mypool1');
 ```
 
-Once you have done this for all of your existing pools you should now restore your shares from backup.
+Once you have done this for all of your existing pools, restore your shares from backup.
 
 ### Configuration
 
-Create a configuration file `config.json` as described [here](https://github.com/veritomo/miningcore/wiki/Configuration).
+Create a configuration file `config.json` as described in the [Configuration wiki](https://github.com/veritomo/miningcore/wiki/Configuration).
 
 ### Start the Pool
 
-```console
+```sh
 cd build
-Miningcore -c config.json
+./Miningcore -c config.json
 ```
 
 ## Supported Currencies
 
-Refer to [this file](https://github.com/veritomo/miningcore/blob/master/src/Miningcore/coins.json) for a complete list.
+Refer to [`coins.json`](https://github.com/veritomo/miningcore/blob/master/src/Miningcore/coins.json) for the complete list.
 
 ## Caveats
 
 ### Monero
 
-- Monero's Wallet Daemon (monero-wallet-rpc) relies on HTTP digest authentication for authentication which is currently not supported by Miningcore. Therefore monero-wallet-rpc must be run with the `--disable-rpc-login` option. It is advisable to mitigate the resulting security risk by putting monero-wallet-rpc behind a reverse proxy like nginx with basic-authentication.
-- Miningcore utilizes RandomX's light-mode by default which consumes only **256 MB of memory per RandomX-VM**. A modern (2021) era CPU will be able to handle ~ 50 shares per second in this mode.
-- If you are running into throughput problems on your pool you can either increase the number of RandomX virtual machines in light-mode by adding `"randomXVmCount": x` to your pool configuration where x is at maximum equal to the machine's number of processor cores. Alternatively you can activate fast-mode by adding `"randomXFlagsAdd": "RANDOMX_FLAG_FULL_MEM"` to the pool configuration. Fast mode increases performance by 10x but requires roughly **3 GB of RAM per RandomX-VM**.
+- Monero's wallet daemon (`monero-wallet-rpc`) relies on HTTP Digest authentication, which is not supported by Miningcore. Therefore `monero-wallet-rpc` must be run with `--disable-rpc-login`. Mitigate the resulting security risk by binding strictly to `127.0.0.1` or placing `monero-wallet-rpc` behind a reverse proxy such as `nginx` with basic authentication.
+- Miningcore utilizes RandomX light-mode by default, which consumes **256 MB of memory per RandomX-VM**. A modern CPU handles ~50 shares per second in this mode.
+- If you run into throughput limits, increase the number of RandomX virtual machines in light-mode by setting `"randomXVMCount": <n>` in your pool configuration (up to your CPU core count). Alternatively, activate fast-mode by setting `"randomXFlagsAdd": "RANDOMX_FLAG_FULL_MEM"`. Fast-mode increases performance by ~10x but requires roughly **3 GB of RAM per RandomX-VM**.
 
-### ZCash
+### Zcash
 
-- Pools needs to be configured with both a t-addr and z-addr (new configuration property "z-address" of the pool configuration element)
-- First configured zcashd daemon needs to control both the t-addr and the z-addr (have the private key)
-- To increase the share processing throughput it is advisable to increase the maximum number of concurrent equihash solvers through the new configuration property "equihashMaxThreads" of the cluster configuration element. Increasing this value by one increases the peak memory consumption of the pool cluster by 1 GB.
-- Miners may use both t-addresses and z-addresses when connecting to the pool
+- Pools need both a transparent address (`address`) and a shielded address (`"z-address"` in the pool configuration).
+- The first configured `zcashd` daemon must control the private keys for both the `t-addr` and the `z-addr`.
+- To increase share processing throughput, increase `"equihashMaxThreads"` on the cluster configuration object. Each additional thread increases peak memory consumption by ~1 GB.
+- Miners may use either `t-addresses` or `z-addresses` when connecting to the pool.
 
 ### Vertcoin
 
-- Be sure to copy the file `verthash.dat` from your vertcoin blockchain folder to your Miningcore server
-- In your Miningcore config file add this property to your vertcoin pool configuration: `"vertHashDataFile": "/path/to/verthash.dat",`
+- Copy `verthash.dat` from your Vertcoin blockchain data directory to your Miningcore server.
+- Add `"vertHashDataFile": "/path/to/verthash.dat"` to your Vertcoin pool configuration.
 
 ## API
 
-Miningcore comes with an integrated REST API. Please refer to this page for instructions: https://github.com/veritomo/miningcore/wiki/API
+Miningcore includes an integrated REST API, WebSocket notification stream, and Prometheus metrics endpoint. See the [API wiki](https://github.com/veritomo/miningcore/wiki/API) for details.
 
-## Running a production pool
+## Running a Production Pool
 
-A public production pool requires a web-frontend for your users to check their hashrate, earnings etc. Miningcore does not include such frontend but there are several community projects that can be used as starting point.
+A public production pool requires a web frontend for miners to view hashrate, blocks, and payouts. Miningcore does not bundle a frontend, though several community projects can be used as a starting point.
 
 Linux is the only supported platform for running Miningcore.

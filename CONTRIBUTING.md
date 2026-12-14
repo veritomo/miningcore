@@ -23,6 +23,7 @@ All commits **must** follow [Conventional Commits](https://www.conventionalcommi
 ```
 
 **Allowed types:**
+
 - `feat` — new feature or coin/pool capability
 - `fix` — bug fix
 - `docs` — documentation (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, Wiki)
@@ -36,6 +37,7 @@ All commits **must** follow [Conventional Commits](https://www.conventionalcommi
 Append `!` after the type/scope (e.g. `feat(api)!: ...`) or include a `BREAKING CHANGE:` footer for breaking changes.
 
 **Examples:**
+
 ```text
 fix(payments): clamp miner threshold to pool minimum
 feat(btc): support custom getblocktemplate rpc args
@@ -75,7 +77,7 @@ If you modify configuration classes in [`ClusterConfig.cs`](src/Miningcore/Confi
 dotnet run --project src/Miningcore -- -gcs src/Miningcore/config.schema.json
 ```
 
-*(Building native C/C++ libraries on Linux requires `cmake`, `build-essential`, `libssl-dev`, `pkg-config`, `libboost-all-dev`, `libsodium-dev`, and `libzmq5`.)*
+> **Note:** Building native C/C++ libraries on Linux requires `cmake`, `build-essential`, `libssl-dev`, `pkg-config`, `libboost-all-dev`, `libsodium-dev`, and `libzmq5`.
 
 ### Guardrails for Agents
 

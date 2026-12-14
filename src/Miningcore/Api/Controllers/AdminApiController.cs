@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mapping;
@@ -21,7 +22,7 @@ public class AdminApiController : ApiControllerBase
         IConnectionFactory cf,
         Responses.AdminGcStats gcStats,
         IMinerRepository minerRepo,
-        ConcurrentDictionary<string, IMiningPool> pools,
+        ConcurrentDictionary<string, BitcoinPool> pools,
         IPaymentRepository paymentsRepo,
         IBalanceRepository balanceRepo) : base(clusterConfig, cf)
     {
@@ -35,7 +36,7 @@ public class AdminApiController : ApiControllerBase
     private readonly IPaymentRepository paymentsRepo;
     private readonly IBalanceRepository balanceRepo;
     private readonly IMinerRepository minerRepo;
-    private readonly ConcurrentDictionary<string, IMiningPool> pools;
+    private readonly ConcurrentDictionary<string, BitcoinPool> pools;
 
     private readonly Responses.AdminGcStats gcStats;
 

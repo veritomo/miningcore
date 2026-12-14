@@ -122,9 +122,6 @@ public partial class PoolConfig
         if(string.IsNullOrEmpty(Id))
             errors.Add("Pool: id missing or empty");
 
-        if(Coin == null)
-            errors.Add("Pool: Coin config missing or empty");
-
         if(Ports == null || Ports.Count == 0)
         {
             errors.Add("Pool: Stratum port config missing or empty");

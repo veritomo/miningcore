@@ -1,4 +1,5 @@
 using Miningcore.Api.Responses;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Mapping;
 using Miningcore.Mining;
@@ -7,7 +8,7 @@ namespace Miningcore.Api.Extensions;
 
 public static class MiningPoolExtensions
 {
-    public static PoolInfo ToPoolInfo(this PoolConfig poolConfig, Persistence.Model.PoolStats stats, IMiningPool pool)
+    public static PoolInfo ToPoolInfo(this PoolConfig poolConfig, Persistence.Model.PoolStats stats, BitcoinPool pool)
     {
         var poolInfo = ModelMapper.ToApiPoolInfo(poolConfig);
 
@@ -15,9 +16,8 @@ public static class MiningPoolExtensions
         poolInfo.NetworkStats = pool?.NetworkStats ?? ModelMapper.ToBlockchainStats(stats);
 
         // pool wallet link
-        var addressInfobaseUrl = poolConfig.Template.ExplorerAccountLink;
-        if(!string.IsNullOrEmpty(addressInfobaseUrl))
-            poolInfo.AddressInfoLink = string.Format(addressInfobaseUrl, poolInfo.Address);
+        if(!string.IsNullOrEmpty(poolInfo.Address))
+            poolInfo.AddressInfoLink = string.Format(BitcoinConstants.ExplorerAccountLink, poolInfo.Address);
 
         // pool fees
         poolInfo.PoolFeePercent = poolConfig.RewardRecipients != null ? (float) poolConfig.RewardRecipients.Sum(x => x.Percentage) : 0;

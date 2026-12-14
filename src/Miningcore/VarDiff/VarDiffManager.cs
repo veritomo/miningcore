@@ -1,7 +1,7 @@
 using CircularBuffer;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
-using Miningcore.Mining;
 using Miningcore.Time;
 
 namespace Miningcore.VarDiff;
@@ -11,7 +11,7 @@ public static class VarDiffManager
     private const int BufferSize = 10;  // Last 10 shares should be enough
     private const double SafetyMargin = 1;    // ensure we don't miss a cycle due a sub-second fraction delta;
 
-    public static double? Update(WorkerContextBase context, VarDiffConfig options, IMasterClock clock)
+    public static double? Update(BitcoinWorkerContext context, VarDiffConfig options, IMasterClock clock)
     {
         var ctx = context.VarDiff;
         var difficulty = context.Difficulty;
@@ -70,7 +70,7 @@ public static class VarDiffManager
         return null;
     }
 
-    public static double? IdleUpdate(WorkerContextBase context, VarDiffConfig options, IMasterClock clock)
+    public static double? IdleUpdate(BitcoinWorkerContext context, VarDiffConfig options, IMasterClock clock)
     {
         var ctx = context.VarDiff;
         var difficulty = context.Difficulty;

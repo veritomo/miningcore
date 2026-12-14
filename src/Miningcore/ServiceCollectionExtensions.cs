@@ -24,7 +24,7 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddMiningcoreServices(
         this IServiceCollection services,
         ClusterConfig clusterConfig,
-        ConcurrentDictionary<string, IMiningPool> pools,
+        ConcurrentDictionary<string, BitcoinPool> pools,
         AdminGcStats gcStats,
         string postgresConnectionString)
     {
@@ -42,15 +42,13 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IMasterClock, StandardClock>();
 
         services.AddSingleton<IntegratedBanManager>();
-        services.AddSingleton<IBanManager>(sp => sp.GetRequiredService<IntegratedBanManager>());
-        services.AddKeyedSingleton<IBanManager>(BanManagerKind.Integrated, (sp, _) => sp.GetRequiredService<IntegratedBanManager>());
 
         // Persistence
         services.AddPostgresPersistence(postgresConnectionString);
 
         // Pool & Payouts
-        services.AddTransient<IMiningPool, BitcoinPool>();
-        services.AddTransient<IPayoutHandler, BitcoinPayoutHandler>();
+        services.AddTransient<BitcoinPool>();
+        services.AddTransient<BitcoinPayoutHandler>();
         services.AddKeyedSingleton<IPayoutScheme, PPLNSPaymentScheme>(PayoutScheme.PPLNS);
 
         // Background services (resolved directly in share recovery mode or hosted)

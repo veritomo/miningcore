@@ -82,7 +82,7 @@ public abstract class StratumServer
     protected readonly IMasterClock clock;
     protected ClusterConfig clusterConfig;
     protected PoolConfig poolConfig;
-    protected IBanManager banManager;
+    protected IntegratedBanManager banManager;
     protected ILogger logger;
 
     protected Task RunAsync(CancellationToken ct, params StratumEndpoint[] endpoints)

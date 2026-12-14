@@ -6,13 +6,19 @@ namespace Miningcore.Crypto.Hashing.Algorithms;
 /// <summary>
 /// Sha-256 double round
 /// </summary>
-public class Sha256D : IHashAlgorithm
+public static class Sha256D
 {
-    public void Digest(ReadOnlySpan<byte> data, Span<byte> result, params object[] extra)
+    public static void Digest(ReadOnlySpan<byte> data, Span<byte> result)
     {
         Contract.Requires<ArgumentException>(result.Length >= 32);
 
         SHA256.HashData(data, result);
         SHA256.HashData(result[..32], result);
+    }
+
+    public static void DigestReversed(ReadOnlySpan<byte> data, Span<byte> result)
+    {
+        Digest(data, result);
+        result[..32].Reverse();
     }
 }

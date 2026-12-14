@@ -1,68 +1,57 @@
 using Miningcore.Blockchain;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Messaging;
 using Miningcore.Persistence.Model;
-using System.Globalization;
 using Miningcore.Notifications.Messages;
-using Miningcore.Configuration;
 using Miningcore.Mining;
 
 namespace Miningcore.Extensions;
 
 public static class MessageBusExtensions
 {
-    public static void NotifyBlockFound(this IMessageBus messageBus, string poolId, Block block, CoinTemplate coin)
+    public static void NotifyBlockFound(this IMessageBus messageBus, string poolId, Block block)
     {
-        // miner account explorer link
-        string minerExplorerLink = null;
-
-        if(!string.IsNullOrEmpty(coin.ExplorerAccountLink))
-            minerExplorerLink = string.Format(coin.ExplorerAccountLink, block.Miner);
+        var minerExplorerLink = !string.IsNullOrEmpty(block.Miner)
+            ? string.Format(BitcoinConstants.ExplorerAccountLink, block.Miner)
+            : null;
 
         messageBus.SendMessage(new BlockFoundNotification
         {
             PoolId = poolId,
             BlockHeight = block.BlockHeight,
-            Symbol = coin.Symbol,
-            Name = coin.CanonicalName ?? coin.Name,
+            Symbol = BitcoinConstants.CoinSymbol,
+            Name = BitcoinConstants.CoinName,
             Miner = block.Miner,
             MinerExplorerLink = minerExplorerLink,
             Source = block.Source,
         });
     }
 
-    public static void NotifyBlockConfirmationProgress(this IMessageBus messageBus, string poolId, Block block, CoinTemplate coin)
+    public static void NotifyBlockConfirmationProgress(this IMessageBus messageBus, string poolId, Block block)
     {
         messageBus.SendMessage(new BlockConfirmationProgressNotification
         {
             PoolId = poolId,
             BlockHeight = block.BlockHeight,
-            Symbol = coin.Symbol,
-            Name = coin.CanonicalName ?? coin.Name,
+            Symbol = BitcoinConstants.CoinSymbol,
+            Name = BitcoinConstants.CoinName,
             Effort = block.Effort,
             Progress = block.ConfirmationProgress,
         });
     }
 
-    public static void NotifyBlockUnlocked(this IMessageBus messageBus, string poolId, Block block, CoinTemplate coin)
+    public static void NotifyBlockUnlocked(this IMessageBus messageBus, string poolId, Block block)
     {
-        // build explorer link
         string blockExplorerLink = null;
         string minerExplorerLink = null;
 
         if(block.Status != BlockStatus.Orphaned)
         {
-            // block explorer link
-            if(coin.ExplorerBlockLinks.TryGetValue(!string.IsNullOrEmpty(block.Type) ? block.Type : "block", out var blockInfobaseUrl))
-            {
-                if(blockInfobaseUrl.Contains(CoinMetaData.BlockHeightPH))
-                    blockExplorerLink = blockInfobaseUrl.Replace(CoinMetaData.BlockHeightPH, block.BlockHeight.ToString(CultureInfo.InvariantCulture));
-                else if(blockInfobaseUrl.Contains(CoinMetaData.BlockHashPH) && !string.IsNullOrEmpty(block.Hash))
-                    blockExplorerLink = blockInfobaseUrl.Replace(CoinMetaData.BlockHashPH, block.Hash);
-            }
+            if(!string.IsNullOrEmpty(block.Hash))
+                blockExplorerLink = string.Format(BitcoinConstants.ExplorerBlockLink, block.Hash);
 
-            // miner account explorer link
-            if(!string.IsNullOrEmpty(coin.ExplorerAccountLink))
-                minerExplorerLink = string.Format(coin.ExplorerAccountLink, block.Miner);
+            if(!string.IsNullOrEmpty(block.Miner))
+                minerExplorerLink = string.Format(BitcoinConstants.ExplorerAccountLink, block.Miner);
         }
 
         messageBus.SendMessage(new BlockUnlockedNotification
@@ -70,8 +59,8 @@ public static class MessageBusExtensions
             PoolId = poolId,
             BlockHeight = block.BlockHeight,
             BlockType = block.Type,
-            Symbol = coin.Symbol,
-            Name = coin.CanonicalName ?? coin.Name,
+            Symbol = BitcoinConstants.CoinSymbol,
+            Name = BitcoinConstants.CoinName,
             Reward = block.Reward,
             Status = block.Status,
             Effort = block.Effort,
@@ -82,14 +71,14 @@ public static class MessageBusExtensions
         });
     }
 
-    public static void NotifyChainHeight(this IMessageBus messageBus, string poolId, ulong height, CoinTemplate coin)
+    public static void NotifyChainHeight(this IMessageBus messageBus, string poolId, ulong height)
     {
         messageBus.SendMessage(new NewChainHeightNotification
         {
             PoolId = poolId,
             BlockHeight = height,
-            Symbol = coin.Symbol,
-            Name = coin.CanonicalName ?? coin.Name,
+            Symbol = BitcoinConstants.CoinSymbol,
+            Name = BitcoinConstants.CoinName,
         });
     }
 
@@ -104,7 +93,7 @@ public static class MessageBusExtensions
         });
     }
 
-    public static void NotifyPoolStatus(this IMessageBus messageBus, IMiningPool pool, PoolStatus status)
+    public static void NotifyPoolStatus(this IMessageBus messageBus, BitcoinPool pool, PoolStatus status)
     {
         messageBus.SendMessage(new PoolStatusNotification
         {

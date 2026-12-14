@@ -1,141 +1,13 @@
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Runtime.Serialization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Miningcore.Blockchain.Bitcoin;
 // ReSharper disable UnusedAutoPropertyAccessor.Global
 // ReSharper disable PropertyCanBeMadeInitOnly.Global
 // ReSharper disable ClassNeverInstantiated.Global
 // ReSharper disable InconsistentNaming
 
 namespace Miningcore.Configuration;
-
-#region Coin Definitions
-
-public enum CoinFamily
-{
-    [EnumMember(Value = "bitcoin")]
-    Bitcoin,
-}
-
-public abstract partial class CoinTemplate
-{
-    /// <summary>
-    /// Name
-    /// </summary>
-    [JsonPropertyOrder(-10)]
-    public string Name { get; set; }
-
-    /// <summary>
-    /// Canonical Name
-    /// </summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string CanonicalName { get; set; }
-
-    /// <summary>
-    /// Trade Symbol
-    /// </summary>
-    [JsonPropertyOrder(-9)]
-    public string Symbol { get; set; }
-
-    /// <summary>
-    /// Website
-    /// </summary>
-    [JsonPropertyOrder(-9)]
-    public string Website { get; set; }
-
-    /// <summary>
-    /// Market
-    /// </summary>
-    [JsonPropertyOrder(-9)]
-    public string Market { get; set; }
-
-
-    /// <summary>
-    /// Family
-    /// </summary>
-    [JsonConverter(typeof(JsonStringEnumConverter<CoinFamily>))]
-    [JsonPropertyOrder(-8)]
-    public CoinFamily Family { get; set; }
-
-    /// <summary>
-    /// Dictionary mapping block type to a block explorer Url
-    /// Supported placeholders: $height$ and $hash$
-    /// </summary>
-    public Dictionary<string, string> ExplorerBlockLinks { get; set; }
-
-    /// <summary>
-    /// Block explorer URL for transactions
-    /// Can be alternatively used to define the url for the default Block type
-    /// Supported placeholders: $height$ and $hash$
-    /// </summary>
-    public string ExplorerBlockLink { get; set; }
-
-    /// <summary>
-    /// Block explorer URL for transactions
-    /// Supported placeholders: {0}
-    /// </summary>
-    public string ExplorerTxLink { get; set; }
-
-    /// <summary>
-    /// Block explorer URL for accounts
-    /// Supported placeholders: {0}
-    /// </summary>
-    public string ExplorerAccountLink { get; set; }
-
-    /// <summary>
-    /// Twitter Link
-    /// </summary>
-    [JsonPropertyOrder(-9)]
-    public string Twitter { get; set; }
-
-    /// <summary>
-    /// Discord Link
-    /// </summary>
-    [JsonPropertyOrder(-9)]
-    public string Discord { get; set; }
-
-    /// <summary>
-    /// Telegram Group Link
-    /// </summary>
-    [JsonPropertyOrder(-9)]
-    public string Telegram { get; set; }
-
-    /// <summary>
-    /// Arbitrary extension data
-    /// </summary>
-    [JsonExtensionData]
-    public IDictionary<string, object> Extra { get; set; }
-
-    /// <summary>
-    /// Coin Family associations
-    /// </summary>
-    [JsonIgnore]
-    public static readonly Dictionary<CoinFamily, Type> Families = new()
-    {
-        {CoinFamily.Bitcoin, typeof(BitcoinTemplate)},
-    };
-}
-
-public partial class BitcoinTemplate : CoinTemplate
-{
-    public JsonElement? CoinbaseHasher { get; set; }
-    public JsonElement? HeaderHasher { get; set; }
-    public JsonElement? BlockHasher { get; set; }
-
-    [DefaultValue(1u)]
-    public uint CoinbaseTxVersion { get; set; } = 1u;
-
-    [DefaultValue(1.0d)]
-    public double ShareMultiplier { get; set; } = 1.0d;
-
-    public double? HashrateMultiplier { get; set; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public int? CoinbaseMinConfimations { get; set; }
-}
-
-#endregion // Coin Definitions
 
 public enum PayoutScheme
 {
@@ -188,12 +60,6 @@ public class DaemonEndpointConfig : AuthenticatedNetworkEndpointConfig
     /// Optional request path for RPC requests
     /// </summary>
     public string HttpPath { get; set; }
-
-    /// <summary>
-    /// Arbitrary extension data
-    /// </summary>
-    [JsonExtensionData]
-    public IDictionary<string, object> Extra { get; set; }
 }
 
 public class DatabaseConfig : AuthenticatedNetworkEndpointConfig
@@ -314,16 +180,8 @@ public partial class VarDiffConfig
     public double VariancePercent { get; set; }
 }
 
-public enum BanManagerKind
-{
-    Integrated = 1,
-    IpTables
-}
-
 public class ClusterBanningConfig
 {
-    public BanManagerKind? Manager { get; set; }
-
     /// <summary>
     /// Ban clients sending non-json or invalid json
     /// </summary>
@@ -356,10 +214,14 @@ public partial class PoolPaymentProcessingConfig
     public JsonElement? PayoutSchemeConfig { get; set; }
 
     /// <summary>
-    /// Arbitrary extension data
+    /// Wallet Password if the daemon is running with an encrypted wallet (used for unlocking wallet during payment processing)
     /// </summary>
-    [JsonExtensionData]
-    public IDictionary<string, object> Extra { get; set; }
+    public string WalletPassword { get; set; }
+
+    /// <summary>
+    /// If true, miners pay payment tx fees
+    /// </summary>
+    public bool MinersPayTxFees { get; set; }
 }
 
 public partial class ClusterPaymentProcessingConfig
@@ -480,12 +342,6 @@ public partial class PoolConfig
     [Required]
     public string Id { get; set; }
 
-    /// <summary>
-    /// Coin template reference
-    /// </summary>
-    [Required]
-    public string Coin { get; set; }
-
     public bool Enabled { get; set; }
 
     [Required]
@@ -498,6 +354,10 @@ public partial class PoolConfig
     public PoolShareBasedBanningConfig Banning { get; set; }
     public RewardRecipient[] RewardRecipients { get; set; }
     public string Address { get; set; }
+    public BitcoinAddressType AddressType { get; set; } = BitcoinAddressType.Legacy;
+    public int? MaxActiveJobs { get; set; }
+    public JsonElement? GBTArgs { get; set; }
+    public int? MinimumConfirmations { get; set; }
     public int ClientConnectionTimeout { get; set; }
     public int JobRebroadcastTimeout { get; set; }
     public int BlockRefreshInterval { get; set; }
@@ -506,12 +366,6 @@ public partial class PoolConfig
     /// Interval in seconds for performing sweeps over connected miners operating on a too high diff to submit shares and adjust varDiff down
     /// </summary>
     public int? VardiffIdleSweepInterval { get; set; }
-
-    /// <summary>
-    /// Arbitrary extension data
-    /// </summary>
-    [JsonExtensionData]
-    public IDictionary<string, object> Extra { get; set; }
 }
 
 public partial class ClusterConfig
@@ -520,11 +374,6 @@ public partial class ClusterConfig
     /// cluster instance id (only used in clustering setups)
     /// </summary>
     public byte? InstanceId { get; set; }
-
-    /// <summary>
-    /// One or more files containing coin definitions
-    /// </summary>
-    public string[] CoinTemplates { get; set; }
 
     public string ClusterName { get; set; }
     public ClusterLoggingConfig Logging { get; set; }

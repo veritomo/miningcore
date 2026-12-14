@@ -4,6 +4,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Messaging;
@@ -58,7 +59,7 @@ public class PayoutManager : BackgroundService
     private readonly IShareRepository shareRepo;
     private readonly IMessageBus messageBus;
     private readonly TimeSpan interval;
-    private readonly ConcurrentDictionary<string, IMiningPool> pools = new();
+    private readonly ConcurrentDictionary<string, BitcoinPool> pools = new();
     private readonly ClusterConfig clusterConfig;
     private readonly CompositeDisposable disposables = new();
 
@@ -68,7 +69,7 @@ public class PayoutManager : BackgroundService
     private static readonly TimeSpan initialRunDelay = TimeSpan.FromSeconds(15);
 #endif
 
-    private void AttachPool(IMiningPool pool)
+    private void AttachPool(BitcoinPool pool)
     {
         pools.TryAdd(pool.Config.Id, pool);
     }
@@ -90,7 +91,7 @@ public class PayoutManager : BackgroundService
             try
             {
                 // resolve payout handler
-                var handler = serviceProvider.GetRequiredService<IPayoutHandler>();
+                var handler = serviceProvider.GetRequiredService<BitcoinPayoutHandler>();
                 await handler.ConfigureAsync(clusterConfig, poolConfig, ct);
 
                 // resolve payout scheme
@@ -126,7 +127,7 @@ public class PayoutManager : BackgroundService
         }
     }
 
-    private async Task UpdatePoolBalancesAsync(IMiningPool pool, PoolConfig poolConfig, IPayoutHandler handler, IPayoutScheme scheme, CancellationToken ct)
+    private async Task UpdatePoolBalancesAsync(BitcoinPool pool, PoolConfig poolConfig, BitcoinPayoutHandler handler, IPayoutScheme scheme, CancellationToken ct)
     {
         // get pending blockRepo for pool
         var pendingBlocks = await cf.Run(con => blockRepo.GetPendingBlocksForPoolAsync(con, poolConfig.Id));
@@ -169,7 +170,7 @@ public class PayoutManager : BackgroundService
             logger.Info(() => $"No updated blocks for pool {poolConfig.Id}");
     }
 
-    private async Task PayoutPoolBalancesAsync(IMiningPool pool, PoolConfig config, IPayoutHandler handler, CancellationToken ct)
+    private async Task PayoutPoolBalancesAsync(BitcoinPool pool, PoolConfig config, BitcoinPayoutHandler handler, CancellationToken ct)
     {
         var poolBalancesOverMinimum = await cf.Run(con =>
             balanceRepo.GetPoolBalancesOverThresholdAsync(con, config.Id, config.PaymentProcessing.MinimumPayment));
@@ -194,12 +195,12 @@ public class PayoutManager : BackgroundService
 
     private Task NotifyPayoutFailureAsync(Balance[] balances, PoolConfig pool, Exception ex)
     {
-        messageBus.SendMessage(new PaymentNotification(pool.Id, ex.Message, balances.Sum(x => x.Amount), pool.Template.Symbol));
+        messageBus.SendMessage(new PaymentNotification(pool.Id, ex.Message, balances.Sum(x => x.Amount), BitcoinConstants.CoinSymbol));
 
         return Task.CompletedTask;
     }
 
-    private async Task CalculateBlockEffortAsync(IMiningPool pool, PoolConfig poolConfig, Block block, IPayoutHandler handler, CancellationToken ct)
+    private async Task CalculateBlockEffortAsync(BitcoinPool pool, PoolConfig poolConfig, Block block, BitcoinPayoutHandler handler, CancellationToken ct)
     {
         // get share date-range
         var from = DateTime.MinValue;

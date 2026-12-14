@@ -6,6 +6,7 @@ using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using Microsoft.Extensions.Hosting;
+using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Contracts;
 using Miningcore.Extensions;
@@ -60,7 +61,7 @@ public class StatsRecorder : BackgroundService
     private readonly IShareRepository shareRepo;
     private readonly ClusterConfig clusterConfig;
     private readonly CompositeDisposable disposables = new();
-    private readonly ConcurrentDictionary<string, IMiningPool> pools = new();
+    private readonly ConcurrentDictionary<string, BitcoinPool> pools = new();
     private readonly TimeSpan updateInterval;
     private readonly TimeSpan cleanupDays;
     private readonly TimeSpan gcInterval;
@@ -70,7 +71,7 @@ public class StatsRecorder : BackgroundService
 
     private static readonly ILogger logger = LogManager.GetCurrentClassLogger();
 
-    private void AttachPool(IMiningPool pool)
+    private void AttachPool(BitcoinPool pool)
     {
         pools.TryAdd(pool.Config.Id, pool);
     }

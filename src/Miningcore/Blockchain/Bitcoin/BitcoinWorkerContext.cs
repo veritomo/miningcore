@@ -1,16 +1,26 @@
-using Miningcore.Mining;
+using Miningcore.Configuration;
+using Miningcore.Time;
+using Miningcore.VarDiff;
 
 namespace Miningcore.Blockchain.Bitcoin;
 
-public class BitcoinWorkerContext : WorkerContextBase
+public class ShareStats
 {
+    public int ValidShares { get; set; }
+    public int InvalidShares { get; set; }
+}
+
+public class BitcoinWorkerContext
+{
+    private double? pendingDifficulty;
+
     /// <summary>
     /// Usually a wallet address
     /// </summary>
     public string Miner { get; set; }
 
     /// <summary>
-    /// Arbitrary worker identififer for miners using multiple rigs
+    /// Arbitrary worker identifier for miners using multiple rigs
     /// </summary>
     public string Worker { get; set; }
 
@@ -23,4 +33,69 @@ public class BitcoinWorkerContext : WorkerContextBase
     /// Mask for version-rolling (Overt ASIC-Boost)
     /// </summary>
     public uint? VersionRollingMask { get; internal set; }
+
+    public ShareStats Stats { get; set; }
+    public VarDiffContext VarDiff { get; set; }
+    public DateTime Created { get; set; }
+    public DateTime LastActivity { get; set; }
+    public bool IsAuthorized { get; set; }
+    public bool IsSubscribed { get; set; }
+
+    /// <summary>
+    /// Difficulty assigned to this worker, either static or updated through VarDiffManager
+    /// </summary>
+    public double Difficulty { get; set; }
+
+    /// <summary>
+    /// Previous difficulty assigned to this worker
+    /// </summary>
+    public double? PreviousDifficulty { get; set; }
+
+    /// <summary>
+    /// UserAgent reported by Stratum
+    /// </summary>
+    public string UserAgent { get; set; }
+
+    public void Init(double difficulty, VarDiffConfig varDiffConfig, IMasterClock clock)
+    {
+        Difficulty = difficulty;
+        LastActivity = clock.Now;
+        Created = clock.Now;
+        Stats = new ShareStats();
+
+        if(varDiffConfig != null)
+        {
+            VarDiff = new VarDiffContext
+            {
+                Created = Created,
+                Config = varDiffConfig
+            };
+        }
+    }
+
+    public void EnqueueNewDifficulty(double difficulty)
+    {
+        pendingDifficulty = difficulty;
+    }
+
+    public bool HasPendingDifficulty => pendingDifficulty.HasValue;
+
+    public bool ApplyPendingDifficulty()
+    {
+        if(pendingDifficulty.HasValue)
+        {
+            SetDifficulty(pendingDifficulty.Value);
+            pendingDifficulty = null;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    public void SetDifficulty(double difficulty)
+    {
+        PreviousDifficulty = Difficulty;
+        Difficulty = difficulty;
+    }
 }

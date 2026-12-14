@@ -1,4 +1,4 @@
-using Miningcore.Mining;
+using Miningcore.Blockchain.Bitcoin;
 
 namespace Miningcore.Notifications.Messages;
 
@@ -10,6 +10,6 @@ public enum PoolStatus
 
 public record PoolStatusNotification
 {
-    public IMiningPool Pool { get; set; }
+    public BitcoinPool Pool { get; set; }
     public PoolStatus Status { get; set; }
 }

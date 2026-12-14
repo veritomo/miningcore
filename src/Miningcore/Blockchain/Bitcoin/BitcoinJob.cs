@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
-using Miningcore.Blockchain.Bitcoin.Configuration;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.Crypto;
+using Miningcore.Crypto.Hashing.Algorithms;
 using Miningcore.Extensions;
 using Miningcore.Stratum;
 using Miningcore.Time;
@@ -18,16 +18,11 @@ namespace Miningcore.Blockchain.Bitcoin;
 
 public class BitcoinJob
 {
-    protected IHashAlgorithm blockHasher;
     protected IMasterClock clock;
-    protected IHashAlgorithm coinbaseHasher;
-    protected double shareMultiplier;
     protected int extraNoncePlaceHolderLength;
-    protected IHashAlgorithm headerHasher;
 
     protected Network network;
     protected IDestination poolAddressDestination;
-    protected BitcoinTemplate coin;
     protected readonly ConcurrentDictionary<string, bool> submissions = new(StringComparer.OrdinalIgnoreCase);
     protected uint256 blockTargetValue;
     protected byte[] coinbaseFinal;
@@ -251,22 +246,22 @@ public class BitcoinJob
     protected virtual (Share Share, string? BlockHex) ProcessShareInternal(
         StratumConnection worker, string extraNonce2, uint nTime, uint nonce, uint? versionBits)
     {
-        var context = worker.ContextAs<BitcoinWorkerContext>();
+        var context = worker.Context;
         var extraNonce1 = context.ExtraNonce1;
 
         // build coinbase
         var coinbase = SerializeCoinbase(extraNonce1, extraNonce2);
         Span<byte> coinbaseHash = stackalloc byte[32];
-        coinbaseHasher.Digest(coinbase, coinbaseHash);
+        Sha256D.Digest(coinbase, coinbaseHash);
 
         // hash block-header
         var headerBytes = SerializeHeader(coinbaseHash, nTime, nonce, context.VersionRollingMask, versionBits);
         Span<byte> headerHash = stackalloc byte[32];
-        headerHasher.Digest(headerBytes, headerHash, (ulong) nTime, BlockTemplate, coin);
+        Sha256D.Digest(headerBytes, headerHash);
         var headerValue = new uint256(headerHash);
 
         // calc share-diff
-        var shareDiff = (double) new BigRational(BitcoinConstants.Diff1, headerHash.ToBigInteger()) * shareMultiplier;
+        var shareDiff = (double) new BigRational(BitcoinConstants.Diff1, headerHash.ToBigInteger()) * BitcoinConstants.ShareMultiplier;
         var stratumDifficulty = context.Difficulty;
         var ratio = shareDiff / stratumDifficulty;
 
@@ -296,7 +291,7 @@ public class BitcoinJob
         {
             BlockHeight = BlockTemplate.Height,
             NetworkDifficulty = Difficulty,
-            Difficulty = stratumDifficulty / shareMultiplier,
+            Difficulty = stratumDifficulty / BitcoinConstants.ShareMultiplier,
         };
 
         if(isBlockCandidate)
@@ -304,7 +299,7 @@ public class BitcoinJob
             result.IsBlockCandidate = true;
 
             Span<byte> blockHash = stackalloc byte[32];
-            blockHasher.Digest(headerBytes, blockHash, nTime);
+            Sha256D.DigestReversed(headerBytes, blockHash);
             result.BlockHash = blockHash.ToHexString();
 
             var blockBytes = SerializeBlock(headerBytes, coinbase);
@@ -373,24 +368,17 @@ public class BitcoinJob
     public string JobId { get; protected set; }
 
     public void Init(BlockTemplate blockTemplate, string jobId,
-        PoolConfig pc, BitcoinPoolConfigExtra? extraPoolConfig,
-        ClusterConfig cc, IMasterClock clock,
-        IDestination poolAddressDestination, Network network,
-        double shareMultiplier, IHashAlgorithm coinbaseHasher,
-        IHashAlgorithm headerHasher, IHashAlgorithm blockHasher)
+        PoolConfig pc, ClusterConfig cc, IMasterClock clock,
+        IDestination poolAddressDestination, Network network)
     {
         Contract.RequiresNonNull(blockTemplate);
         Contract.RequiresNonNull(pc);
         Contract.RequiresNonNull(cc);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(poolAddressDestination);
-        Contract.RequiresNonNull(coinbaseHasher);
-        Contract.RequiresNonNull(headerHasher);
-        Contract.RequiresNonNull(blockHasher);
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(jobId));
 
-        coin = pc.Template.As<BitcoinTemplate>();
-        txVersion = coin.CoinbaseTxVersion;
+        txVersion = BitcoinConstants.CoinbaseTxVersion;
         this.network = network;
         this.clock = clock;
         this.poolAddressDestination = poolAddressDestination;
@@ -405,11 +393,6 @@ public class BitcoinJob
         Difficulty = new Target(System.Numerics.BigInteger.Parse(BlockTemplate.Target, NumberStyles.HexNumber)).Difficulty;
 
         extraNoncePlaceHolderLength = BitcoinConstants.ExtranoncePlaceHolderLength;
-        this.shareMultiplier = shareMultiplier;
-
-        this.coinbaseHasher = coinbaseHasher;
-        this.headerHasher = headerHasher;
-        this.blockHasher = blockHasher;
 
         if(!string.IsNullOrEmpty(BlockTemplate.Target))
             blockTargetValue = new uint256(BlockTemplate.Target);
@@ -455,7 +438,7 @@ public class BitcoinJob
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(nTime));
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(nonce));
 
-        var context = worker.ContextAs<BitcoinWorkerContext>();
+        var context = worker.Context;
 
         // validate nTime
         if(nTime.Length != 8)

@@ -10,11 +10,4 @@ public class BlockchainStats
     public DateTime? LastNetworkBlockTime { get; set; }
     public ulong BlockHeight { get; set; }
     public int ConnectedPeers { get; set; }
-    public string RewardType { get; set; }
-}
-
-public interface IExtraNonceProvider
-{
-    int ByteSize { get; }
-    string Next();
 }

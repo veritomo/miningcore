@@ -4,14 +4,12 @@ using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Banning;
 
-public class IntegratedBanManager : IBanManager
+public class IntegratedBanManager
 {
     private static readonly IMemoryCache cache = new MemoryCache(new MemoryCacheOptions
     {
         ExpirationScanFrequency = TimeSpan.FromSeconds(10)
     });
-
-    #region Implementation of IBanManager
 
     public bool IsBanned(IPAddress address)
     {
@@ -30,6 +28,4 @@ public class IntegratedBanManager : IBanManager
 
         cache.Set(address.ToString(), string.Empty, duration);
     }
-
-    #endregion
 }

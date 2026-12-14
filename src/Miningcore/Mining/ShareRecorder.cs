@@ -95,8 +95,8 @@ public class ShareRecorder : BackgroundService
                 blockEntity.Status = BlockStatus.Pending;
                 await blockRepo.InsertAsync(con, tx, blockEntity);
 
-                if(pools.TryGetValue(share.PoolId, out var poolConfig))
-                    messageBus.NotifyBlockFound(share.PoolId, blockEntity, poolConfig.Template);
+                if(pools.ContainsKey(share.PoolId))
+                    messageBus.NotifyBlockFound(share.PoolId, blockEntity);
                 else
                     logger.Warn(()=> $"Block found for unknown pool {share.PoolId}");
             }

@@ -1,22 +1,24 @@
-using System.Collections.Generic;
-using System.IO;
-using System.Reflection;
-using Autofac;
-using AutoMapper;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IO;
+using Miningcore.Banning;
 using Miningcore.Configuration;
+using Miningcore.Messaging;
 using Miningcore.Tests.Util;
+using Miningcore.Time;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Serialization;
 
 namespace Miningcore.Tests;
 
 public static class ModuleInitializer
 {
-    private static readonly object initLock = new object();
+    private static readonly object initLock = new();
 
-    private static bool isInitialized = false;
-    private static IContainer container;
-    private static Dictionary<string, CoinTemplate> coinTemplates;
+    private static bool isInitialized;
+    private static IServiceProvider serviceProvider = null!;
+    private static Dictionary<string, CoinTemplate> coinTemplates = null!;
 
-    public static IContainer Container => container;
+    public static IServiceProvider ServiceProvider => serviceProvider;
     public static Dictionary<string, CoinTemplate> CoinTemplates => coinTemplates;
 
     /// <summary>
@@ -29,32 +31,36 @@ public static class ModuleInitializer
             if(isInitialized)
                 return;
 
-            var builder = new ContainerBuilder();
+            var services = new ServiceCollection();
 
-            builder.RegisterAssemblyModules(typeof(AutofacModule).GetTypeInfo().Assembly);
+            services.AddSingleton(new JsonSerializerSettings
+            {
+                ContractResolver = new DefaultContractResolver
+                {
+                    NamingStrategy = new CamelCaseNamingStrategy
+                    {
+                        ProcessDictionaryKeys = false
+                    }
+                }
+            });
 
-            // AutoMapper
-            var amConf = new MapperConfiguration(cfg => { cfg.AddProfile(new AutoMapperProfile()); });
+            services.AddSingleton<IMessageBus, MessageBus>();
+            services.AddSingleton(new RecyclableMemoryStreamManager
+            {
+                ThrowExceptionOnToArray = true
+            });
+            services.AddSingleton<IMasterClock, MockMasterClock>();
 
-            builder.Register((ctx, parms) => amConf.CreateMapper());
+            services.AddSingleton<IntegratedBanManager>();
+            services.AddSingleton<IBanManager>(sp => sp.GetRequiredService<IntegratedBanManager>());
+            services.AddKeyedSingleton<IBanManager>(BanManagerKind.Integrated, (sp, _) => sp.GetRequiredService<IntegratedBanManager>());
 
-            builder.RegisterType<MockMasterClock>().AsImplementedInterfaces();
-
-            // Autofac Container
-            container = builder.Build();
-
+            serviceProvider = services.BuildServiceProvider();
             isInitialized = true;
 
             // Load coin templates
-            var basePath = Path.GetDirectoryName(typeof(Program).Assembly.Location);
-            var defaultDefinitions = Path.Combine(basePath, "coins.json");
-
-            var coinDefs = new[]
-            {
-                defaultDefinitions
-            };
-
-            coinTemplates = CoinTemplateLoader.Load(container, coinDefs);
+            var defaultDefinitions = Path.Combine(AppContext.BaseDirectory, "coins.json");
+            coinTemplates = CoinTemplateLoader.Load(new[] { defaultDefinitions });
         }
     }
 }

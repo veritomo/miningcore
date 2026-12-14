@@ -1,4 +1,4 @@
-using Autofac;
+using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json;
 
 namespace Miningcore.Tests;
@@ -9,10 +9,10 @@ public abstract class TestBase
     {
         ModuleInitializer.Initialize();
 
-        container = ModuleInitializer.Container;
-        jsonSerializerSettings = container.Resolve<JsonSerializerSettings>();
+        serviceProvider = ModuleInitializer.ServiceProvider;
+        jsonSerializerSettings = serviceProvider.GetRequiredService<JsonSerializerSettings>();
     }
 
-    protected readonly IContainer container;
+    protected readonly IServiceProvider serviceProvider;
     protected readonly JsonSerializerSettings jsonSerializerSettings;
 }

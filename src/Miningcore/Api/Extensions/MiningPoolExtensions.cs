@@ -1,19 +1,18 @@
-using AutoMapper;
 using Miningcore.Api.Responses;
-using Miningcore.Blockchain;
 using Miningcore.Configuration;
+using Miningcore.Mapping;
 using Miningcore.Mining;
 
 namespace Miningcore.Api.Extensions;
 
 public static class MiningPoolExtensions
 {
-    public static PoolInfo ToPoolInfo(this PoolConfig poolConfig, IMapper mapper, Persistence.Model.PoolStats stats, IMiningPool pool)
+    public static PoolInfo ToPoolInfo(this PoolConfig poolConfig, Persistence.Model.PoolStats stats, IMiningPool pool)
     {
-        var poolInfo = mapper.Map<PoolInfo>(poolConfig);
+        var poolInfo = ModelMapper.ToApiPoolInfo(poolConfig);
 
-        poolInfo.PoolStats = mapper.Map<PoolStats>(stats);
-        poolInfo.NetworkStats = pool?.NetworkStats ?? mapper.Map<BlockchainStats>(stats);
+        poolInfo.PoolStats = ModelMapper.ToMiningPoolStats(stats);
+        poolInfo.NetworkStats = pool?.NetworkStats ?? ModelMapper.ToBlockchainStats(stats);
 
         // pool wallet link
         var addressInfobaseUrl = poolConfig.Template.ExplorerAccountLink;

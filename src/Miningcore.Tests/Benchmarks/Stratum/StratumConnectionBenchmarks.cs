@@ -3,8 +3,8 @@ using System.Diagnostics;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Autofac;
 using BenchmarkDotNet.Attributes;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Miningcore.JsonRpc;
@@ -35,8 +35,8 @@ public class StratumConnectionBenchmarks : TestBase
     {
         ModuleInitializer.Initialize();
 
-        rmsm = ModuleInitializer.Container.Resolve<RecyclableMemoryStreamManager>();
-        clock = ModuleInitializer.Container.Resolve<IMasterClock>();
+        rmsm = ModuleInitializer.ServiceProvider.GetRequiredService<RecyclableMemoryStreamManager>();
+        clock = ModuleInitializer.ServiceProvider.GetRequiredService<IMasterClock>();
         logger = new NullLogger(LogManager.LogFactory);
 
         connection = new(logger, rmsm, clock, ConnectionId, false);

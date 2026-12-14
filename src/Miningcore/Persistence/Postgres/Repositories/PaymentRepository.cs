@@ -1,7 +1,7 @@
 using System.Data;
 using System.Text;
-using AutoMapper;
 using Dapper;
+using Miningcore.Mapping;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Model.Projections;
 using Miningcore.Persistence.Repositories;
@@ -12,16 +12,9 @@ namespace Miningcore.Persistence.Postgres.Repositories;
 
 public class PaymentRepository : IPaymentRepository
 {
-    public PaymentRepository(IMapper mapper)
-    {
-        this.mapper = mapper;
-    }
-
-    private readonly IMapper mapper;
-
     public async Task InsertAsync(IDbConnection con, IDbTransaction tx, Payment payment)
     {
-        var mapped = mapper.Map<Entities.Payment>(payment);
+        var mapped = ModelMapper.ToEntity(payment);
 
         const string query = @"INSERT INTO payments(poolid, coin, address, amount, transactionconfirmationdata, created)
             VALUES(@poolid, @coin, @address, @amount, @transactionconfirmationdata, @created)";
@@ -67,7 +60,7 @@ public class PaymentRepository : IPaymentRepository
 
         return (await con.QueryAsync<Entities.Payment>(new CommandDefinition(query.ToString(),
                 new { poolId, address, offset = page * pageSize, pageSize }, cancellationToken: ct)))
-            .Select(mapper.Map<Payment>)
+            .Select(ModelMapper.ToModel)
             .ToArray();
     }
 
@@ -79,7 +72,7 @@ public class PaymentRepository : IPaymentRepository
 
         return (await con.QueryAsync<Entities.BalanceChange>(new CommandDefinition(query,
                 new { poolId, address, offset = page * pageSize, pageSize }, cancellationToken: ct)))
-            .Select(mapper.Map<BalanceChange>)
+            .Select(ModelMapper.ToModel)
             .ToArray();
     }
 

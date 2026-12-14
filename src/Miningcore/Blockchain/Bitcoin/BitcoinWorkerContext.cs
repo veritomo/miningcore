@@ -16,25 +16,25 @@ public class BitcoinWorkerContext
     /// <summary>
     /// Usually a wallet address
     /// </summary>
-    public string Miner { get; set; }
+    public string Miner { get; set; } = string.Empty;
 
     /// <summary>
     /// Arbitrary worker identifier for miners using multiple rigs
     /// </summary>
-    public string Worker { get; set; }
+    public string Worker { get; set; } = string.Empty;
 
     /// <summary>
     /// Unique value assigned per worker
     /// </summary>
-    public string ExtraNonce1 { get; set; }
+    public string ExtraNonce1 { get; set; } = string.Empty;
 
     /// <summary>
     /// Mask for version-rolling (Overt ASIC-Boost)
     /// </summary>
     public uint? VersionRollingMask { get; internal set; }
 
-    public ShareStats Stats { get; set; }
-    public VarDiffContext VarDiff { get; set; }
+    public ShareStats Stats { get; set; } = new();
+    public VarDiffContext? VarDiff { get; set; }
     public DateTime Created { get; set; }
     public DateTime LastActivity { get; set; }
     public bool IsAuthorized { get; set; }
@@ -53,9 +53,9 @@ public class BitcoinWorkerContext
     /// <summary>
     /// UserAgent reported by Stratum
     /// </summary>
-    public string UserAgent { get; set; }
+    public string UserAgent { get; set; } = string.Empty;
 
-    public void Init(double difficulty, VarDiffConfig varDiffConfig, TimeProvider clock)
+    public void Init(double difficulty, VarDiffConfig? varDiffConfig, TimeProvider clock)
     {
         var now = clock.GetUtcNow().UtcDateTime;
         Difficulty = difficulty;

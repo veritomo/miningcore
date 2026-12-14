@@ -41,7 +41,7 @@ public class PayoutManager : BackgroundService
         this.pools = pools;
         this.logger = logger;
 
-        interval = TimeSpan.FromSeconds(clusterConfig.PaymentProcessing.Interval > 0 ?
+        interval = TimeSpan.FromSeconds(clusterConfig.PaymentProcessing?.Interval is > 0 ?
             clusterConfig.PaymentProcessing.Interval : 600);
     }
 
@@ -63,7 +63,7 @@ public class PayoutManager : BackgroundService
 
     private async Task ProcessPoolsAsync(CancellationToken ct)
     {
-        foreach(var pool in pools.Values.ToArray().Where(x => x.Config.Enabled && x.Config.PaymentProcessing.Enabled))
+        foreach(var pool in pools.Values.ToArray().Where(x => x.Config.Enabled && x.Config.PaymentProcessing?.Enabled == true))
         {
             var poolConfig = pool.Config;
 
@@ -74,7 +74,7 @@ public class PayoutManager : BackgroundService
                 var handler = serviceProvider.GetRequiredService<BitcoinPayoutHandler>();
                 await handler.ConfigureAsync(clusterConfig, poolConfig, ct);
 
-                var scheme = serviceProvider.GetRequiredKeyedService<IPayoutScheme>(poolConfig.PaymentProcessing.PayoutScheme);
+                var scheme = serviceProvider.GetRequiredKeyedService<IPayoutScheme>(poolConfig.PaymentProcessing!.PayoutScheme);
 
                 await UpdatePoolBalancesAsync(pool, poolConfig, handler, scheme, ct);
                 await PayoutPoolBalancesAsync(pool, poolConfig, handler, ct);
@@ -147,7 +147,7 @@ public class PayoutManager : BackgroundService
     private async Task PayoutPoolBalancesAsync(BitcoinPool pool, PoolConfig config, BitcoinPayoutHandler handler, CancellationToken ct)
     {
         var poolBalancesOverMinimum = await cf.Run(con =>
-            balanceRepo.GetPoolBalancesOverThresholdAsync(con, config.Id, config.PaymentProcessing.MinimumPayment));
+            balanceRepo.GetPoolBalancesOverThresholdAsync(con, config.Id, config.PaymentProcessing!.MinimumPayment));
 
         if(poolBalancesOverMinimum.Length > 0)
             await handler.PayoutAsync(pool, poolBalancesOverMinimum, ct);

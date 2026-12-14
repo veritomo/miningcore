@@ -34,7 +34,7 @@ public class PaymentRepository
         cmd.Parameters.AddWithValue("coin", payment.Coin);
         cmd.Parameters.AddWithValue("address", payment.Address);
         cmd.Parameters.Add(new NpgsqlParameter("amount", NpgsqlDbType.Numeric) { Value = payment.Amount });
-        cmd.Parameters.AddWithValue("transactionConfirmationData", payment.TransactionConfirmationData);
+        cmd.Parameters.AddWithValue("transactionConfirmationData", (object?) payment.TransactionConfirmationData ?? DBNull.Value);
         cmd.Parameters.Add(new NpgsqlParameter("created", NpgsqlDbType.TimestampTz) { Value = AsUtc(payment.Created) });
 
         await cmd.ExecuteNonQueryAsync();

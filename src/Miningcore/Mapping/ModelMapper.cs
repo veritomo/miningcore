@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Miningcore.Blockchain;
 using Miningcore.Configuration;
 using Miningcore.Persistence.Model;
@@ -13,12 +14,12 @@ public static class ModelMapper
         PoolId = src.PoolId,
         BlockHeight = (ulong) src.BlockHeight,
         Miner = src.Miner,
-        Worker = src.Worker,
-        UserAgent = src.UserAgent,
+        Worker = src.Worker ?? string.Empty,
+        UserAgent = src.UserAgent ?? string.Empty,
         Difficulty = src.Difficulty,
         NetworkDifficulty = src.NetworkDifficulty,
-        IpAddress = src.IpAddress,
-        Source = src.Source,
+        IpAddress = src.IpAddress ?? string.Empty,
+        Source = src.Source ?? string.Empty,
         Created = src.Created
     };
 
@@ -27,7 +28,7 @@ public static class ModelMapper
         PoolId = src.PoolId,
         BlockHeight = (ulong) src.BlockHeight,
         NetworkDifficulty = src.NetworkDifficulty,
-        TransactionConfirmationData = src.TransactionConfirmationData,
+        TransactionConfirmationData = src.TransactionConfirmationData ?? string.Empty,
         Miner = src.Miner,
         Reward = src.BlockReward,
         Source = src.Source,
@@ -162,12 +163,13 @@ public static class ModelMapper
         SharesPerSecond = src.SharesPerSecond
     };
 
+    [return: NotNullIfNotNull(nameof(src))]
     public static ApiResponses.WorkerPerformanceStatsContainer? ToApiWorkerPerformanceStatsContainer(Projections.WorkerPerformanceStatsContainer? src) => src == null
         ? null
         : new ApiResponses.WorkerPerformanceStatsContainer
         {
             Created = src.Created,
-            Workers = src.Workers?.ToDictionary(kvp => kvp.Key, kvp => ToApiWorkerPerformanceStats(kvp.Value))
+            Workers = src.Workers.ToDictionary(kvp => kvp.Key, kvp => ToApiWorkerPerformanceStats(kvp.Value))
         };
 
     public static ApiResponses.MinerPerformanceStats ToApiMinerPerformanceStats(MinerWorkerPerformanceStats src) => new()

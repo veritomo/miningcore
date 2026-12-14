@@ -92,9 +92,9 @@ public static class StringExtensions
         return "0x" + value.ToString("x", CultureInfo.InvariantCulture);
     }
 
-    public static string StripHexPrefix(this string value)
+    public static string? StripHexPrefix(this string? value)
     {
-        if(value?.ToLower().StartsWith("0x") == true)
+        if(value?.StartsWith("0x", StringComparison.OrdinalIgnoreCase) == true)
             return value[2..];
 
         return value;

@@ -8,7 +8,7 @@ namespace Miningcore.Api.Extensions;
 
 public static class MiningPoolExtensions
 {
-    public static PoolInfo ToPoolInfo(this PoolConfig poolConfig, Persistence.Model.PoolStats stats, BitcoinPool pool)
+    public static PoolInfo ToPoolInfo(this PoolConfig poolConfig, Persistence.Model.PoolStats? stats, BitcoinPool? pool)
     {
         var poolInfo = ModelMapper.ToApiPoolInfo(poolConfig);
 

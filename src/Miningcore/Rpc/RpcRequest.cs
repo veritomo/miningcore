@@ -7,12 +7,12 @@ public record RpcRequest
         Method = method;
     }
 
-    public RpcRequest(string method, object payload)
+    public RpcRequest(string method, object? payload)
     {
         Method = method;
         Payload = payload;
     }
 
     public string Method { get; }
-    public object Payload { get; }
+    public object? Payload { get; }
 }

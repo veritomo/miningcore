@@ -12,6 +12,9 @@ public static class VarDiffManager
     public static double? Update(BitcoinWorkerContext context, VarDiffConfig options, TimeProvider clock)
     {
         var ctx = context.VarDiff;
+        if(ctx == null)
+            return null;
+
         var difficulty = context.Difficulty;
         var now = clock.GetUtcNow().UtcDateTime;
         var ts = now.ToUnixSeconds();
@@ -71,6 +74,9 @@ public static class VarDiffManager
     public static double? IdleUpdate(BitcoinWorkerContext context, VarDiffConfig options, TimeProvider clock)
     {
         var ctx = context.VarDiff;
+        if(ctx == null)
+            return null;
+
         var difficulty = context.Difficulty;
 
         // abort if a regular update is just happening

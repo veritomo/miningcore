@@ -87,8 +87,8 @@ public class Program : BackgroundService
                 var port = clusterConfig.Api?.Port ?? 4000;
                 var apiTlsEnable = clusterConfig.Api?.Tls?.Enabled == true || !string.IsNullOrEmpty(clusterConfig.Api?.Tls?.TlsPfxFile);
 
-                if(apiTlsEnable && !File.Exists(clusterConfig.Api!.Tls.TlsPfxFile))
-                    throw new PoolStartupException($"Certificate file {clusterConfig.Api.Tls.TlsPfxFile} does not exist!");
+                if(apiTlsEnable && (string.IsNullOrEmpty(clusterConfig.Api?.Tls?.TlsPfxFile) || !File.Exists(clusterConfig.Api.Tls.TlsPfxFile)))
+                    throw new PoolStartupException($"Certificate file {clusterConfig.Api?.Tls?.TlsPfxFile} does not exist!");
 
                 var builder = WebApplication.CreateSlimBuilder();
                 ConfigureLogging(builder.Logging);
@@ -98,7 +98,7 @@ public class Program : BackgroundService
                     options.Listen(address, port, listenOptions =>
                     {
                         if(apiTlsEnable)
-                            listenOptions.UseHttps(clusterConfig.Api!.Tls.TlsPfxFile, clusterConfig.Api.Tls.TlsPfxPassword);
+                            listenOptions.UseHttps(clusterConfig.Api!.Tls!.TlsPfxFile!, clusterConfig.Api.Tls.TlsPfxPassword);
                     });
                 });
 
@@ -186,13 +186,13 @@ public class Program : BackgroundService
         }
     }
 
-    private static IHost host;
+    private static IHost? host;
     private readonly IServiceProvider serviceProvider;
     private readonly IHostApplicationLifetime hal;
     private readonly ILogger<Program> logger;
     private static string? shareRecoveryFile;
     private static bool isShareRecoveryMode;
-    private static ClusterConfig clusterConfig;
+    private static ClusterConfig clusterConfig = null!;
     private static readonly ConcurrentDictionary<string, BitcoinPool> pools = new();
 
     internal static void ConfigureApiServices(IServiceCollection services, ClusterConfig config)
@@ -535,7 +535,7 @@ public class Program : BackgroundService
                 IPAddress.Loopback, IPAddress.IPv6Loopback, IPUtils.IPv4LoopBackOnIPv6
             });
 
-        if(ipList.Count > 0)
+        if(ipList is { Count: > 0 })
         {
             // always allow access by localhost
             if(!ipList.Any(x => x.Equals(IPAddress.Loopback)))

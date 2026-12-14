@@ -9,7 +9,7 @@ public record WorkerPerformanceStats
 public record WorkerPerformanceStatsContainer
 {
     public DateTime Created { get; init; }
-    public Dictionary<string, WorkerPerformanceStats> Workers { get; init; }
+    public Dictionary<string, WorkerPerformanceStats> Workers { get; init; } = new();
 }
 
 public class MinerStats
@@ -18,7 +18,7 @@ public class MinerStats
     public decimal PendingBalance { get; init; }
     public decimal TotalPaid { get; init; }
     public decimal TodayPaid { get; init; }
-    public Payment LastPayment { get; set; }
-    public WorkerPerformanceStatsContainer Performance { get; set; }
-    public MinerWorkerPerformanceStats[] PerformanceStats { get; init; }
+    public Payment? LastPayment { get; set; }
+    public WorkerPerformanceStatsContainer? Performance { get; set; }
+    public MinerWorkerPerformanceStats[]? PerformanceStats { get; init; }
 }

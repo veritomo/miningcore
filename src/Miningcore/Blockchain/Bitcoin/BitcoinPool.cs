@@ -57,16 +57,16 @@ public class BitcoinPool : StratumServer
     private readonly ILoggerFactory loggerFactory;
 
     private PoolStats poolStats = new();
-    private BlockchainStats blockchainStats;
-    private BitcoinJobManager manager;
-    private object currentJobParams;
+    private BlockchainStats blockchainStats = null!;
+    private BitcoinJobManager manager = null!;
+    private object currentJobParams = null!;
 
     private static readonly TimeSpan maxShareAge = TimeSpan.FromSeconds(6);
     private static readonly TimeSpan loginFailureBanTimeout = TimeSpan.FromSeconds(10);
     private static readonly Regex regexStaticDiff = new(@";?d=(\d*(\.\d+)?)", RegexOptions.Compiled);
     private const string PasswordControlVarsSeparator = ";";
 
-    private static double? GetStaticDiffFromPassparts(string[] parts)
+    private static double? GetStaticDiffFromPassparts(string[]? parts)
     {
         if(parts == null || parts.Length == 0)
             return null;
@@ -134,6 +134,8 @@ public class BitcoinPool : StratumServer
             logger.LogDebug("[{ConnectionId}] Updating VarDiff{Mode}", connection.ConnectionId, idle ? " [IDLE]" : "");
 
             var poolEndpoint = poolConfig.Ports[connection.LocalEndpoint.Port];
+            if(poolEndpoint.VarDiff == null)
+                return;
 
             var newDiff = !idle ?
                 VarDiffManager.Update(context, poolEndpoint.VarDiff, clock) :
@@ -248,8 +250,11 @@ public class BitcoinPool : StratumServer
         }
     }
 
-    private void ConsiderBan(StratumConnection connection, BitcoinWorkerContext context, PoolShareBasedBanningConfig config)
+    private void ConsiderBan(StratumConnection connection, BitcoinWorkerContext context, PoolShareBasedBanningConfig? config)
     {
+        if(config == null)
+            return;
+
         var totalShares = context.Stats.ValidShares + context.Stats.InvalidShares;
 
         if(totalShares > config.CheckThreshold)
@@ -383,7 +388,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
         await connection.RespondAsync(data, request.Id);
 
         context.IsSubscribed = true;
-        context.UserAgent = requestParams.FirstOrDefault()?.Trim();
+        context.UserAgent = requestParams?.FirstOrDefault()?.Trim() ?? string.Empty;
 
         await connection.NotifyAsync(BitcoinStratumMethods.SetDifficulty, new object[] { context.Difficulty });
         await connection.NotifyAsync(BitcoinStratumMethods.MiningNotify, currentJobParams);
@@ -406,8 +411,8 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
         var minerName = split?.FirstOrDefault()?.Trim();
         var workerName = split?.Skip(1).FirstOrDefault()?.Trim() ?? string.Empty;
 
-        context.IsAuthorized = await manager.ValidateAddressAsync(minerName, ct);
-        context.Miner = minerName;
+        context.IsAuthorized = !string.IsNullOrEmpty(minerName) && await manager.ValidateAddressAsync(minerName, ct);
+        context.Miner = minerName ?? string.Empty;
         context.Worker = workerName;
 
         if(context.IsAuthorized)
@@ -473,7 +478,8 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
             else if(!context.IsSubscribed)
                 throw new StratumException(StratumError.NotSubscribed, "not subscribed");
 
-            var requestParams = request.ParamsAs<string[]>();
+            var requestParams = request.ParamsAs<string[]>() ??
+                throw new StratumException(StratumError.Other, "missing params");
 
             var share = await manager.SubmitShareAsync(connection, requestParams, ct);
             await connection.RespondAsync(true, request.Id);

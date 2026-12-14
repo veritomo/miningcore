@@ -61,6 +61,11 @@ public abstract class StratumServer
                 32,  // EPIPE
             };
         }
+
+        else
+        {
+            ignoredSocketErrors = [];
+        }
     }
 
     protected readonly ConcurrentDictionary<string, StratumConnection> connections = new();
@@ -70,10 +75,10 @@ public abstract class StratumServer
     protected readonly IServiceProvider serviceProvider;
     protected readonly MetricsPublisher metrics;
     protected readonly TimeProvider clock;
-    protected ClusterConfig clusterConfig;
-    protected PoolConfig poolConfig;
-    protected IntegratedBanManager banManager;
-    protected ILogger logger;
+    protected ClusterConfig clusterConfig = null!;
+    protected PoolConfig poolConfig = null!;
+    protected IntegratedBanManager banManager = null!;
+    protected ILogger logger = null!;
 
     protected Task RunAsync(CancellationToken ct, params StratumEndpoint[] endpoints)
     {
@@ -124,11 +129,11 @@ public abstract class StratumServer
         }
     }
 
-    private void AcceptConnection(Socket socket, StratumEndpoint port, X509Certificate2 cert, CancellationToken ct)
+    private void AcceptConnection(Socket socket, StratumEndpoint port, X509Certificate2? cert, CancellationToken ct)
     {
         Task.Run(() => Guard(() =>
         {
-            var remoteEndpoint = (IPEndPoint) socket.RemoteEndPoint;
+            var remoteEndpoint = socket.RemoteEndPoint as IPEndPoint;
 
             if(remoteEndpoint == null)
             {
@@ -139,10 +144,11 @@ public abstract class StratumServer
             if(DisconnectIfBanned(socket, remoteEndpoint))
                 return;
 
-            var connection = new StratumConnection(logger, clock, CorrelationIdGenerator.GetNextId(), clusterConfig.Logging.GPDRCompliant);
+            var gpdrCompliant = clusterConfig.Logging?.GPDRCompliant == true;
+            var connection = new StratumConnection(logger, clock, CorrelationIdGenerator.GetNextId(), gpdrCompliant);
 
             logger.LogInformation("[{ConnectionId}] Accepting connection from {RemoteAddress}:{RemotePort} ...",
-                connection.ConnectionId, remoteEndpoint.Address.CensorOrReturn(clusterConfig.Logging.GPDRCompliant), remoteEndpoint.Port);
+                connection.ConnectionId, remoteEndpoint.Address.CensorOrReturn(gpdrCompliant), remoteEndpoint.Port);
 
             RegisterConnection(connection);
             OnConnect(connection, port.IPEndPoint);
@@ -189,7 +195,7 @@ public abstract class StratumServer
 
     protected void OnConnectionError(StratumConnection connection, Exception ex)
     {
-        if(ex is AggregateException)
+        if(ex is AggregateException && ex.InnerException != null)
             ex = ex.InnerException;
 
         if(ex is IOException && ex.InnerException != null)
@@ -271,18 +277,18 @@ public abstract class StratumServer
         connection.Disconnect();
     }
 
-    private X509Certificate2 GetTlsCert(StratumEndpoint port)
+    private X509Certificate2? GetTlsCert(StratumEndpoint port)
     {
-        if(!port.PoolEndpoint.Tls)
+        if(!port.PoolEndpoint.Tls || string.IsNullOrEmpty(port.PoolEndpoint.TlsPfxFile))
             return null;
 
         if(!certs.TryGetValue(port.PoolEndpoint.TlsPfxFile, out var cert))
         {
-            cert = Guard(() => new X509Certificate2(port.PoolEndpoint.TlsPfxFile, port.PoolEndpoint.TlsPfxPassword), ex =>
+            cert = Guard(() => X509CertificateLoader.LoadPkcs12FromFile(port.PoolEndpoint.TlsPfxFile, port.PoolEndpoint.TlsPfxPassword), ex =>
             {
                 logger.LogInformation("Failed to load TLS certificate {File}: {Message}", port.PoolEndpoint.TlsPfxFile, ex.Message);
                 throw ex;
-            });
+            })!;
 
             certs[port.PoolEndpoint.TlsPfxFile] = cert;
         }

@@ -57,7 +57,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
         Block block, decimal blockReward, CancellationToken ct)
     {
         var poolConfig = pool.Config;
-        var payoutConfig = poolConfig.PaymentProcessing.PayoutSchemeConfig;
+        var payoutConfig = poolConfig.PaymentProcessing?.PayoutSchemeConfig;
 
         // PPLNS window (see https://bitcointalk.org/index.php?topic=39832)
         var window = payoutConfig?.Deserialize(MiningcoreJsonContext.Default.PplnsConfig)?.Factor ?? 2.0m;

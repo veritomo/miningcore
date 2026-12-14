@@ -13,5 +13,5 @@ public partial class AggregatedPoolStats
 
 public class GetPoolStatsResponse
 {
-    public AggregatedPoolStats[] Stats { get; set; }
+    public AggregatedPoolStats[] Stats { get; set; } = [];
 }

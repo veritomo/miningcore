@@ -130,7 +130,7 @@ public struct BigRational : IComparable, IComparable<BigRational>, IDeserializat
         return new(BigInteger.Remainder(m_numerator, Denominator), Denominator);
     }
 
-    public override bool Equals(object obj)
+    public override bool Equals(object? obj)
     {
         return obj is BigRational rational && Equals(rational);
     }
@@ -141,7 +141,7 @@ public struct BigRational : IComparable, IComparable<BigRational>, IDeserializat
     }
 
     // IComparable
-    int IComparable.CompareTo(object obj)
+    int IComparable.CompareTo(object? obj)
     {
         if(obj == null)
             return 1;
@@ -696,7 +696,7 @@ public struct BigRational : IComparable, IComparable<BigRational>, IDeserializat
 
     #region serialization
 
-    void IDeserializationCallback.OnDeserialization(object sender)
+    void IDeserializationCallback.OnDeserialization(object? sender)
     {
         try
         {
@@ -736,8 +736,8 @@ public struct BigRational : IComparable, IComparable<BigRational>, IDeserializat
         if(info == null)
             throw new ArgumentNullException(nameof(info));
 
-        m_numerator = (BigInteger) info.GetValue("Numerator", typeof(BigInteger));
-        Denominator = (BigInteger) info.GetValue("Denominator", typeof(BigInteger));
+        m_numerator = (BigInteger) (info.GetValue("Numerator", typeof(BigInteger)) ?? throw new SerializationException("Missing Numerator"));
+        Denominator = (BigInteger) (info.GetValue("Denominator", typeof(BigInteger)) ?? throw new SerializationException("Missing Denominator"));
     }
 
     #endregion serialization

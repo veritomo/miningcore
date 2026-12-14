@@ -1,4 +1,3 @@
-using CircularBuffer;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -28,7 +27,7 @@ public static class VarDiffManager
                 var timeDelta = ts - ctx.LastTs.Value;
 
                 // make sure buffer exists as this point
-                ctx.TimeBuffer ??= new CircularBuffer<double>(BufferSize);
+                ctx.TimeBuffer ??= new DoubleRingBuffer(BufferSize);
 
                 // Always calculate the time until now even there is no share submitted.
                 var timeTotal = ctx.TimeBuffer.Sum() + timeDelta;
@@ -154,8 +153,7 @@ public static class VarDiffManager
         ctx.LastUpdate = clock.GetUtcNow().UtcDateTime;
 
         // Due to change of diff, Buffer needs to be cleared
-        if(ctx.TimeBuffer != null)
-            ctx.TimeBuffer = new CircularBuffer<double>(BufferSize);
+        ctx.TimeBuffer?.Clear();
 
         return true;
     }

@@ -21,9 +21,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="CircularBuffer" />
-        <PackageReference Include="JetBrains.Annotations" />
-        <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
         <PackageReference Include="NBitcoin" />
         <PackageReference Include="Npgsql" />
     </ItemGroup>

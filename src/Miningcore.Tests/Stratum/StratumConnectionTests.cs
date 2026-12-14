@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Miningcore.JsonRpc;
 using Miningcore.Stratum;
@@ -25,14 +24,13 @@ public class StratumConnectionTests : TestBase
     private const string requestString = "{\"params\": [\"slush.miner1\", \"password\"], \"id\": 42, \"method\": \"mining.authorize\"}\\n";
     private const string ProcessRequestAsyncMethod = "ProcessRequestAsync";
 
-    private static readonly RecyclableMemoryStreamManager rmsm = ModuleInitializer.ServiceProvider.GetRequiredService<RecyclableMemoryStreamManager>();
     private static readonly TimeProvider clock = ModuleInitializer.ServiceProvider.GetRequiredService<TimeProvider>();
     private static readonly ILogger logger = NullLogger.Instance;
 
     [Fact]
     public async Task ProcessRequest_Handle_Valid_Request()
     {
-        var connection = new StratumConnection(logger, rmsm, clock, ConnectionId, false);
+        var connection = new StratumConnection(logger, clock, ConnectionId, false);
         var wrapper = new PrivateObject(connection);
 
         Task handler(StratumConnection con, JsonRpcRequest request, CancellationToken ct)
@@ -60,7 +58,7 @@ public class StratumConnectionTests : TestBase
     {
         const string invalidRequestString = "foo bar\\n";
 
-        var connection = new StratumConnection(logger, rmsm, clock, ConnectionId, false);
+        var connection = new StratumConnection(logger, clock, ConnectionId, false);
         var wrapper = new PrivateObject(connection);
         var callCount = 0;
 
@@ -81,7 +79,7 @@ public class StratumConnectionTests : TestBase
     [Fact]
     public async Task ProcessRequest_Honor_CancellationToken()
     {
-        var connection = new StratumConnection(logger, rmsm, clock, ConnectionId, false);
+        var connection = new StratumConnection(logger, clock, ConnectionId, false);
         var wrapper = new PrivateObject(connection);
         var callCount = 0;
 

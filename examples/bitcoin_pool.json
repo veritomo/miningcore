@@ -17,10 +17,10 @@
             "database": "miningcore"
         }
     },
+    "shareRecoveryFile": "recovered-shares.txt",
     "paymentProcessing": {
         "enabled": true,
-        "interval": 600,
-        "shareRecoveryFile": "recovered-shares.txt"
+        "interval": 600
     },
     "pool": {
         "address": "bc1qexamplepooladdress0000000000000000000000",

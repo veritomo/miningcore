@@ -286,10 +286,7 @@ public class Program : BackgroundService
 
     private Task RunPool(CancellationToken ct)
     {
-        var pool = serviceProvider.GetRequiredService<BitcoinPool>();
-        pool.Configure(clusterConfig.Pool, clusterConfig);
-
-        return pool.RunAsync(ct);
+        return serviceProvider.GetRequiredService<BitcoinPool>().RunAsync(ct);
     }
 
     private Task RecoverSharesAsync(string recoveryFilename)

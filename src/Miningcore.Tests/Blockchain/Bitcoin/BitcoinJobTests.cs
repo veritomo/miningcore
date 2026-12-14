@@ -111,7 +111,7 @@ public class BitcoinJobTests : TestBase
         var worker = new StratumConnection(new NullLogger(LogManager.LogFactory), serviceProvider.GetRequiredService<RecyclableMemoryStreamManager>(), clock, "1", false);
         worker.SetContext(context);
 
-        job.Init(blockTemplate, "1", pc, null, new ClusterConfig(), clock, poolAddressDestination, network, false,
+        job.Init(blockTemplate, "1", pc, null, new ClusterConfig(), clock, poolAddressDestination, network,
             coin.ShareMultiplier, coin.CoinbaseHasherValue, coin.HeaderHasherValue, coin.BlockHasherValue);
 
         return (job, worker);

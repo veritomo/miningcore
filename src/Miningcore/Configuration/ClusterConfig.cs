@@ -108,7 +108,7 @@ public abstract partial class CoinTemplate
     public IDictionary<string, object> Extra { get; set; }
 
     /// <summary>
-    /// Coin Family associciations
+    /// Coin Family associations
     /// </summary>
     [JsonIgnore]
     public static readonly Dictionary<CoinFamily, Type> Families = new()
@@ -117,75 +117,22 @@ public abstract partial class CoinTemplate
     };
 }
 
-public enum BitcoinSubfamily
-{
-    [EnumMember(Value = "none")]
-    None,
-
-    //[EnumMember(Value = "florincoin")]
-    //Florincoin,
-}
-
 public partial class BitcoinTemplate : CoinTemplate
 {
-    public class BitcoinNetworkParams
-    {
-        /// <summary>
-        /// Arbitrary extension data
-        /// </summary>
-        [JsonExtensionData]
-        public IDictionary<string, object> Extra { get; set; }
-    }
-
-    [JsonPropertyOrder(-7)]
-    [DefaultValue(BitcoinSubfamily.None)]
-    [JsonConverter(typeof(JsonStringEnumConverter<BitcoinSubfamily>))]
-    public BitcoinSubfamily Subfamily { get; set; }
-
     public JsonElement? CoinbaseHasher { get; set; }
     public JsonElement? HeaderHasher { get; set; }
     public JsonElement? BlockHasher { get; set; }
 
-    [JsonPropertyName("posBlockHasher")]
-    public JsonElement? PoSBlockHasher { get; set; }
-
     [DefaultValue(1u)]
     public uint CoinbaseTxVersion { get; set; } = 1u;
-
-    /// <summary>
-    /// Default transaction comment for coins that REQUIRE tx comments
-    /// </summary>
-    public string CoinbaseTxComment { get; set; }
-
-    public bool HasPayee { get; set; }
-
-    public bool HasMasterNodes { get; set; }
-
-    public bool HasBrokenSendMany { get; set; } = false;
-
-    public bool HasFounderFee { get; set; }
-
-    public bool HasMinerFund { get; set; }
 
     [DefaultValue(1.0d)]
     public double ShareMultiplier { get; set; } = 1.0d;
 
     public double? HashrateMultiplier { get; set; }
 
-    public bool CoinbaseIgnoreAuxFlags { get; set; }
-
-    public bool IsPseudoPoS { get; set; }
-
-    public JsonElement? BlockTemplateRpcExtraParams { get; set; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public Dictionary<string, BitcoinNetworkParams> Networks { get; set; }
-
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? CoinbaseMinConfimations { get; set; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string BlockSerializer { get; set; }
 }
 
 #endregion // Coin Definitions
@@ -551,7 +498,6 @@ public partial class PoolConfig
     public PoolShareBasedBanningConfig Banning { get; set; }
     public RewardRecipient[] RewardRecipients { get; set; }
     public string Address { get; set; }
-    public string PubKey { get; set; }  // POS coins only
     public int ClientConnectionTimeout { get; set; }
     public int JobRebroadcastTimeout { get; set; }
     public int BlockRefreshInterval { get; set; }

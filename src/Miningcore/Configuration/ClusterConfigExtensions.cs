@@ -1,7 +1,6 @@
 using System.Text.Json.Serialization;
 using Miningcore.Crypto;
 using Miningcore.Crypto.Hashing.Algorithms;
-using NBitcoin;
 
 namespace Miningcore.Configuration;
 
@@ -33,35 +32,15 @@ public partial class BitcoinTemplate
 
         blockHasherValue = new Lazy<IHashAlgorithm>(() =>
             HashAlgorithmFactory.GetHash(BlockHasher)!);
-
-        posBlockHasherValue = new Lazy<IHashAlgorithm>(() =>
-            HashAlgorithmFactory.GetHash(PoSBlockHasher)!);
     }
 
     private readonly Lazy<IHashAlgorithm> coinbaseHasherValue;
     private readonly Lazy<IHashAlgorithm> headerHasherValue;
     private readonly Lazy<IHashAlgorithm> blockHasherValue;
-    private readonly Lazy<IHashAlgorithm> posBlockHasherValue;
 
     public IHashAlgorithm CoinbaseHasherValue => coinbaseHasherValue.Value;
     public IHashAlgorithm HeaderHasherValue => headerHasherValue.Value;
     public IHashAlgorithm BlockHasherValue => blockHasherValue.Value;
-    public IHashAlgorithm PoSBlockHasherValue => posBlockHasherValue.Value;
-
-    public BitcoinNetworkParams GetNetwork(ChainName chain)
-    {
-        if(Networks == null || Networks.Count == 0)
-            return null;
-
-        if(chain == ChainName.Mainnet)
-            return Networks["main"];
-        else if(chain == ChainName.Testnet)
-            return Networks["test"];
-        else if(chain == ChainName.Regtest)
-            return Networks["regtest"];
-
-        throw new NotSupportedException("unsupported network type");
-    }
 
     #region Overrides of CoinTemplate
 

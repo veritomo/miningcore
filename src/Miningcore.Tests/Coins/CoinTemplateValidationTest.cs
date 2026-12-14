@@ -43,9 +43,6 @@ public class CoinTemplateValidationTest : TestBase
 
                 if(bt.BlockHasher != null)
                     Assert.Null(Record.Exception(() => bt.BlockHasherValue));
-
-                if(bt.PoSBlockHasher != null)
-                    Assert.Null(Record.Exception(() => bt.PoSBlockHasherValue));
             }
 
             Assert.NotEmpty(t.GetAlgorithmName());

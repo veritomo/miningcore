@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Numerics;
 using Miningcore.Blockchain.Bitcoin;
+using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Extensions;
 using Xunit;
 
@@ -84,5 +85,38 @@ public class BitcoinUtilsTests : TestBase
         Assert.True(BitcoinUtils.IsLessThanOrEqual256(targetLe, equalLe));
         Assert.True(BitcoinUtils.IsLessThanOrEqual256(smallerLe, targetLe));
         Assert.False(BitcoinUtils.IsLessThanOrEqual256(largerLe, targetLe));
+    }
+
+    [Fact]
+    public void ValidateBlockTemplate_Enforces_Hex_And_Mandatory_BIP22_Rules()
+    {
+        var valid = new BlockTemplate
+        {
+            PreviousBlockhash = "00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609",
+            Target = "0000ffff00000000000000000000000000000000000000000000000000000000",
+            Bits = "1f00ffff",
+            CurTime = 1665423220,
+            Rules = ["csv", "!segwit", "taproot"]
+        };
+        BitcoinUtils.ValidateBlockTemplate(valid);
+
+        var unsupportedMandatory = new BlockTemplate
+        {
+            PreviousBlockhash = valid.PreviousBlockhash,
+            Target = valid.Target,
+            Bits = valid.Bits,
+            CurTime = valid.CurTime,
+            Rules = ["!futurefork"]
+        };
+        Assert.Throws<InvalidOperationException>(() => BitcoinUtils.ValidateBlockTemplate(unsupportedMandatory));
+
+        var badPrevHash = new BlockTemplate
+        {
+            PreviousBlockhash = "1234",
+            Target = valid.Target,
+            Bits = valid.Bits,
+            CurTime = valid.CurTime
+        };
+        Assert.Throws<InvalidOperationException>(() => BitcoinUtils.ValidateBlockTemplate(badPrevHash));
     }
 }

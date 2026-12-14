@@ -46,8 +46,9 @@ public class BitcoinJob
 
     protected static readonly uint txInputCount = 1u;
     protected static readonly uint txInPrevOutIndex = uint.MaxValue;
-    protected static readonly uint txInSequence = 0u;
-    protected static readonly uint txLockTime = 0u;
+    protected const uint TxInSequenceBip54 = 0xfffffffeu;
+    protected const int MaxCoinbaseAuxFlagsBytes = 32;
+    protected uint txLockTime;
 
     protected virtual void BuildMerkleBranches()
     {
@@ -77,6 +78,8 @@ public class BitcoinJob
             throw new InvalidOperationException($"Coinbase scriptSig length {sigScriptLength} violates Bitcoin consensus bounds [2..100]");
 
         rewardToPoolSatoshi = BlockTemplate.CoinbaseValue;
+        // BIP54: set nLockTime = height - 1 and nSequence != 0xffffffff
+        txLockTime = BlockTemplate.Height > 0 ? BlockTemplate.Height - 1 : 0u;
 
         var writer = new ArrayBufferWriter<byte>(256);
 
@@ -94,7 +97,7 @@ public class BitcoinJob
         // build coinbase final
         writer.ResetWrittenCount();
         writer.Write(scriptSigFinalBytes);
-        BitcoinUtils.WriteUInt32LE(writer, txInSequence);
+        BitcoinUtils.WriteUInt32LE(writer, TxInSequenceBip54);
         WriteOutputs(writer);
         BitcoinUtils.WriteUInt32LE(writer, txLockTime);
 
@@ -125,11 +128,24 @@ public class BitcoinJob
     protected virtual byte[] GenerateScriptSigInitial()
     {
         var now = clock.GetUtcNow().ToUnixTimeSeconds();
-        var writer = new ArrayBufferWriter<byte>(32);
+        var writer = new ArrayBufferWriter<byte>(64);
 
+        // BIP34 block height
         BitcoinUtils.WriteScriptPushInt(writer, BlockTemplate.Height);
+
+        // Optional non-consensus coinbaseaux.flags (clamped to preserve [2..100] byte scriptSig cap)
+        var flags = BlockTemplate.CoinbaseAux?.Flags;
+        if(!string.IsNullOrWhiteSpace(flags) && flags.Length % 2 == 0 && flags.Length <= MaxCoinbaseAuxFlagsBytes * 2 && BitcoinUtils.IsHexString(flags))
+        {
+            var flagBytes = Convert.FromHexString(flags);
+            BitcoinUtils.WriteScriptPushData(writer, flagBytes);
+        }
+
+        // Timestamp + pushdata length opcode for ExtraNonce1 || ExtraNonce2 so scriptSig parses cleanly in bitcoind
         BitcoinUtils.WriteScriptPushInt(writer, now);
-        BitcoinUtils.WriteScriptPushInt(writer, 0);
+        var extranoncePushSpan = writer.GetSpan(1);
+        extranoncePushSpan[0] = (byte) extraNoncePlaceHolderLength;
+        writer.Advance(1);
 
         return writer.WrittenSpan.ToArray();
     }
@@ -312,6 +328,7 @@ public class BitcoinJob
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(jobId));
 
         txVersion = BitcoinConstants.CoinbaseTxVersion;
+        BitcoinUtils.ValidateBlockTemplate(blockTemplate);
         this.clock = clock;
         this.poolScriptPubKey = poolScriptPubKey;
         BlockTemplate = blockTemplate;
@@ -366,6 +383,13 @@ public class BitcoinJob
         };
     }
 
+    public string BuildSampleCoinbaseHex()
+    {
+        var dummyExtraNonce1 = new string('0', BitcoinExtraNonceProvider.ByteSize * 2);
+        var dummyExtraNonce2 = new string('0', (extraNoncePlaceHolderLength - BitcoinExtraNonceProvider.ByteSize) * 2);
+        return SerializeCoinbase(dummyExtraNonce1, dummyExtraNonce2).ToHexString();
+    }
+
     public object GetJobParams(bool isNew)
     {
         jobParams[^1] = isNew;
@@ -384,14 +408,15 @@ public class BitcoinJob
 
         // validate extraNonce2
         var expectedExtraNonce2HexLength = (extraNoncePlaceHolderLength - BitcoinExtraNonceProvider.ByteSize) * 2;
-        if(extraNonce2.Length != expectedExtraNonce2HexLength || !IsHexString(extraNonce2))
+        if(extraNonce2.Length != expectedExtraNonce2HexLength || !BitcoinUtils.IsHexString(extraNonce2))
             throw new StratumException(StratumError.Other, "incorrect size or format of extranonce2");
 
-        // validate nTime
+        // validate nTime against consensus mintime (or curtime if mintime unavailable) and +2h future bound
         if(nTime.Length != 8 || !uint.TryParse(nTime, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var nTimeInt))
             throw new StratumException(StratumError.Other, "incorrect size or format of ntime");
 
-        if(nTimeInt < BlockTemplate.CurTime || nTimeInt > clock.GetUtcNow().ToUnixTimeSeconds() + 7200)
+        var minTime = BlockTemplate.MinTime > 0 ? BlockTemplate.MinTime : BlockTemplate.CurTime;
+        if(nTimeInt < minTime || nTimeInt > clock.GetUtcNow().ToUnixTimeSeconds() + 7200)
             throw new StratumException(StratumError.Other, "ntime out of range");
 
         // validate nonce
@@ -416,17 +441,6 @@ public class BitcoinJob
             throw new StratumException(StratumError.DuplicateShare, "duplicate share");
 
         return ProcessShareInternal(worker, extraNonce2, nTimeInt, nonceInt, versionBitsInt);
-    }
-
-    private static bool IsHexString(string value)
-    {
-        foreach(var c in value)
-        {
-            if(!Uri.IsHexDigit(c))
-                return false;
-        }
-
-        return true;
     }
 
     #endregion // API-Surface

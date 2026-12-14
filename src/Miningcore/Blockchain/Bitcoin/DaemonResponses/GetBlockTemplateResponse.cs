@@ -58,9 +58,19 @@ public class BlockTemplate
     public string NonceRange { get; set; }
 
     /// <summary>
+    /// Minimum valid block timestamp in seconds since epoch (BIP22 / median-time-past + 1)
+    /// </summary>
+    public uint MinTime { get; set; }
+
+    /// <summary>
     /// Current timestamp in seconds since epoch (Jan 1 1970 GMT)
     /// </summary>
     public uint CurTime { get; set; }
+
+    /// <summary>
+    /// Consensus rules active or mandatory (prefixed with '!') for this template
+    /// </summary>
+    public string[]? Rules { get; set; }
 
     /// <summary>
     /// Compressed target of next block

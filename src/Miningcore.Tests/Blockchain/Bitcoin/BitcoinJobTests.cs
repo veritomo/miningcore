@@ -17,7 +17,8 @@ public class BitcoinJobTests : TestBase
     [Fact]
     public void Process_Valid_Block()
     {
-        var (job, worker) = CreateJob();
+        var (job, worker) = CreateJob(targetHex: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+        worker.Context.Difficulty = 1e-12;
 
         var submitParams = JsonSerializer.Deserialize<string[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"0000b4fe\"]", jsonSerializerOptions)!;
 
@@ -30,16 +31,45 @@ public class BitcoinJobTests : TestBase
         var (share, blockHex) = job.ProcessShare(worker, extraNonce2, nTime, nonce);
 
         Assert.NotNull(share);
-        Assert.Equal("00008b3908b6899b893d09a03a4323691b7ad419b9d9bdf8b32d8a1c48f851ac", share.BlockHash);
-        Assert.Equal("000000200936ada1864b0e40a0b523ec3d00fc1a7cee084165a1010000000000000000003673d4ae66222af8f30b20fa89e902ae212fe759495e94a87758c181f67c563074574463ffff001ffeb400000101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1d03b66a0c04745744630060000001010000000a4d696e696e67636f7265000000000140be4025000000001976a91462e907b15cbf27d5425399ebf6f0fb50ebb88f1888ac00000000", blockHex);
+        Assert.NotNull(blockHex);
         Assert.Equal(813750, share.BlockHeight);
         Assert.True(share.IsBlockCandidate);
+
+        const string expectedCoinbaseHex =
+            "01000000" +
+            "01" +
+            "0000000000000000000000000000000000000000000000000000000000000000" +
+            "ffffffff" +
+            "1d" + // scriptSig len (29 bytes)
+            "03b66a0c" + // BIP34 height 813750
+            "0474574463" + // timestamp
+            "08" + // push 8 bytes (ExtraNonce1 || ExtraNonce2)
+            "6000000101000000" + // ExtraNonce1 + ExtraNonce2
+            "0a4d696e696e67636f7265" + // "Miningcore"
+            "feffffff" + // BIP54 nSequence != 0xffffffff
+            "01" + // 1 output
+            "40be402500000000" + // 6.25 BTC
+            "1976a91462e907b15cbf27d5425399ebf6f0fb50ebb88f1888ac" + // P2PKH
+            "b56a0c00"; // BIP54 nLockTime = 813749
+
+        var blockBytes = Convert.FromHexString(blockHex!);
+        Assert.Equal((byte) 0x01, blockBytes[80]);
+        Assert.Equal(expectedCoinbaseHex, Convert.ToHexStringLower(blockBytes.AsSpan(81)));
+
+        Span<byte> expectedMerkle = stackalloc byte[32];
+        Sha256D.Digest(Convert.FromHexString(expectedCoinbaseHex), expectedMerkle);
+        Assert.Equal(Convert.ToHexStringLower(expectedMerkle), Convert.ToHexStringLower(blockBytes.AsSpan(36, 32)));
+
+        Span<byte> expectedBlockHash = stackalloc byte[32];
+        Sha256D.DigestReversed(blockBytes.AsSpan(0, 80), expectedBlockHash);
+        Assert.Equal(expectedBlockHash.ToHexString(), share.BlockHash);
     }
 
     [Fact]
     public void Process_Duplicate_Submission()
     {
         var (job, worker) = CreateJob();
+        worker.Context.Difficulty = 1e-12;
 
         var submitParams = JsonSerializer.Deserialize<string[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"0000b4fe\"]", jsonSerializerOptions)!;
 
@@ -52,7 +82,6 @@ public class BitcoinJobTests : TestBase
         var (share, _) = job.ProcessShare(worker, extraNonce2, nTime, nonce);
 
         Assert.NotNull(share);
-        Assert.True(share.IsBlockCandidate);
 
         Assert.ThrowsAny<StratumException>(() => job.ProcessShare(worker, extraNonce2, nTime, nonce));
     }
@@ -90,6 +119,38 @@ public class BitcoinJobTests : TestBase
     }
 
     [Fact]
+    public void Process_MinTime_Lower_Bound_Accepted_And_Below_MinTime_Rejected()
+    {
+        var (job, worker) = CreateJob();
+        worker.Context.Difficulty = 1e-12;
+
+        // mintime = 1665422408 (0x63445448) < curtime = 1665423220 (0x63445774)
+        var (shareAtMinTime, _) = job.ProcessShare(worker, "01000000", "63445448", "0000b4fe");
+        Assert.NotNull(shareAtMinTime);
+
+        // mintime - 1 = 1665422407 (0x63445447) must be rejected
+        Assert.ThrowsAny<StratumException>(() => job.ProcessShare(worker, "01000000", "63445447", "0000b4fe"));
+    }
+
+    [Fact]
+    public void Process_CoinbaseAuxFlags_Included_In_ScriptSig()
+    {
+        var (job, worker) = CreateJob(
+            coinbaseAuxFlags: "062f503253482f",
+            targetHex: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+        worker.Context.Difficulty = 1e-12;
+
+        var (_, blockHex) = job.ProcessShare(worker, "01000000", "63445774", "0000b4fe");
+        Assert.NotNull(blockHex);
+
+        // BIP34 height (03b66a0c) + pushed coinbaseaux flags (07062f503253482f)
+        Assert.Contains("03b66a0c07062f503253482f", blockHex!);
+
+        var sampleCoinbase = job.BuildSampleCoinbaseHex();
+        Assert.Contains("03b66a0c07062f503253482f", sampleCoinbase);
+    }
+
+    [Fact]
     public void Process_Segwit_Block_Includes_BIP141_Witness_Coinbase()
     {
         var (job, worker) = CreateJob(
@@ -113,12 +174,12 @@ public class BitcoinJobTests : TestBase
         Assert.Equal((byte) 0x00, coinbaseWitness[4]);
         Assert.Equal((byte) 0x01, coinbaseWitness[5]);
 
-        // BIP141 witness stack (1 item, 32 zero bytes) before 4-byte locktime
+        // BIP141 witness stack (1 item, 32 zero bytes) before BIP54 4-byte locktime (813749 = b56a0c00)
         var witnessStack = coinbaseWitness[^38..^4];
         Assert.Equal((byte) 0x01, witnessStack[0]);
         Assert.Equal((byte) 0x20, witnessStack[1]);
         Assert.All(witnessStack[2..].ToArray(), b => Assert.Equal((byte) 0x00, b));
-        Assert.Equal("00000000", Convert.ToHexStringLower(coinbaseWitness[^4..]));
+        Assert.Equal("b56a0c00", Convert.ToHexStringLower(coinbaseWitness[^4..]));
 
         // Header Merkle root (0 additional txns) must match SHA256d of non-witness coinbase txid
         var middleLen = coinbaseWitness.Length - 6 - 38;
@@ -164,14 +225,16 @@ public class BitcoinJobTests : TestBase
     private (BitcoinJob, StratumConnection) CreateJob(
         string? defaultWitnessCommitment = null,
         string targetHex = "0000ffff00000000000000000000000000000000000000000000000000000000",
-        string poolAddress = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa")
+        string poolAddress = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa",
+        string? coinbaseAuxFlags = null)
     {
         var job = new BitcoinJob();
         var pc = new PoolConfig();
 
         var witnessJson = defaultWitnessCommitment == null ? "null" : $"\"{defaultWitnessCommitment}\"";
+        var flagsJson = coinbaseAuxFlags == null ? "null" : $"\"{coinbaseAuxFlags}\"";
         var blockTemplate = JsonSerializer.Deserialize<Miningcore.Blockchain.Bitcoin.DaemonResponses.BlockTemplate>(
-            "{\"version\":536870912,\"previousBlockhash\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609\",\"coinbaseValue\":625000000,\"target\":\"" + targetHex + "\",\"nonceRange\":\"00000000ffffffff\",\"curTime\":1665423220,\"bits\":\"1f00ffff\",\"height\":813750,\"transactions\":[],\"coinbaseAux\":{\"flags\":null},\"default_witness_commitment\":" + witnessJson + ",\"capabilities\":[\"proposal\"],\"rules\":[\"csv\",\"segwit\"],\"vbavailable\":{},\"vbrequired\":0,\"longpollid\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609814670\",\"mintime\":1665422408,\"mutable\":[\"time\",\"transactions\",\"prevblock\"],\"sigoplimit\":80000,\"sizelimit\":4000000}",
+            "{\"version\":536870912,\"previousBlockhash\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609\",\"coinbaseValue\":625000000,\"target\":\"" + targetHex + "\",\"nonceRange\":\"00000000ffffffff\",\"curTime\":1665423220,\"bits\":\"1f00ffff\",\"height\":813750,\"transactions\":[],\"coinbaseAux\":{\"flags\":" + flagsJson + "},\"default_witness_commitment\":" + witnessJson + ",\"capabilities\":[\"proposal\"],\"rules\":[\"csv\",\"!segwit\"],\"vbavailable\":{},\"vbrequired\":0,\"longpollid\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609814670\",\"mintime\":1665422408,\"mutable\":[\"time\",\"transactions\",\"prevblock\"],\"sigoplimit\":80000,\"sizelimit\":4000000}",
             jsonSerializerOptions);
         var clock = MockMasterClock.FromTicks(638010200200475015);
         var poolScriptPubKey = BitcoinUtils.AddressToScriptPubKey(poolAddress, BitcoinNetwork.Main);

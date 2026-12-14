@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.Contracts;
@@ -11,9 +12,7 @@ using Miningcore.Notifications;
 using Miningcore.Rpc;
 using Miningcore.Serialization;
 using Miningcore.Stratum;
-using Miningcore.Util;
 using NBitcoin;
-using NLog;
 using Contract = Miningcore.Contracts.Contract;
 using static Miningcore.Util.ActionUtils;
 
@@ -25,22 +24,26 @@ public class BitcoinJobManager
         JsonSerializerOptions serializerOptions,
         TimeProvider clock,
         MetricsPublisher metrics,
+        ILoggerFactory loggerFactory,
         BitcoinExtraNonceProvider extraNonceProvider)
     {
         Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(metrics);
+        Contract.RequiresNonNull(loggerFactory);
         Contract.RequiresNonNull(extraNonceProvider);
 
         this.serializerOptions = serializerOptions;
         this.clock = clock;
         this.metrics = metrics;
+        this.loggerFactory = loggerFactory;
         this.extraNonceProvider = extraNonceProvider;
     }
 
     private readonly JsonSerializerOptions serializerOptions;
     private readonly TimeProvider clock;
     private readonly MetricsPublisher metrics;
+    private readonly ILoggerFactory loggerFactory;
     private readonly BitcoinExtraNonceProvider extraNonceProvider;
     private readonly List<BitcoinJob> validJobs = new();
     private readonly object jobLock = new();
@@ -120,10 +123,10 @@ public class BitcoinJobManager
                 await GetBlockTemplateAsync(ct) :
                 GetBlockTemplateFromJson(json);
 
-            // may happen if daemon is currently not connected to peers
             if(response.Error != null)
             {
-                logger.Warn(() => $"Unable to update job. Daemon responded with: {response.Error.Message} Code {response.Error.Code}");
+                logger.LogWarning("Unable to update job. Daemon responded with: {Message} Code {Code}",
+                    response.Error.Message, response.Error.Code);
                 return (false, forceUpdate);
             }
 
@@ -146,7 +149,6 @@ public class BitcoinJobManager
                 {
                     validJobs.Insert(0, job);
 
-                    // trim active jobs
                     while(validJobs.Count > maxActiveJobs)
                         validJobs.RemoveAt(validJobs.Count - 1);
                 }
@@ -154,11 +156,10 @@ public class BitcoinJobManager
                 if(isNew)
                 {
                     if(via != null)
-                        logger.Info(() => $"Detected new block {blockTemplate.Height} [{via}]");
+                        logger.LogInformation("Detected new block {Height} [{Via}]", blockTemplate.Height, via);
                     else
-                        logger.Info(() => $"Detected new block {blockTemplate.Height}");
+                        logger.LogInformation("Detected new block {Height}", blockTemplate.Height);
 
-                    // update stats
                     BlockchainStats.LastNetworkBlockTime = clock.GetUtcNow().UtcDateTime;
                     BlockchainStats.BlockHeight = blockTemplate.Height;
                     BlockchainStats.NetworkDifficulty = job.Difficulty;
@@ -169,9 +170,9 @@ public class BitcoinJobManager
                 else
                 {
                     if(via != null)
-                        logger.Debug(() => $"Template update {blockTemplate?.Height} [{via}]");
+                        logger.LogDebug("Template update {Height} [{Via}]", blockTemplate?.Height, via);
                     else
-                        logger.Debug(() => $"Template update {blockTemplate?.Height}");
+                        logger.LogDebug("Template update {Height}", blockTemplate?.Height);
                 }
 
                 currentJob = job;
@@ -187,7 +188,7 @@ public class BitcoinJobManager
 
         catch(Exception ex)
         {
-            logger.Error(ex, () => $"Error during {nameof(UpdateJob)}");
+            logger.LogError(ex, "Error during {Method}", nameof(UpdateJob));
         }
 
         return (false, forceUpdate);
@@ -325,7 +326,7 @@ public class BitcoinJobManager
             while(await timer.WaitForNextTickAsync(ct))
             {
                 await Guard(() => UpdateNetworkStatsAsync(ct),
-                    ex => logger.Error(ex));
+                    ex => logger.LogError(ex, "Error refreshing network stats"));
             }
         }
         catch(OperationCanceledException)
@@ -344,14 +345,13 @@ public class BitcoinJobManager
 
             if(blockCount.HasValue)
             {
-                // get list of peers and their highest block height to compare to ours
                 var peerInfo = await rpc.ExecuteAsync<PeerInfo[]>(logger, BitcoinCommands.GetPeerInfo, ct);
                 var peers = peerInfo.Response;
 
                 var totalBlocks = Math.Max(info.Response.Headers, peers.Any() ? peers.Max(y => y.StartingHeight) : 0);
 
                 var percent = totalBlocks > 0 ? (double) blockCount / totalBlocks * 100 : 0;
-                logger.Info(() => $"Daemon has downloaded {percent:0.00}% of blockchain from {peers.Length} peers");
+                logger.LogInformation("Daemon has downloaded {Percent:0.00}% of blockchain from {PeerCount} peers", percent, peers.Length);
             }
         }
     }
@@ -370,7 +370,7 @@ public class BitcoinJobManager
                 var errors = results.Where(x => x.Error != null).ToArray();
 
                 if(errors.Any())
-                    logger.Warn(() => $"Error(s) refreshing network stats: {string.Join(", ", errors.Select(y => y.Error.Message))}");
+                    logger.LogWarning("Error(s) refreshing network stats: {Errors}", string.Join(", ", errors.Select(y => y.Error.Message)));
             }
 
             var miningInfoResponse = results[0].Response!.Value.Deserialize<MiningInfo>(serializerOptions)!;
@@ -382,7 +382,7 @@ public class BitcoinJobManager
 
         catch(Exception e)
         {
-            logger.Error(e);
+            logger.LogError(e, "Failed to update network stats");
         }
     }
 
@@ -400,7 +400,6 @@ public class BitcoinJobManager
 
         var results = await rpc.ExecuteBatchAsync(logger, ct, batch);
 
-        // did submission succeed?
         var submitResult = results[0];
         var submitError = submitResult.Error?.Message ??
             submitResult.Error?.Code.ToString(CultureInfo.InvariantCulture) ??
@@ -408,18 +407,18 @@ public class BitcoinJobManager
 
         if(!string.IsNullOrEmpty(submitError))
         {
-            logger.Warn(() => $"Block {share.BlockHeight} submission failed with: {submitError}");
+            logger.LogWarning("Block {BlockHeight} submission failed with: {Error}", share.BlockHeight, submitError);
             return new SubmitResult(false, null);
         }
 
-        // was it accepted?
         var acceptResult = results[1];
         var block = acceptResult.Response?.Deserialize<DaemonResponses.Block>(serializerOptions);
         var accepted = acceptResult.Error == null && block?.Hash == share.BlockHash;
 
         if(!accepted)
         {
-            logger.Warn(() => $"Block {share.BlockHeight} submission failed for pool {poolConfig.Id} because block was not found after submission");
+            logger.LogWarning("Block {BlockHeight} submission failed for pool {PoolId} because block was not found after submission",
+                share.BlockHeight, poolConfig.Id);
         }
 
         return new SubmitResult(accepted, block?.Transactions.FirstOrDefault());
@@ -431,16 +430,16 @@ public class BitcoinJobManager
 
         while(!await AreDaemonsHealthyAsync(ct))
         {
-            logger.Info(() => "Waiting for daemons to come online ...");
+            logger.LogInformation("Waiting for daemons to come online ...");
 
             await timer.WaitForNextTickAsync(ct);
         }
 
-        logger.Info(() => "All daemons online");
+        logger.LogInformation("All daemons online");
 
         while(!await AreDaemonsConnectedAsync(ct))
         {
-            logger.Info(() => "Waiting for daemon to connect to peers ...");
+            logger.LogInformation("Waiting for daemon to connect to peers ...");
 
             await timer.WaitForNextTickAsync(ct);
         }
@@ -475,13 +474,13 @@ public class BitcoinJobManager
 
             if(isSynched)
             {
-                logger.Info(() => "All daemons synched with blockchain");
+                logger.LogInformation("All daemons synched with blockchain");
                 break;
             }
 
             if(!syncPendingNotificationShown)
             {
-                logger.Info(() => "Daemon is still syncing with network. Manager will be started once synced.");
+                logger.LogInformation("Daemon is still syncing with network. Manager will be started once synced.");
                 syncPendingNotificationShown = true;
             }
 
@@ -503,7 +502,6 @@ public class BitcoinJobManager
 
         if(responses.Any(x => x.Error != null))
         {
-            // filter out optional RPCs
             var errors = responses
                 .Where((x, i) => x.Error != null &&
                     requests[i].Method != BitcoinCommands.SubmitBlock &&
@@ -514,37 +512,29 @@ public class BitcoinJobManager
                 throw new PoolStartupException($"Init RPC failed: {string.Join(", ", errors.Select(y => y.Error.Message))}", poolConfig.Id);
         }
 
-        // extract results
         var validateAddressResponse = responses[0].Error == null ? responses[0].Response?.Deserialize<ValidateAddressResponse>(serializerOptions) : null;
         var submitBlockResponse = responses[1];
         var blockchainInfoResponse = responses[2].Response?.Deserialize<BlockchainInfo>(serializerOptions);
         var addressInfoResponse = responses[3].Error == null ? responses[3].Response?.Deserialize<AddressInfo>(serializerOptions) : null;
 
-        // chain detection
         network = Network.GetNetwork(blockchainInfoResponse!.Chain.ToLower());
 
-        // ensure pool owns wallet
         if(validateAddressResponse is not { IsValid: true })
             throw new PoolStartupException($"Daemon reports pool-address '{poolConfig.Address}' as invalid", poolConfig.Id);
 
-        // Create pool address script from response
         if(poolConfig.AddressType != BitcoinAddressType.Legacy)
-            logger.Info(() => $"Interpreting pool address {poolConfig.Address} as type {poolConfig.AddressType}");
+            logger.LogInformation("Interpreting pool address {Address} as type {AddressType}", poolConfig.Address, poolConfig.AddressType);
 
         poolAddressDestination = AddressToDestination(poolConfig.Address, poolConfig.AddressType);
 
-        // Payment-processing setup
         if(clusterConfig.PaymentProcessing?.Enabled == true && poolConfig.PaymentProcessing?.Enabled == true)
         {
-            // ensure pool owns wallet
             if(validateAddressResponse is { IsMine: false } && addressInfoResponse is { IsMine: false })
-                logger.Warn(() => $"Daemon does not own pool-address '{poolConfig.Address}'");
+                logger.LogWarning("Daemon does not own pool-address '{Address}'", poolConfig.Address);
         }
 
-        // update stats
         BlockchainStats.NetworkType = network.Name;
 
-        // block submission RPC method
         if(submitBlockResponse.Error?.Message?.ToLower() == "method not found")
             hasSubmitBlockMethod = false;
         else if(submitBlockResponse.Error?.Code == -1)
@@ -583,7 +573,7 @@ public class BitcoinJobManager
         Contract.RequiresNonNull(pc);
         Contract.RequiresNonNull(cc);
 
-        logger = LogUtil.GetPoolScopedLogger(typeof(BitcoinJobManager), pc);
+        logger = loggerFactory.CreateLogger(pc.Id);
         poolConfig = pc;
         clusterConfig = cc;
 
@@ -597,13 +587,13 @@ public class BitcoinJobManager
     {
         Contract.RequiresNonNull(poolConfig);
 
-        logger.Info(() => "Starting Job Manager ...");
+        logger.LogInformation("Starting Job Manager ...");
 
         await StartDaemonAsync(ct);
         await EnsureDaemonsSynchedAsync(ct);
         await PostStartInitAsync(ct);
 
-        logger.Info(() => "Job Manager Online");
+        logger.LogInformation("Job Manager Online");
     }
 
     public object[] GetSubscriberData(StratumConnection worker)
@@ -612,10 +602,8 @@ public class BitcoinJobManager
 
         var context = worker.Context;
 
-        // assign unique ExtraNonce1 to worker (miner)
         context.ExtraNonce1 = extraNonceProvider.Next();
 
-        // setup response data
         return new object[]
         {
             context.ExtraNonce1,
@@ -633,7 +621,6 @@ public class BitcoinJobManager
 
         var context = worker.Context;
 
-        // extract params
         var workerValue = (submitParams[0] as string)?.Trim();
         var jobId = submitParams[1] as string;
         var extraNonce2 = submitParams[2] as string;
@@ -654,10 +641,8 @@ public class BitcoinJobManager
         if(job == null)
             throw new StratumException(StratumError.JobNotFound, "job not found");
 
-        // validate & process
         var (share, blockHex) = job.ProcessShare(worker, extraNonce2, nTime, nonce, versionBits);
 
-        // enrich share with common data
         share.PoolId = poolConfig.Id;
         share.IpAddress = worker.RemoteEndpoint.Address.ToString();
         share.Miner = context.Miner;
@@ -666,30 +651,26 @@ public class BitcoinJobManager
         share.Source = clusterConfig.ClusterName;
         share.Created = clock.GetUtcNow().UtcDateTime;
 
-        // if block candidate, submit & check if accepted by network
         if(share.IsBlockCandidate)
         {
-            logger.Info(() => $"Submitting block {share.BlockHeight} [{share.BlockHash}]");
+            logger.LogInformation("Submitting block {BlockHeight} [{BlockHash}]", share.BlockHeight, share.BlockHash);
 
             var acceptResponse = await SubmitBlockAsync(share, blockHex, ct);
 
-            // is it still a block candidate?
             share.IsBlockCandidate = acceptResponse.Accepted;
 
             if(share.IsBlockCandidate)
             {
-                logger.Info(() => $"Daemon accepted block {share.BlockHeight} [{share.BlockHash}] submitted by {context.Miner}");
+                logger.LogInformation("Daemon accepted block {BlockHeight} [{BlockHash}] submitted by {Miner}",
+                    share.BlockHeight, share.BlockHash, context.Miner);
 
                 OnBlockFound();
 
-                // persist the coinbase transaction-hash to allow the payment processor
-                // to verify later on that the pool has received the reward for the block
                 share.TransactionConfirmationData = acceptResponse.CoinbaseTx;
             }
 
             else
             {
-                // clear fields that no longer apply
                 share.TransactionConfirmationData = null;
             }
         }

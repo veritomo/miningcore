@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Miningcore.Configuration;
 using Miningcore.Contracts;
 using Miningcore.Extensions;
@@ -10,7 +11,6 @@ using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Repositories;
 using Miningcore.Util;
-using NLog;
 using Share = Miningcore.Blockchain.Share;
 
 namespace Miningcore.Mining;
@@ -26,18 +26,21 @@ public class ShareRecorder : BackgroundService
         IShareRepository shareRepo,
         IBlockRepository blockRepo,
         ClusterConfig clusterConfig,
-        TimeProvider clock)
+        TimeProvider clock,
+        ILogger<ShareRecorder> logger)
     {
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(blockRepo);
         Contract.RequiresNonNull(jsonSerializerOptions);
         Contract.RequiresNonNull(clock);
+        Contract.RequiresNonNull(logger);
 
         this.cf = cf;
         this.jsonSerializerOptions = jsonSerializerOptions;
         this.clusterConfig = clusterConfig;
         this.clock = clock;
+        this.logger = logger;
 
         this.shareRepo = shareRepo;
         this.blockRepo = blockRepo;
@@ -53,7 +56,7 @@ public class ShareRecorder : BackgroundService
             : "recovered-shares.txt";
     }
 
-    private static readonly ILogger logger = LogManager.GetCurrentClassLogger();
+    private readonly ILogger<ShareRecorder> logger;
     private readonly IShareRepository shareRepo;
     private readonly IBlockRepository blockRepo;
     private readonly IConnectionFactory cf;
@@ -109,12 +112,12 @@ public class ShareRecorder : BackgroundService
                 consecutiveFailures = 0;
             }
 
-            logger.Warn(() => $"Fallback due to {ex.Source}: {ex.GetType().Name} ({ex.Message})");
+            logger.LogWarning(ex, "Fallback due to {Source}: {ExceptionType} ({Message})", ex.Source, ex.GetType().Name, ex.Message);
             await WriteSharesToRecoveryFileAsync(shares);
         }
         catch(Exception ex)
         {
-            logger.Error(ex);
+            logger.LogError(ex, "Unexpected error persisting shares");
         }
     }
 
@@ -137,9 +140,10 @@ public class ShareRecorder : BackgroundService
         });
     }
 
-    private static void OnPolicyRetry(Exception ex, TimeSpan timeSpan, int retry)
+    private void OnPolicyRetry(Exception ex, TimeSpan timeSpan, int retry)
     {
-        logger.Warn(() => $"Retry {retry} in {timeSpan} due to {ex.Source}: {ex.GetType().Name} ({ex.Message})");
+        logger.LogWarning(ex, "Retry {Retry} in {Delay} due to {Source}: {ExceptionType} ({Message})",
+            retry, timeSpan, ex.Source, ex.GetType().Name, ex.Message);
     }
 
     private async Task WriteSharesToRecoveryFileAsync(IList<Share> shares)
@@ -162,7 +166,7 @@ public class ShareRecorder : BackgroundService
         {
             if(!hasLoggedPolicyFallbackFailure)
             {
-                logger.Fatal(ex, "Fatal error during policy fallback execution. Share(s) will be lost!");
+                logger.LogCritical(ex, "Fatal error during policy fallback execution. Share(s) will be lost!");
                 hasLoggedPolicyFallbackFailure = true;
             }
         }
@@ -177,7 +181,7 @@ public class ShareRecorder : BackgroundService
 
     public async Task RecoverSharesAsync(string filename)
     {
-        logger.Info(() => $"Recovering shares using {filename} ...");
+        logger.LogInformation("Recovering shares using {Filename} ...", filename);
 
         try
         {
@@ -210,7 +214,7 @@ public class ShareRecorder : BackgroundService
                 }
                 catch(JsonException ex)
                 {
-                    logger.Error(ex, () => $"Unable to parse share record: {line}");
+                    logger.LogError(ex, "Unable to parse share record: {Line}", line);
                     failCount++;
                 }
 
@@ -226,7 +230,7 @@ public class ShareRecorder : BackgroundService
                 }
                 catch(Exception ex)
                 {
-                    logger.Error(ex, () => "Unable to import shares");
+                    logger.LogError(ex, "Unable to import shares");
                     failCount++;
                 }
 
@@ -234,7 +238,7 @@ public class ShareRecorder : BackgroundService
 
                 if(now - lastProgressUpdate > TimeSpan.FromSeconds(10))
                 {
-                    logger.Info($"{successCount} shares imported");
+                    logger.LogInformation("{SuccessCount} shares imported", successCount);
                     lastProgressUpdate = now;
                 }
             }
@@ -250,24 +254,24 @@ public class ShareRecorder : BackgroundService
             }
             catch(Exception ex)
             {
-                logger.Error(ex, () => "Unable to import shares");
+                logger.LogError(ex, "Unable to import shares");
                 failCount++;
             }
 
             if(failCount == 0)
-                logger.Info(() => $"Successfully imported {successCount} shares");
+                logger.LogInformation("Successfully imported {SuccessCount} shares", successCount);
             else
-                logger.Warn(() => $"Successfully imported {successCount} shares with {failCount} failures");
+                logger.LogWarning("Successfully imported {SuccessCount} shares with {FailCount} failures", successCount, failCount);
         }
         catch(FileNotFoundException)
         {
-            logger.Error(() => $"Recovery file {filename} was not found");
+            logger.LogError("Recovery file {Filename} was not found", filename);
         }
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        logger.Info(() => "Online");
+        logger.LogInformation("Online");
 
         var batch = new List<Share>(BatchSize);
 
@@ -313,7 +317,7 @@ public class ShareRecorder : BackgroundService
         }
         catch(Exception ex)
         {
-            logger.Fatal(() => $"Terminated due to error {ex}");
+            logger.LogCritical(ex, "Terminated due to error");
             throw;
         }
         finally
@@ -324,7 +328,7 @@ public class ShareRecorder : BackgroundService
             if(batch.Count > 0)
                 await PersistSharesAsync(batch);
 
-            logger.Info(() => "Offline");
+            logger.LogInformation("Offline");
         }
     }
 }

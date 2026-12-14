@@ -20,10 +20,6 @@ public partial class ClusterLoggingConfig
     public string Level { get; set; }
     public bool EnableConsoleLog { get; set; }
     public bool EnableConsoleColors { get; set; }
-    public string LogFile { get; set; }
-    public string ApiLogFile { get; set; }
-    public bool PerPoolLogFile { get; set; }
-    public string LogBaseDirectory { get; set; }
     public bool GPDRCompliant { get; set; }
 }
 

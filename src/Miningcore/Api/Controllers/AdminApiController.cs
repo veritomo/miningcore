@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -9,7 +10,6 @@ using Miningcore.Mining;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Repositories;
 using Miningcore.Util;
-using NLog;
 
 namespace Miningcore.Api.Controllers;
 
@@ -24,13 +24,15 @@ public class AdminApiController : ApiControllerBase
         IMinerRepository minerRepo,
         ConcurrentDictionary<string, BitcoinPool> pools,
         IPaymentRepository paymentsRepo,
-        IBalanceRepository balanceRepo) : base(clusterConfig, cf)
+        IBalanceRepository balanceRepo,
+        ILogger<AdminApiController> logger) : base(clusterConfig, cf)
     {
         this.gcStats = gcStats;
         this.minerRepo = minerRepo;
         this.pools = pools;
         this.paymentsRepo = paymentsRepo;
         this.balanceRepo = balanceRepo;
+        this.logger = logger;
     }
 
     private readonly IPaymentRepository paymentsRepo;
@@ -39,8 +41,7 @@ public class AdminApiController : ApiControllerBase
     private readonly ConcurrentDictionary<string, BitcoinPool> pools;
 
     private readonly Responses.AdminGcStats gcStats;
-
-    private static readonly ILogger logger = LogManager.GetCurrentClassLogger();
+    private readonly ILogger<AdminApiController> logger;
 
     #region Actions
 
@@ -113,7 +114,7 @@ public class AdminApiController : ApiControllerBase
             return await minerRepo.GetSettingsAsync(con, tx, mapped.PoolId, mapped.Address);
         });
 
-        logger.Info(()=> $"Updated settings for pool {pool.Id}, miner {address}");
+        logger.LogInformation("Updated settings for pool {PoolId}, miner {Address}", pool.Id, address);
 
         return ModelMapper.ToApiMinerSettings(result);
     }

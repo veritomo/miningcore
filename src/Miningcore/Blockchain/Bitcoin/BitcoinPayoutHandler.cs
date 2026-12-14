@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -11,7 +12,6 @@ using Miningcore.Persistence.Repositories;
 using Miningcore.Rpc;
 using Miningcore.Serialization;
 using Miningcore.Util;
-using NLog;
 using Block = Miningcore.Persistence.Model.Block;
 using Contract = Miningcore.Contracts.Contract;
 
@@ -27,7 +27,8 @@ public class BitcoinPayoutHandler
         IBalanceRepository balanceRepo,
         IPaymentRepository paymentRepo,
         TimeProvider clock,
-        MetricsPublisher metrics)
+        MetricsPublisher metrics,
+        ILoggerFactory loggerFactory)
     {
         Contract.RequiresNonNull(jsonSerializerOptions);
         Contract.RequiresNonNull(cf);
@@ -37,6 +38,7 @@ public class BitcoinPayoutHandler
         Contract.RequiresNonNull(paymentRepo);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(metrics);
+        Contract.RequiresNonNull(loggerFactory);
 
         this.jsonSerializerOptions = jsonSerializerOptions;
         this.cf = cf;
@@ -46,6 +48,7 @@ public class BitcoinPayoutHandler
         this.paymentRepo = paymentRepo;
         this.clock = clock;
         this.metrics = metrics;
+        this.loggerFactory = loggerFactory;
     }
 
     private readonly JsonSerializerOptions jsonSerializerOptions;
@@ -56,6 +59,7 @@ public class BitcoinPayoutHandler
     private readonly IShareRepository shareRepo;
     private readonly TimeProvider clock;
     private readonly MetricsPublisher metrics;
+    private readonly ILoggerFactory loggerFactory;
     private RpcClient rpcClient;
     private ClusterConfig clusterConfig;
     private PoolConfig poolConfig;
@@ -66,7 +70,7 @@ public class BitcoinPayoutHandler
 
     private void OnRetry(Exception ex, TimeSpan timeSpan, int retry)
     {
-        logger.Warn(() => $"[{LogCategory}] Retry {retry} in {timeSpan} due to: {ex}");
+        logger.LogWarning(ex, "[{Category}] Retry {Retry} in {Delay}", LogCategory, retry, timeSpan);
     }
 
     private async Task PersistPaymentsAsync(Balance[] balances, string transactionConfirmation)
@@ -96,7 +100,7 @@ public class BitcoinPayoutHandler
                             await paymentRepo.InsertAsync(con, tx, payment);
                         }
 
-                        logger.Info(() => $"[{LogCategory}] Resetting balance of {balance.Address}");
+                        logger.LogInformation("[{Category}] Resetting balance of {Address}", LogCategory, balance.Address);
                         await balanceRepo.AddAmountAsync(con, tx, poolConfig.Id, balance.Address, -balance.Amount, "Balance reset after payment");
                     }
                 }),
@@ -108,8 +112,8 @@ public class BitcoinPayoutHandler
 
         catch(Exception ex)
         {
-            logger.Error(ex, () => $"[{LogCategory}] Failed to persist the following payments: " +
-                $"{JsonSerializer.Serialize(balances.Where(x => x.Amount > 0).ToDictionary(x => x.Address, x => x.Amount), MiningcoreJson.Options)}");
+            logger.LogError(ex, "[{Category}] Failed to persist payments: {Payments}", LogCategory,
+                JsonSerializer.Serialize(balances.Where(x => x.Amount > 0).ToDictionary(x => x.Address, x => x.Amount), MiningcoreJson.Options));
             throw;
         }
     }
@@ -121,7 +125,7 @@ public class BitcoinPayoutHandler
         poolConfig = pc;
         clusterConfig = cc;
 
-        logger = LogUtil.GetPoolScopedLogger(typeof(BitcoinPayoutHandler), pc);
+        logger = loggerFactory.CreateLogger(pc.Id);
 
         rpcClient = new RpcClient(pc.Daemons.First(), jsonSerializerOptions, metrics, pc.Id);
 
@@ -165,11 +169,13 @@ public class BitcoinPayoutHandler
                         block.Reward = 0;
                         result.Add(block);
 
-                        logger.Info(() => $"[{LogCategory}] Block {block.BlockHeight} classified as orphaned due to daemon error {cmdResult.Error.Code}");
+                        logger.LogInformation("[{Category}] Block {Height} classified as orphaned due to daemon error {ErrorCode}",
+                            LogCategory, block.BlockHeight, cmdResult.Error.Code);
                     }
 
                     else
-                        logger.Warn(() => $"[{LogCategory}] Daemon reports error '{cmdResult.Error.Message}' (Code {cmdResult.Error.Code}) for transaction {page[j].TransactionConfirmationData}");
+                        logger.LogWarning("[{Category}] Daemon reports error '{Message}' (Code {Code}) for transaction {TxData}",
+                            LogCategory, cmdResult.Error.Message, cmdResult.Error.Code, page[j].TransactionConfirmationData);
                 }
 
                 else if(transactionInfo?.Details == null || transactionInfo.Details.Length == 0)
@@ -178,7 +184,8 @@ public class BitcoinPayoutHandler
                     block.Reward = 0;
                     result.Add(block);
 
-                    logger.Info(() => $"[{LogCategory}] Block {block.BlockHeight} classified as orphaned due to missing tx details");
+                    logger.LogInformation("[{Category}] Block {Height} classified as orphaned due to missing tx details",
+                        LogCategory, block.BlockHeight);
                 }
 
                 else
@@ -197,11 +204,13 @@ public class BitcoinPayoutHandler
                             block.Reward = transactionInfo.Amount;
                             result.Add(block);
 
-                            logger.Info(() => $"[{LogCategory}] Unlocked block {block.BlockHeight} worth {FormatAmount(block.Reward)}");
+                            logger.LogInformation("[{Category}] Unlocked block {Height} worth {Reward}",
+                                LogCategory, block.BlockHeight, FormatAmount(block.Reward));
                             break;
 
                         default:
-                            logger.Info(() => $"[{LogCategory}] Block {block.BlockHeight} classified as orphaned. Category: {transactionInfo.Details[0].Category}");
+                            logger.LogInformation("[{Category}] Block {Height} classified as orphaned. Category: {TxCategory}",
+                                LogCategory, block.BlockHeight, transactionInfo.Details[0].Category);
 
                             block.Status = BlockStatus.Orphaned;
                             block.Reward = 0;
@@ -228,7 +237,7 @@ public class BitcoinPayoutHandler
 
             if(address != poolConfig.Address)
             {
-                logger.Info(() => $"Crediting {address} with {FormatAmount(amount)}");
+                logger.LogInformation("Crediting {Address} with {Amount}", address, FormatAmount(amount));
                 await balanceRepo.AddAmountAsync(con, tx, poolConfig.Id, address, amount, $"Reward for block {block.BlockHeight}");
             }
         }
@@ -247,7 +256,8 @@ public class BitcoinPayoutHandler
         if(amounts.Count == 0)
             return;
 
-        logger.Info(() => $"[{LogCategory}] Paying {FormatAmount(balances.Sum(x => x.Amount))} to {balances.Length} addresses");
+        logger.LogInformation("[{Category}] Paying {Amount} to {RecipientCount} addresses",
+            LogCategory, FormatAmount(balances.Sum(x => x.Amount)), balances.Length);
 
         object[] args;
 
@@ -287,16 +297,16 @@ public class BitcoinPayoutHandler
         {
             if(didUnlockWallet)
             {
-                logger.Info(() => $"[{LogCategory}] Locking wallet");
+                logger.LogInformation("[{Category}] Locking wallet", LogCategory);
                 await rpcClient.ExecuteAsync<JsonElement?>(logger, BitcoinCommands.WalletLock, ct);
             }
 
             var txId = result.Response;
 
             if(string.IsNullOrEmpty(txId))
-                logger.Error(() => $"[{LogCategory}] {BitcoinCommands.SendMany} did not return a transaction id!");
+                logger.LogError("[{Category}] {Method} did not return a transaction id!", LogCategory, BitcoinCommands.SendMany);
             else
-                logger.Info(() => $"[{LogCategory}] Payment transaction id: {txId}");
+                logger.LogInformation("[{Category}] Payment transaction id: {TxId}", LogCategory, txId);
 
             await PersistPaymentsAsync(balances, txId);
         }
@@ -307,7 +317,7 @@ public class BitcoinPayoutHandler
                 var walletPassword = poolConfig.PaymentProcessing?.WalletPassword;
                 if(!string.IsNullOrEmpty(walletPassword))
                 {
-                    logger.Info(() => $"[{LogCategory}] Unlocking wallet");
+                    logger.LogInformation("[{Category}] Unlocking wallet", LogCategory);
 
                     var unlockResult = await rpcClient.ExecuteAsync<JsonElement?>(logger, BitcoinCommands.WalletPassphrase, ct, new[]
                     {
@@ -321,16 +331,18 @@ public class BitcoinPayoutHandler
                         goto tryTransfer;
                     }
 
-                    logger.Error(() => $"[{LogCategory}] {BitcoinCommands.WalletPassphrase} returned error: {result.Error.Message} code {result.Error.Code}");
+                    logger.LogError("[{Category}] {Method} returned error: {Message} code {Code}",
+                        LogCategory, BitcoinCommands.WalletPassphrase, result.Error.Message, result.Error.Code);
                 }
                 else
                 {
-                    logger.Error(() => $"[{LogCategory}] Wallet is locked but walletPassword was not configured. Unable to send funds.");
+                    logger.LogError("[{Category}] Wallet is locked but walletPassword was not configured. Unable to send funds.", LogCategory);
                 }
             }
             else
             {
-                logger.Error(() => $"[{LogCategory}] {BitcoinCommands.SendMany} returned error: {result.Error.Message} code {result.Error.Code}");
+                logger.LogError("[{Category}] {Method} returned error: {Message} code {Code}",
+                    LogCategory, BitcoinCommands.SendMany, result.Error.Message, result.Error.Code);
             }
         }
     }

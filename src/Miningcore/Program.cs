@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Console;
 using Microsoft.IO;
 using Miningcore.Api.Controllers;
 using Miningcore.Api.Middlewares;
@@ -22,16 +23,7 @@ using Miningcore.Extensions;
 using Miningcore.Mining;
 using Miningcore.Serialization;
 using Miningcore.Util;
-using NLog;
-using NLog.Conditions;
-using NLog.Config;
-using NLog.Extensions.Hosting;
-using NLog.Extensions.Logging;
-using NLog.Layouts;
-using NLog.Targets;
 using Prometheus;
-using ILogger = NLog.ILogger;
-using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 using static Miningcore.Util.ActionUtils;
 
 // ReSharper disable AssignNullToNotNullAttribute
@@ -85,32 +77,18 @@ public class Program : BackgroundService
 
             ValidateConfig();
 
-            ConfigureLogging();
-            LogRuntimeInfo();
-            ValidateRuntimeEnvironment();
-
             var postgresConnectionString = BuildPostgresConnectionString();
 
             var hostBuilder = new HostBuilder();
 
             hostBuilder
-                .UseNLog()
-                .ConfigureLogging(logging =>
-                {
-                    logging.ClearProviders();
-                    logging.AddNLog();
-                    logging.SetMinimumLevel(LogLevel.Trace);
-                })
+                .ConfigureLogging(ConfigureLogging)
                 .ConfigureServices((_, services) =>
                 {
                     services.AddHttpClient();
                     services.AddMemoryCache();
 
                     services.AddMiningcoreServices(clusterConfig, pools, gcStats, postgresConnectionString);
-
-                    if(clusterConfig.PaymentProcessing?.Enabled != true ||
-                       !clusterConfig.Pools.Any(x => x.PaymentProcessing?.Enabled == true))
-                        logger.Info("Payment processing is not enabled");
 
                     // MUST BE THE LAST REGISTERED HOSTED SERVICE!
                     services.AddHostedService<Program>();
@@ -169,13 +147,15 @@ public class Program : BackgroundService
                     })
                     .Configure(app =>
                     {
+                        var apiLogger = app.ApplicationServices.GetRequiredService<ILogger<Program>>();
+
                         app.UseMiddleware<ApiExceptionHandlingMiddleware>();
 
-                        UseIpWhiteList(app, true, new[]
+                        UseIpWhiteList(app, apiLogger, true, new[]
                         {
                             "/api/admin"
                         }, clusterConfig.Api?.AdminIpWhitelist);
-                        UseIpWhiteList(app, true, new[]
+                        UseIpWhiteList(app, apiLogger, true, new[]
                         {
                             "/metrics"
                         }, clusterConfig.Api?.MetricsIpWhitelist);
@@ -187,13 +167,22 @@ public class Program : BackgroundService
                         app.UseMiddleware<ApiRequestMetricsMiddleware>();
 
                         app.UseMvc();
-                    });
 
-                    logger.Info(() => $"Prometheus Metrics API listening on http{(apiTlsEnable ? "s" : "")}://{address}:{port}/metrics");
+                        apiLogger.LogInformation("Prometheus Metrics API listening on http{Scheme}://{Address}:{Port}/metrics",
+                            apiTlsEnable ? "s" : "", address, port);
+                    });
                 });
             }
 
             host = hostBuilder.UseConsoleLifetime().Build();
+
+            var startupLogger = host.Services.GetRequiredService<ILogger<Program>>();
+            LogRuntimeInfo(startupLogger);
+            ValidateRuntimeEnvironment(startupLogger);
+
+            if(clusterConfig.PaymentProcessing?.Enabled != true ||
+               !clusterConfig.Pools.Any(x => x.PaymentProcessing?.Enabled == true))
+                startupLogger.LogInformation("Payment processing is not enabled");
 
             await PreFlightChecks(host.Services);
 
@@ -242,17 +231,18 @@ public class Program : BackgroundService
     private static IHost host;
     private readonly IServiceProvider serviceProvider;
     private readonly IHostApplicationLifetime hal;
-    private static ILogger logger;
+    private readonly ILogger<Program> logger;
     private static string? shareRecoveryFile;
     private static bool isShareRecoveryMode;
     private static ClusterConfig clusterConfig;
     private static readonly ConcurrentDictionary<string, BitcoinPool> pools = new();
     private static readonly AdminGcStats gcStats = new();
 
-    public Program(IServiceProvider serviceProvider, IHostApplicationLifetime hal)
+    public Program(IServiceProvider serviceProvider, IHostApplicationLifetime hal, ILogger<Program> logger)
     {
         this.serviceProvider = serviceProvider;
         this.hal = hal;
+        this.logger = logger;
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -264,7 +254,9 @@ public class Program : BackgroundService
         }
 
         if(clusterConfig.InstanceId.HasValue)
-            logger.Info($"This is cluster node {clusterConfig.InstanceId.Value}{(!string.IsNullOrEmpty(clusterConfig.ClusterName) ? $" [{clusterConfig.ClusterName}]" : string.Empty)}");
+            logger.LogInformation("This is cluster node {InstanceId}{ClusterName}",
+                clusterConfig.InstanceId.Value,
+                !string.IsNullOrEmpty(clusterConfig.ClusterName) ? $" [{clusterConfig.ClusterName}]" : string.Empty);
 
         var tasks = clusterConfig.Pools
             .Where(config => config.Enabled)
@@ -276,10 +268,9 @@ public class Program : BackgroundService
             {
                 case PoolStartupException pse:
                 {
-                    var _logger = pse.PoolId != null ? LogUtil.GetPoolScopedLogger(GetType(), pse.PoolId) : logger;
-                    _logger.Error(() => $"{pse.Message}");
+                    logger.LogError("{Message}", pse.Message);
 
-                    logger.Error(() => "Cluster cannot start. Good Bye!");
+                    logger.LogError("Cluster cannot start. Good Bye!");
 
                     hal.StopApplication();
                     break;
@@ -308,11 +299,14 @@ public class Program : BackgroundService
         return shareRecorder.RecoverSharesAsync(recoveryFilename);
     }
 
-    private static void LogRuntimeInfo()
+    private static void LogRuntimeInfo(ILogger logger)
     {
-        logger.Info(() => $"Version {GetVersion()}");
+        logger.LogInformation("Version {Version}", GetVersion());
 
-        logger.Info(() => $"Runtime {RuntimeInformation.FrameworkDescription.Trim()} on {RuntimeInformation.OSDescription.Trim()} [{RuntimeInformation.ProcessArchitecture}]");
+        logger.LogInformation("Runtime {Framework} on {OS} [{Architecture}]",
+            RuntimeInformation.FrameworkDescription.Trim(),
+            RuntimeInformation.OSDescription.Trim(),
+            RuntimeInformation.ProcessArchitecture);
     }
 
     private static string GetVersion()
@@ -334,11 +328,8 @@ public class Program : BackgroundService
         {
             clusterConfig.Validate();
 
-            if(string.IsNullOrEmpty(clusterConfig.Logging?.LogFile))
-            {
-                // emit a newline before regular logging output starts
-                Console.WriteLine();
-            }
+            // emit a newline before regular logging output starts
+            Console.WriteLine();
         }
 
         catch(ConfigValidationException ex)
@@ -439,11 +430,11 @@ public class Program : BackgroundService
         }
     }
 
-    private static void ValidateRuntimeEnvironment()
+    private static void ValidateRuntimeEnvironment(ILogger logger)
     {
         // root check
         if(Environment.UserName == "root")
-            logger.Warn(() => "Running as root is discouraged!");
+            logger.LogWarning("Running as root is discouraged!");
     }
 
     private static void Logo()
@@ -458,134 +449,29 @@ public class Program : BackgroundService
         Console.WriteLine(" https://github.com/veritomo/miningcore\n");
     }
 
-    private static void ConfigureLogging()
+    private static void ConfigureLogging(ILoggingBuilder logging)
     {
         var config = clusterConfig.Logging;
-        var loggingConfig = new LoggingConfiguration();
+        var level = LogUtil.ParseLogLevel(config?.Level);
 
-        if(config != null)
+        logging.ClearProviders();
+        logging.SetMinimumLevel(level);
+        logging.AddFilter("Microsoft.AspNetCore.Mvc.Internal", LogLevel.Warning);
+        logging.AddFilter("Microsoft.AspNetCore.Mvc.Infrastructure", LogLevel.Warning);
+        logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
+        logging.AddFilter("Microsoft.Extensions.Hosting.Internal", LogLevel.Critical);
+
+        if(config == null || config.EnableConsoleLog || isShareRecoveryMode)
         {
-            // parse level
-            var level = !string.IsNullOrEmpty(config.Level)
-            ? NLog.LogLevel.FromString(config.Level)
-            : NLog.LogLevel.Info;
-
-            var layout = "[${longdate}] [${level:format=FirstCharacter:uppercase=true}] [${logger:shortName=true}] ${message} ${exception:format=ToString,StackTrace}";
-
-            var nullTarget = new NullTarget("null");
-
-            loggingConfig.AddTarget(nullTarget);
-
-            // Suppress some log spam
-            loggingConfig.AddRule(level, NLog.LogLevel.Info, nullTarget, "Microsoft.AspNetCore.Mvc.Internal.*", true);
-            loggingConfig.AddRule(level, NLog.LogLevel.Info, nullTarget, "Microsoft.AspNetCore.Mvc.Infrastructure.*", true);
-            loggingConfig.AddRule(level, NLog.LogLevel.Warn, nullTarget, "System.Net.Http.HttpClient.*", true);
-            loggingConfig.AddRule(level, NLog.LogLevel.Fatal, nullTarget, "Microsoft.Extensions.Hosting.Internal.*", true);
-
-            // Api Log
-            if(!string.IsNullOrEmpty(config.ApiLogFile) && !isShareRecoveryMode)
+            logging.AddSimpleConsole(options =>
             {
-                var target = new FileTarget("file")
-                {
-                    FileName = GetLogPath(config, config.ApiLogFile),
-                    FileNameKind = FilePathKind.Unknown,
-                    Layout = layout
-                };
-
-                loggingConfig.AddTarget(target);
-                loggingConfig.AddRule(level, NLog.LogLevel.Fatal, target, "Microsoft.AspNetCore.*", true);
-            }
-
-            if(config.EnableConsoleLog || isShareRecoveryMode)
-            {
-                if(config.EnableConsoleColors)
-                {
-                    var target = new ColoredConsoleTarget("console")
-                    {
-                        Layout = layout
-                    };
-
-                    target.RowHighlightingRules.Add(new ConsoleRowHighlightingRule(
-                    ConditionParser.ParseExpression("level == LogLevel.Trace"),
-                    ConsoleOutputColor.DarkMagenta, ConsoleOutputColor.NoChange));
-
-                    target.RowHighlightingRules.Add(new ConsoleRowHighlightingRule(
-                    ConditionParser.ParseExpression("level == LogLevel.Debug"),
-                    ConsoleOutputColor.Gray, ConsoleOutputColor.NoChange));
-
-                    target.RowHighlightingRules.Add(new ConsoleRowHighlightingRule(
-                    ConditionParser.ParseExpression("level == LogLevel.Info"),
-                    ConsoleOutputColor.White, ConsoleOutputColor.NoChange));
-
-                    target.RowHighlightingRules.Add(new ConsoleRowHighlightingRule(
-                    ConditionParser.ParseExpression("level == LogLevel.Warn"),
-                    ConsoleOutputColor.Yellow, ConsoleOutputColor.NoChange));
-
-                    target.RowHighlightingRules.Add(new ConsoleRowHighlightingRule(
-                    ConditionParser.ParseExpression("level == LogLevel.Error"),
-                    ConsoleOutputColor.Red, ConsoleOutputColor.NoChange));
-
-                    target.RowHighlightingRules.Add(new ConsoleRowHighlightingRule(
-                    ConditionParser.ParseExpression("level == LogLevel.Fatal"),
-                    ConsoleOutputColor.DarkRed, ConsoleOutputColor.White));
-
-                    loggingConfig.AddTarget(target);
-                    loggingConfig.AddRule(level, NLog.LogLevel.Fatal, target);
-                }
-
-                else
-                {
-                    var target = new ConsoleTarget("console")
-                    {
-                        Layout = layout
-                    };
-
-                    loggingConfig.AddTarget(target);
-                    loggingConfig.AddRule(level, NLog.LogLevel.Fatal, target);
-                }
-            }
-
-            if(!string.IsNullOrEmpty(config.LogFile) && !isShareRecoveryMode)
-            {
-                var target = new FileTarget("file")
-                {
-                    FileName = GetLogPath(config, config.LogFile),
-                    FileNameKind = FilePathKind.Unknown,
-                    Layout = layout
-                };
-
-                loggingConfig.AddTarget(target);
-                loggingConfig.AddRule(level, NLog.LogLevel.Fatal, target);
-            }
-
-            if(config.PerPoolLogFile && !isShareRecoveryMode)
-            {
-                foreach(var poolConfig in clusterConfig.Pools)
-                {
-                    var target = new FileTarget(poolConfig.Id)
-                    {
-                        FileName = GetLogPath(config, poolConfig.Id + ".log"),
-                        FileNameKind = FilePathKind.Unknown,
-                        Layout = layout
-                    };
-
-                    loggingConfig.AddTarget(target);
-                    loggingConfig.AddRule(level, NLog.LogLevel.Fatal, target, poolConfig.Id);
-                }
-            }
+                options.SingleLine = true;
+                options.TimestampFormat = "[yyyy-MM-dd HH:mm:ss.fff] ";
+                options.ColorBehavior = config?.EnableConsoleColors == true
+                    ? LoggerColorBehavior.Enabled
+                    : LoggerColorBehavior.Disabled;
+            });
         }
-
-        LogManager.Configuration = loggingConfig;
-
-        logger = LogManager.GetLogger("Core");
-    }
-
-    private static Layout GetLogPath(ClusterLoggingConfig config, string name)
-    {
-        if(string.IsNullOrEmpty(config.LogBaseDirectory))
-            return name;
-
-        return Path.Combine(config.LogBaseDirectory, name);
     }
 
     private static Task PreFlightChecks(IServiceProvider services)
@@ -639,12 +525,10 @@ public class Program : BackgroundService
 
         connectionString.Append($"CommandTimeout={pgConfig.CommandTimeout ?? 300};");
 
-        logger.Debug(() => $"Using postgres connection string: {connectionString}");
-
         return connectionString.ToString();
     }
 
-    private static void UseIpWhiteList(IApplicationBuilder app, bool defaultToLoopback, string[] locations, string[] whitelist)
+    private static void UseIpWhiteList(IApplicationBuilder app, ILogger logger, bool defaultToLoopback, string[] locations, string[] whitelist)
     {
         var ipList = whitelist?.Select(IPAddress.Parse).ToList();
         if(defaultToLoopback && (ipList == null || ipList.Count == 0))
@@ -663,20 +547,15 @@ public class Program : BackgroundService
             if(!ipList.Any(x => x.Equals(IPUtils.IPv4LoopBackOnIPv6)))
                 ipList.Add(IPUtils.IPv4LoopBackOnIPv6);
 
-            logger.Info(() => $"API Access to {string.Join(",", locations)} restricted to {string.Join(",", ipList.Select(x => x.ToString()))}");
+            logger.LogInformation("API Access to {Locations} restricted to {Whitelist}",
+                string.Join(",", locations), string.Join(",", ipList.Select(x => x.ToString())));
 
-            app.UseMiddleware<IPAccessWhitelistMiddleware>(locations, ipList.ToArray(), clusterConfig.Logging.GPDRCompliant);
+            app.UseMiddleware<IPAccessWhitelistMiddleware>(locations, ipList.ToArray(), clusterConfig.Logging?.GPDRCompliant ?? false);
         }
     }
 
     private static void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
     {
-        if(logger != null)
-        {
-            logger.Error(e.ExceptionObject);
-            LogManager.Flush(TimeSpan.Zero);
-        }
-
         Console.Error.WriteLine("** AppDomain unhandled exception: {0}", e.ExceptionObject);
     }
 }

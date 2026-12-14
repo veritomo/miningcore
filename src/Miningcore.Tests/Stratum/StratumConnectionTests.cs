@@ -5,11 +5,12 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Miningcore.JsonRpc;
 using Miningcore.Stratum;
-using NLog;
 using NSubstitute;
 using Xunit;
 
@@ -26,7 +27,7 @@ public class StratumConnectionTests : TestBase
 
     private static readonly RecyclableMemoryStreamManager rmsm = ModuleInitializer.ServiceProvider.GetRequiredService<RecyclableMemoryStreamManager>();
     private static readonly TimeProvider clock = ModuleInitializer.ServiceProvider.GetRequiredService<TimeProvider>();
-    private static readonly ILogger logger = new NullLogger(LogManager.LogFactory);
+    private static readonly ILogger logger = NullLogger.Instance;
 
     [Fact]
     public async Task ProcessRequest_Handle_Valid_Request()

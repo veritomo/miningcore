@@ -3,12 +3,12 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Notifications;
 using Miningcore.Util;
-using NLog;
 using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Rpc;
@@ -132,13 +132,13 @@ public class RpcClient
             request.Headers.Authorization = new AuthenticationHeaderValue("Basic", auth.ToByteArrayBase64());
         }
 
-        logger.Trace(() => $"Sending RPC request to {requestUrl}: {json}");
+        PoolLog.RpcRequest(logger, requestUrl, json);
 
         // send request
         using var response = await httpClient.SendAsync(request, ct);
         var responseContent = await response.Content.ReadAsStringAsync(ct);
 
-        logger.Trace(() => $"Received RPC response: {responseContent}");
+        PoolLog.RpcResponse(logger, responseContent);
 
         // deserialize response
         var result = JsonSerializer.Deserialize<JsonRpcResponse>(responseContent, serializerOptions)!;
@@ -178,13 +178,13 @@ public class RpcClient
             request.Headers.Authorization = new AuthenticationHeaderValue("Basic", auth.ToByteArrayBase64());
         }
 
-        logger.Trace(() => $"Sending RPC request to {requestUrl}: {json}");
+        PoolLog.RpcRequest(logger, requestUrl, json);
 
         // send request
         using var response = await httpClient.SendAsync(request, ct);
         var responseContent = await response.Content.ReadAsStringAsync(ct);
 
-        logger.Trace(() => $"Received RPC response: {responseContent}");
+        PoolLog.RpcResponse(logger, responseContent);
 
         var result = JsonSerializer.Deserialize<JsonRpcResponse<JsonElement?>[]>(responseContent, serializerOptions)!;
 

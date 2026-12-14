@@ -8,6 +8,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Microsoft.Extensions.Logging;
 using Microsoft.IO;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
@@ -15,7 +16,6 @@ using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Serialization;
 using Miningcore.Util;
-using NLog;
 using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Stratum;
@@ -54,7 +54,7 @@ public class StratumConnection
     private BitcoinWorkerContext context;
     private readonly CancellationTokenSource terminatedCts = new();
     private bool expectingProxyHeader;
-    private bool gpdrCompliantLogging;
+    private readonly bool gpdrCompliantLogging;
 
     private const int SendQueueCapacity = 16;
     private static readonly TimeSpan sendTimeout = TimeSpan.FromMilliseconds(5000);
@@ -90,6 +90,8 @@ public class StratumConnection
                 if(endpoint.PoolEndpoint.TlsAuto)
                     tls = await DetectSslHandshake(socket, cts.Token);
 
+                var censoredAddress = RemoteEndpoint.Address.CensorOrReturn(gpdrCompliantLogging).ToString()!;
+
                 if(tls)
                 {
                     sslStream = new SslStream(networkStream, false);
@@ -104,10 +106,19 @@ public class StratumConnection
 
                     networkStream = sslStream;
 
-                    logger.Info(() => $"[{ConnectionId}] {sslStream.SslProtocol.ToString().ToUpper()}-{sslStream.CipherAlgorithm.ToString().ToUpper()} Connection from {RemoteEndpoint.Address.CensorOrReturn(gpdrCompliantLogging)}:{RemoteEndpoint.Port} accepted on port {endpoint.IPEndPoint.Port}");
+                    PoolLog.TlsConnectionAccepted(
+                        logger,
+                        ConnectionId,
+                        sslStream.SslProtocol.ToString().ToUpperInvariant(),
+                        sslStream.CipherAlgorithm.ToString().ToUpperInvariant(),
+                        censoredAddress,
+                        RemoteEndpoint.Port,
+                        endpoint.IPEndPoint.Port);
                 }
                 else
-                    logger.Info(() => $"[{ConnectionId}] Connection from {RemoteEndpoint.Address.CensorOrReturn(gpdrCompliantLogging)}:{RemoteEndpoint.Port} accepted on port {endpoint.IPEndPoint.Port}");
+                {
+                    PoolLog.ConnectionAccepted(logger, ConnectionId, censoredAddress, RemoteEndpoint.Port, endpoint.IPEndPoint.Port);
+                }
 
                 var tasks = new[]
                 {
@@ -149,7 +160,7 @@ public class StratumConnection
             terminatedCts.Cancel();
             terminatedCts.Dispose();
 
-            logger.Info(() => $"[{ConnectionId}] Connection closed");
+            PoolLog.ConnectionClosed(logger, ConnectionId);
         }
     }
 
@@ -212,7 +223,7 @@ public class StratumConnection
     {
         while(!ct.IsCancellationRequested)
         {
-            logger.Debug(() => $"[{ConnectionId}] [NET] Waiting for data ...");
+            logger.LogDebug("[{ConnectionId}] [NET] Waiting for data ...", ConnectionId);
 
             var memory = receivePipe.Writer.GetMemory(MaxInboundRequestLength + 1);
 
@@ -220,7 +231,8 @@ public class StratumConnection
             if(cb == 0)
                 break;
 
-            logger.Debug(() => $"[{ConnectionId}] [NET] Received data: {Encoding.GetString(memory.Slice(0, cb).Span)}");
+            if(logger.IsEnabled(LogLevel.Debug))
+                logger.LogDebug("[{ConnectionId}] [NET] Received data: {Data}", ConnectionId, Encoding.GetString(memory.Slice(0, cb).Span));
 
             LastReceive = clock.GetUtcNow().UtcDateTime;
 
@@ -238,7 +250,7 @@ public class StratumConnection
     {
         while(!ct.IsCancellationRequested)
         {
-            logger.Debug(() => $"[{ConnectionId}] [PIPE] Waiting for data ...");
+            logger.LogDebug("[{ConnectionId}] [PIPE] Waiting for data ...", ConnectionId);
 
             var result = await receivePipe.Reader.ReadAsync(ct);
 
@@ -248,7 +260,8 @@ public class StratumConnection
             if(buffer.Length > MaxInboundRequestLength)
                 throw new InvalidDataException($"Incoming data exceeds maximum of {MaxInboundRequestLength}");
 
-            logger.Debug(() => $"[{ConnectionId}] [PIPE] Received data: {result.Buffer.AsString(Encoding)}");
+            if(logger.IsEnabled(LogLevel.Debug))
+                logger.LogDebug("[{ConnectionId}] [PIPE] Received data: {Data}", ConnectionId, result.Buffer.AsString(Encoding));
 
             do
             {
@@ -313,7 +326,8 @@ public class StratumConnection
 
         await JsonSerializer.SerializeAsync(stream!, msg, msg.GetType(), MiningcoreJson.Options, ct);
 
-        logger.Debug(() => $"[{ConnectionId}] Sending: {Encoding.GetString(stream!.GetReadOnlySequence())}");
+        if(logger.IsEnabled(LogLevel.Debug))
+            logger.LogDebug("[{ConnectionId}] Sending: {Data}", ConnectionId, Encoding.GetString(stream!.GetReadOnlySequence()));
 
         stream!.WriteByte((byte) '\n');
 
@@ -362,14 +376,14 @@ public class StratumConnection
 
             if(proxyAddresses.Any(x => x.Equals(peerAddress)))
             {
-                logger.Debug(() => $"[{ConnectionId}] Received Proxy-Protocol header: {line}");
+                logger.LogDebug("[{ConnectionId}] Received Proxy-Protocol header: {Line}", ConnectionId, line);
 
                 var parts = line.Split(" ");
                 var remoteAddress = parts[2];
                 var remotePort = parts[4];
 
                 RemoteEndpoint = new IPEndPoint(IPAddress.Parse(remoteAddress), int.Parse(remotePort));
-                logger.Info(() => $"Real-IP via Proxy-Protocol: {RemoteEndpoint.Address.CensorOrReturn(gpdrCompliantLogging)}");
+                logger.LogInformation("Real-IP via Proxy-Protocol: {RemoteAddress}", RemoteEndpoint.Address.CensorOrReturn(gpdrCompliantLogging));
             }
 
             else

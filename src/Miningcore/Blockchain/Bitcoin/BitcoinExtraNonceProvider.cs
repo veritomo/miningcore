@@ -1,15 +1,16 @@
 using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
+using Miningcore.Contracts;
 using Miningcore.Mining;
-using Miningcore.Util;
-using NLog;
 
 namespace Miningcore.Blockchain.Bitcoin;
 
 public class BitcoinExtraNonceProvider
 {
-    public BitcoinExtraNonceProvider(string poolId, byte? clusterInstanceId)
+    public BitcoinExtraNonceProvider(string poolId, byte? clusterInstanceId, ILogger logger)
     {
-        logger = LogUtil.GetPoolScopedLogger(typeof(BitcoinExtraNonceProvider), poolId);
+        Contract.RequiresNonNull(logger);
+        this.logger = logger;
 
         var idShift = (ByteSize * 8) - IdBits;
         nonceMax = (1UL << idShift) - 1;
@@ -37,7 +38,8 @@ public class BitcoinExtraNonceProvider
         id = (byte) (id & mask);
         counter = 0;
 
-        logger.Info(() => $"ExtraNonceProvider using {IdBits} bits for instance id, {ByteSize * 8 - IdBits} bits for {nonceMax} values, instance id = 0x{id:X}");
+        logger.LogInformation("ExtraNonceProvider using {IdBits} bits for instance id, {ValueBits} bits for {NonceMax} values, instance id = 0x{Id:X}",
+            IdBits, ByteSize * 8 - IdBits, nonceMax, id);
     }
 
     public const int ByteSize = 4;
@@ -59,7 +61,7 @@ public class BitcoinExtraNonceProvider
 
             if(counter > nonceMax)
             {
-                logger.Warn(() => "ExtraNonceProvider range exhausted! Rolling over to 0.");
+                logger.LogWarning("ExtraNonceProvider range exhausted! Rolling over to 0.");
                 counter = 0;
             }
 

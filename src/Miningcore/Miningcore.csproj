@@ -25,7 +25,5 @@
         <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
         <PackageReference Include="NBitcoin" />
         <PackageReference Include="Npgsql" />
-        <PackageReference Include="prometheus-net" />
-        <PackageReference Include="prometheus-net.AspNetCore" />
     </ItemGroup>
 </Project>

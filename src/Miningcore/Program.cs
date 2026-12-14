@@ -5,12 +5,10 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Serialization;
-using AspNetCoreRateLimit;
 using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using Autofac.Features.Metadata;
 using AutoMapper;
-using Dapper;
 using FluentValidation;
 using McMaster.Extensions.CommandLineUtils;
 using Microsoft.AspNetCore.Builder;
@@ -25,24 +23,16 @@ using Miningcore.Api.Controllers;
 using Miningcore.Api.Middlewares;
 using Miningcore.Api.Responses;
 using Miningcore.Configuration;
-using Miningcore.Crypto.Hashing.Algorithms;
-using Miningcore.Crypto.Hashing.Equihash;
-using Miningcore.Crypto.Hashing.Ethash;
 using Miningcore.Extensions;
 using Miningcore.Messaging;
 using Miningcore.Mining;
-using Miningcore.Native;
 using Miningcore.Notifications;
 using Miningcore.Payments;
 using Miningcore.Persistence;
-using Miningcore.Persistence.Dummy;
 using Miningcore.Persistence.Postgres;
 using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Util;
-using NBitcoin.Zcash;
 using Newtonsoft.Json;
-using Newtonsoft.Json.Schema;
-using Newtonsoft.Json.Schema.Generation;
 using Newtonsoft.Json.Serialization;
 using NLog;
 using NLog.Conditions;
@@ -52,7 +42,6 @@ using NLog.Extensions.Logging;
 using NLog.Layouts;
 using NLog.Targets;
 using Prometheus;
-using WebSocketManager;
 using ILogger = NLog.ILogger;
 using LogLevel = Microsoft.Extensions.Logging.LogLevel;
 using static Miningcore.Util.ActionUtils;
@@ -83,12 +72,6 @@ public class Program : BackgroundService
             if(dumpConfigOption.HasValue())
             {
                 DumpParsedConfig(clusterConfig);
-                return;
-            }
-
-            if(generateSchemaOption.HasValue())
-            {
-                GenerateJsonConfigSchema();
                 return;
             }
 
@@ -139,7 +122,6 @@ public class Program : BackgroundService
                     : IPAddress.Parse("127.0.0.1");
 
                 var port = clusterConfig.Api?.Port ?? 4000;
-                var enableApiRateLimiting = clusterConfig.Api?.RateLimiting?.Disabled != true;
                 var apiTlsEnable = clusterConfig.Api?.Tls?.Enabled == true || !string.IsNullOrEmpty(clusterConfig.Api?.Tls?.TlsPfxFile);
 
                 if(apiTlsEnable)
@@ -152,16 +134,6 @@ public class Program : BackgroundService
                 {
                     builder.ConfigureServices(services =>
                     {
-                        // rate limiting
-                        if(enableApiRateLimiting)
-                        {
-                            services.Configure<IpRateLimitOptions>(ConfigureIpRateLimitOptions);
-                            services.AddSingleton<IIpPolicyStore, MemoryCacheIpPolicyStore>();
-                            services.AddSingleton<IRateLimitCounterStore, MemoryCacheRateLimitCounterStore>();
-                            services.AddSingleton<IRateLimitConfiguration, RateLimitConfiguration>();
-                            services.AddSingleton<IProcessingStrategy, AsyncKeyLockProcessingStrategy>();
-                        }
-
                         // Controllers
                         services.AddSingleton<PoolApiController, PoolApiController>();
                         services.AddSingleton<AdminApiController, AdminApiController>();
@@ -182,17 +154,8 @@ public class Program : BackgroundService
                                 options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
                         });
 
-                        // NSwag
-                        #if DEBUG
-                        services.AddOpenApiDocument(settings =>
-                        {
-                            settings.DocumentProcessors.Insert(0, new NSwagDocumentProcessor());
-                        });
-                        #endif
-
                         services.AddResponseCompression();
                         services.AddCors();
-                        services.AddWebSocketManager();
                     })
                     .UseKestrel(options =>
                     {
@@ -204,9 +167,6 @@ public class Program : BackgroundService
                     })
                     .Configure(app =>
                     {
-                        if(enableApiRateLimiting)
-                            app.UseIpRateLimiting();
-
                         app.UseMiddleware<ApiExceptionHandlingMiddleware>();
 
                         UseIpWhiteList(app, true, new[]
@@ -218,14 +178,8 @@ public class Program : BackgroundService
                             "/metrics"
                         }, clusterConfig.Api?.MetricsIpWhitelist);
 
-                        #if DEBUG
-                        app.UseOpenApi();
-                        #endif
-
                         app.UseResponseCompression();
                         app.UseCors(corsPolicyBuilder => corsPolicyBuilder.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader());
-                        app.UseWebSockets();
-                        app.MapWebSocketManager("/notifications", app.ApplicationServices.GetService<WebSocketNotificationsRelay>());
                         app.UseMetricServer();
 
                         app.UseMiddleware<ApiRequestMetricsMiddleware>();
@@ -234,7 +188,6 @@ public class Program : BackgroundService
                     });
 
                     logger.Info(() => $"Prometheus Metrics API listening on http{(apiTlsEnable ? "s" : "")}://{address}:{port}/metrics");
-                    logger.Info(() => $"WebSocket Events streaming on ws{(apiTlsEnable ? "s" : "")}://{address}:{port}/notifications");
                 });
             }
 
@@ -286,18 +239,8 @@ public class Program : BackgroundService
 
     private static void ConfigureBackgroundServices(IServiceCollection services)
     {
-        services.AddHostedService<NotificationService>();
-        services.AddHostedService<BtStreamReceiver>();
-
         // Share processing
-        if(clusterConfig.ShareRelay == null)
-        {
-            services.AddHostedService<ShareRecorder>();
-            services.AddHostedService<ShareReceiver>();
-        }
-
-        else
-            services.AddHostedService<ShareRelay>();
+        services.AddHostedService<ShareRecorder>();
 
         // API
         if(clusterConfig.Api == null || clusterConfig.Api.Enabled)
@@ -310,11 +253,8 @@ public class Program : BackgroundService
         else
             logger.Info("Payment processing is not enabled");
 
-        if(clusterConfig.ShareRelay == null)
-        {
-            // Pool stats
-            services.AddHostedService<StatsRecorder>();
-        }
+        // Pool stats
+        services.AddHostedService<StatsRecorder>();
     }
 
     private static IHost host;
@@ -325,7 +265,6 @@ public class Program : BackgroundService
     private static CommandOption configFileOption;
     private static CommandOption dumpConfigOption;
     private static CommandOption shareRecoveryOption;
-    private static CommandOption generateSchemaOption;
     private static bool isShareRecoveryMode;
     private static ClusterConfig clusterConfig;
     private static readonly ConcurrentDictionary<string, IMiningPool> pools = new();
@@ -439,29 +378,11 @@ public class Program : BackgroundService
         if(!clusterConfig.Pools.Any(x => x.Enabled))
             throw new PoolStartupException("No pools are enabled.");
 
-        // set some defaults
-        foreach(var config in clusterConfig.Pools)
-        {
-            config.EnableInternalStratum ??= clusterConfig.ShareRelays == null || clusterConfig.ShareRelays.Length == 0;
-        }
-
         try
         {
             clusterConfig.Validate();
 
-            if(clusterConfig.Notifications?.Admin?.Enabled == true)
-            {
-                if(string.IsNullOrEmpty(clusterConfig.Notifications?.Email?.FromName))
-                    throw new PoolStartupException($"Notifications are enabled but email sender name is not configured (notifications.email.fromName)");
-
-                if(string.IsNullOrEmpty(clusterConfig.Notifications?.Email?.FromAddress))
-                    throw new PoolStartupException($"Notifications are enabled but email sender address name is not configured (notifications.email.fromAddress)");
-
-                if(string.IsNullOrEmpty(clusterConfig.Notifications?.Admin?.EmailAddress))
-                    throw new PoolStartupException($"Admin notifications are enabled but recipient address is not configured (notifications.admin.emailAddress)");
-            }
-
-            if(string.IsNullOrEmpty(clusterConfig.Logging.LogFile))
+            if(string.IsNullOrEmpty(clusterConfig.Logging?.LogFile))
             {
                 // emit a newline before regular logging output starts
                 Console.WriteLine();
@@ -486,34 +407,6 @@ public class Program : BackgroundService
         }));
     }
 
-    private static void GenerateJsonConfigSchema()
-    {
-        var filename = generateSchemaOption.Value();
-
-        var generator = new JSchemaGenerator
-        {
-            DefaultRequired = Required.Default,
-            SchemaPropertyOrderHandling = SchemaPropertyOrderHandling.Alphabetical,
-            ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            GenerationProviders =
-            {
-                new StringEnumGenerationProvider()
-            }
-        };
-
-        var schema = generator.Generate(typeof(ClusterConfig));
-
-        using(var stream = File.Create(filename))
-        {
-            using(var writer = new JsonTextWriter(new StreamWriter(stream, Encoding.UTF8)))
-            {
-                schema.WriteTo(writer);
-
-                writer.Flush();
-            }
-        }
-    }
-
     private static CommandLineApplication ParseCommandLine(string[] args)
     {
         var app = new CommandLineApplication
@@ -527,7 +420,6 @@ public class Program : BackgroundService
         configFileOption = app.Option("-c|--config <configfile>", "Configuration File", CommandOptionType.SingleValue);
         dumpConfigOption = app.Option("-dc|--dumpconfig", "Dump the configuration (useful for trouble-shooting typos in the config file)",CommandOptionType.NoValue);
         shareRecoveryOption = app.Option("-rs", "Import lost shares using existing recovery file", CommandOptionType.SingleValue);
-        generateSchemaOption = app.Option("-gcs|--generate-config-schema <outputfile>", "Generate JSON schema from configuration options", CommandOptionType.SingleValue);
         app.HelpOption("-? | -h | --help");
 
         app.Execute(args);
@@ -550,20 +442,9 @@ public class Program : BackgroundService
             {
                 using(var jsonReader = new JsonTextReader(reader))
                 {
-                    using(var validatingReader = new JSchemaValidatingReader(jsonReader)
-                    {
-                        Schema =  LoadSchema()
-                    })
-                    {
-                        return serializer.Deserialize<ClusterConfig>(validatingReader);
-                    }
+                    return serializer.Deserialize<ClusterConfig>(jsonReader);
                 }
             }
-        }
-
-        catch(JSchemaValidationException ex)
-        {
-            throw new PoolStartupException($"Configuration file error: {ex.Message}");
         }
 
         catch(JsonSerializationException ex)
@@ -582,26 +463,11 @@ public class Program : BackgroundService
         }
     }
 
-    private static JSchema LoadSchema()
-    {
-        var basePath = Path.GetDirectoryName(Assembly.GetEntryAssembly().Location);
-        var path = Path.Combine(basePath, "config.schema.json");
-
-        using(var reader = new JsonTextReader(new StreamReader(File.OpenRead(path))))
-        {
-            return JSchema.Load(reader);
-        }
-    }
-
     private static void ValidateRuntimeEnvironment()
     {
         // root check
-        if(!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && Environment.UserName == "root")
+        if(Environment.UserName == "root")
             logger.Warn(() => "Running as root is discouraged!");
-
-        // require 64-bit on Windows
-        if(RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && RuntimeInformation.ProcessArchitecture == Architecture.X86)
-            throw new PoolStartupException("Miningcore requires 64-Bit Windows");
     }
 
     private static void Logo()
@@ -746,89 +612,23 @@ public class Program : BackgroundService
         return Path.Combine(config.LogBaseDirectory, name);
     }
 
-    private static async Task PreFlightChecks(IServiceProvider services)
+    private static Task PreFlightChecks(IServiceProvider services)
     {
-        await ConfigurePostgresCompatibilityOptions(services);
-
-        ZcashNetworks.Instance.EnsureRegistered();
-
-        var messageBus = services.GetService<IMessageBus>();
         var rmsm = services.GetService<RecyclableMemoryStreamManager>();
 
         // Configure RecyclableMemoryStream
         rmsm.MaximumFreeSmallPoolBytes = clusterConfig.Memory?.RmsmMaximumFreeSmallPoolBytes ?? 0x100000;   // 1 MB
         rmsm.MaximumFreeLargePoolBytes = clusterConfig.Memory?.RmsmMaximumFreeLargePoolBytes ?? 0x800000;   // 8 MB
 
-        // Configure Equihash
-        EquihashSolver.messageBus = messageBus;
-        EquihashSolver.MaxThreads = clusterConfig.EquihashMaxThreads ?? 1;
-
-        // Configure Ethhash
-        Dag.messageBus = messageBus;
-
-        // Configure Verthash
-        Verthash.messageBus = messageBus;
-
-        // Configure Cryptonight
-        Cryptonight.messageBus = messageBus;
-        Cryptonight.InitContexts(GetDefaultConcurrency(clusterConfig.CryptonightMaxThreads));
-
-        // Configure RandomX
-        RandomX.messageBus = messageBus;
-
-        // Configure RandomARQ
-        RandomARQ.messageBus = messageBus;
-    }
-
-    private static async Task ConfigurePostgresCompatibilityOptions(IServiceProvider services)
-    {
-        if(clusterConfig.Persistence?.Postgres == null)
-            return;
-
-        var cf = services.GetService<IConnectionFactory>();
-
-        bool enableLegacyTimestampBehavior = false;
-
-        if(!clusterConfig.Persistence.Postgres.EnableLegacyTimestamps.HasValue)
-        {
-            // check if 'shares.created' is legacy timestamp (without timezone)
-            var columnType = await GetPostgresColumnType(cf, "shares", "created");
-
-            if(columnType != null)
-                enableLegacyTimestampBehavior = columnType.ToLower().Contains("without time zone");
-            else
-                logger.Warn(() => "Unable to auto-detect Npgsql Legacy Timestamp Behavior. Please set 'EnableLegacyTimestamps' in your Miningcore Database configuration to'true' or 'false' to bypass auto-detection in case of problems");
-        }
-
-        else
-            enableLegacyTimestampBehavior = clusterConfig.Persistence.Postgres.EnableLegacyTimestamps.Value;
-
-        if(enableLegacyTimestampBehavior)
-        {
-            logger.Info(()=> "Enabling Npgsql Legacy Timestamp Behavior");
-
-            AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
-        }
-    }
-
-    private static async Task<string> GetPostgresColumnType(IConnectionFactory cf, string table, string column)
-    {
-        const string query = "SELECT data_type FROM information_schema.columns WHERE table_name = @table AND column_name = @column";
-
-        return await cf.Run(async con => await con.ExecuteScalarAsync<string>(query, new { table, column }));
+        return Task.CompletedTask;
     }
 
     private static void ConfigurePersistence(ContainerBuilder builder)
     {
-        if(clusterConfig.Persistence == null &&
-           clusterConfig.PaymentProcessing?.Enabled == true &&
-           clusterConfig.ShareRelay == null)
-            throw new PoolStartupException("Persistence is not configured!");
+        if(clusterConfig.Persistence?.Postgres == null)
+            throw new PoolStartupException("Postgres persistence is not configured!");
 
-        if(clusterConfig.Persistence?.Postgres != null)
-            ConfigurePostgres(clusterConfig.Persistence.Postgres, builder);
-        else
-            ConfigureDummyPersistence(builder);
+        ConfigurePostgres(clusterConfig.Persistence.Postgres, builder);
     }
 
     private static void ConfigurePostgres(PostgresConfig pgConfig, ContainerBuilder builder)
@@ -882,19 +682,6 @@ public class Program : BackgroundService
             .SingleInstance();
     }
 
-    private static void ConfigureDummyPersistence(ContainerBuilder builder)
-    {
-        // register connection factory
-        builder.RegisterInstance(new DummyConnectionFactory(string.Empty))
-            .AsImplementedInterfaces();
-
-        // register repositories
-        builder.RegisterAssemblyTypes(Assembly.GetExecutingAssembly())
-            .Where(t => t?.Namespace?.StartsWith(typeof(ShareRepository).Namespace) == true)
-            .AsImplementedInterfaces()
-            .SingleInstance();
-    }
-
     private Dictionary<string, CoinTemplate> LoadCoinTemplates()
     {
         var basePath = Path.GetDirectoryName(Assembly.GetEntryAssembly().Location);
@@ -934,64 +721,6 @@ public class Program : BackgroundService
 
             app.UseMiddleware<IPAccessWhitelistMiddleware>(locations, ipList.ToArray(), clusterConfig.Logging.GPDRCompliant);
         }
-    }
-
-    private static void ConfigureIpRateLimitOptions(IpRateLimitOptions options)
-    {
-        options.EnableEndpointRateLimiting = false;
-
-        // exclude admin api and metrics from throtteling
-        options.EndpointWhitelist = new List<string>
-        {
-            "*:/api/admin",
-            "get:/metrics",
-            "*:/notifications",
-        };
-
-        options.IpWhitelist = clusterConfig.Api?.RateLimiting?.IpWhitelist?.ToList();
-
-        // default to whitelist localhost if whitelist absent
-        if(options.IpWhitelist == null || options.IpWhitelist.Count == 0)
-        {
-            options.IpWhitelist = new List<string>
-            {
-                IPAddress.Loopback.ToString(),
-                IPAddress.IPv6Loopback.ToString(),
-                IPUtils.IPv4LoopBackOnIPv6.ToString()
-            };
-        }
-
-        // limits
-        var rules = clusterConfig.Api?.RateLimiting?.Rules?.ToList();
-
-        if(rules == null || rules.Count == 0)
-        {
-            rules = new List<RateLimitRule>
-            {
-                new()
-                {
-                    Endpoint = "*",
-                    Period = "1s",
-                    Limit = 5,
-                }
-            };
-        }
-
-        options.GeneralRules = rules;
-
-        logger.Info(() => $"API access limited to {(string.Join(", ", rules.Select(x => $"{x.Limit} requests per {x.Period}")))}, except from {string.Join(", ", options.IpWhitelist)}");
-    }
-
-    private static int GetDefaultConcurrency(int? value)
-    {
-        value = value switch
-        {
-            null => 1,
-            -1 => Environment.ProcessorCount,
-            _ => value
-        };
-
-        return value.Value;
     }
 
     private static void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)

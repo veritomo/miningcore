@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.Serialization;
-using AspNetCoreRateLimit;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Linq;
@@ -18,18 +17,6 @@ public enum CoinFamily
 {
     [EnumMember(Value = "bitcoin")]
     Bitcoin,
-
-    [EnumMember(Value = "equihash")]
-    Equihash,
-
-    [EnumMember(Value = "cryptonote")]
-    Cryptonote,
-
-    [EnumMember(Value = "ethereum")]
-    Ethereum,
-
-    [EnumMember(Value = "ergo")]
-    Ergo,
 }
 
 public abstract partial class CoinTemplate
@@ -128,10 +115,6 @@ public abstract partial class CoinTemplate
     public static readonly Dictionary<CoinFamily, Type> Families = new()
     {
         {CoinFamily.Bitcoin, typeof(BitcoinTemplate)},
-        {CoinFamily.Equihash, typeof(EquihashCoinTemplate)},
-        {CoinFamily.Cryptonote, typeof(CryptonoteCoinTemplate)},
-        {CoinFamily.Ethereum, typeof(EthereumCoinTemplate)},
-        {CoinFamily.Ergo, typeof(ErgoCoinTemplate)},
     };
 }
 
@@ -217,309 +200,12 @@ public partial class BitcoinTemplate : CoinTemplate
     public string BlockSerializer { get; set; }
 }
 
-public enum EquihashSubfamily
-{
-    [EnumMember(Value = "none")]
-    None,
-}
-
-public partial class EquihashCoinTemplate : CoinTemplate
-{
-    public partial class EquihashNetworkParams
-    {
-        public string Diff1 { get; set; }
-
-        public int SolutionSize { get; set; } = 1344;
-        public int SolutionPreambleSize { get; set; } = 3;
-        public JObject Solver { get; set; }
-        public string CoinbaseTxNetwork { get; set; }
-
-        public bool PayFoundersReward { get; set; }
-        public bool PayFundingStream { get; set; }
-
-        // zencash fonder reward
-        public bool vOuts { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public decimal vPercentFoundersReward { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public string vTreasuryRewardAddress { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public decimal vPercentTreasuryReward { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public string vSecureNodesRewardAddress { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public decimal percentSecureNodesReward { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public string vSuperNodesRewardAddress { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public decimal percentSuperNodesReward { get; set; }
-
-        // zencash founder reward
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public decimal PercentFoundersReward { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public string[] FoundersRewardAddresses { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public ulong FoundersRewardSubsidySlowStartInterval { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public ulong FoundersRewardSubsidyHalvingInterval { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public decimal PercentTreasuryReward { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public ulong TreasuryRewardStartBlockHeight { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public string[] TreasuryRewardAddresses { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public double TreasuryRewardAddressChangeInterval { get; set; }
-
-        // ZCash "Overwinter"
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public uint? OverwinterActivationHeight { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public uint? OverwinterTxVersion { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public uint? OverwinterTxVersionGroupId { get; set; }
-
-        // ZCash "Sapling"
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public uint? SaplingActivationHeight { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public uint? SaplingTxVersion { get; set; }
-
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public uint? SaplingTxVersionGroupId { get; set; }
-    }
-
-    [JsonProperty(Order = -7, DefaultValueHandling = DefaultValueHandling.IgnoreAndPopulate)]
-    [DefaultValue(EquihashSubfamily.None)]
-    [JsonConverter(typeof(StringEnumConverter), true)]
-    public EquihashSubfamily Subfamily { get; set; }
-
-    public Dictionary<string, EquihashNetworkParams> Networks { get; set; }
-    public bool UsesZCashAddressFormat { get; set; } = true;
-
-    /// <summary>
-    /// Force use of BitcoinPayoutHandler instead of EquihashPayoutHandler
-    /// </summary>
-    public bool UseBitcoinPayoutHandler { get; set; }
-}
-
-public enum CryptonoteSubfamily
-{
-    [EnumMember(Value = "none")]
-    None,
-}
-
-public enum CryptonightHashType
-{
-    [EnumMember(Value = "randomx")]
-    RandomX,
-
-    [EnumMember(Value = "randomarq")]
-    RandomARQ,
-
-    [EnumMember(Value = "cn0")]
-    Crytonight0,
-
-    [EnumMember(Value = "cn1")]
-    Crytonight1,
-
-    [EnumMember(Value = "cn2")]
-    Crytonight2,
-
-    [EnumMember(Value = "cn-half")]
-    CrytonightHalf,
-
-    [EnumMember(Value = "cn-double")]
-    CrytonightDouble,
-
-    [EnumMember(Value = "cn-r")]
-    CrytonightR,
-
-    [EnumMember(Value = "cn-rto")]
-    CrytonightRTO,
-
-    [EnumMember(Value = "cn-rwz")]
-    CrytonightRWZ,
-
-    [EnumMember(Value = "cn-zls")]
-    CrytonightZLS,
-
-    [EnumMember(Value = "cn-ccx")]
-    CrytonightCCX,
-
-    [EnumMember(Value = "cn-gpu")]
-    CrytonightGPU,
-
-    [EnumMember(Value = "cn-fast")]
-    CrytonightFast,
-
-    [EnumMember(Value = "cn-xao")]
-    CrytonightXAO,
-
-    [EnumMember(Value = "gr")]
-    Ghostrider,
-
-    [EnumMember(Value = "cn_lite0")]
-    CrytonightLite0,
-
-    [EnumMember(Value = "cn_lite1")]
-    CrytonightLite1,
-
-    [EnumMember(Value = "cn_heavy")]
-    CrytonightHeavy,
-
-    [EnumMember(Value = "cn_heavy_xhv")]
-    CrytonightHeavyXHV,
-
-    [EnumMember(Value = "cn_heavy_tube")]
-    CrytonightHeavyTube,
-
-    [EnumMember(Value = "cn_pico")]
-    CrytonightPico,
-
-    [EnumMember(Value = "argon_chukwa")]
-    ArgonCHUKWA,
-
-    [EnumMember(Value = "argon_chukwa_v2")]
-    ArgonCHUKWAV2,
-
-    [EnumMember(Value = "argon_wrkz")]
-    ArgonWRKZ,
-}
-
-public partial class CryptonoteCoinTemplate : CoinTemplate
-{
-    [JsonProperty(Order = -7, DefaultValueHandling = DefaultValueHandling.IgnoreAndPopulate)]
-    [DefaultValue(CryptonoteSubfamily.None)]
-    [JsonConverter(typeof(StringEnumConverter), true)]
-    public CryptonoteSubfamily Subfamily { get; set; }
-
-    /// <summary>
-    /// Broader Cryptonight hash family
-    /// </summary>
-    [JsonConverter(typeof(StringEnumConverter), true)]
-    [JsonProperty(Order = -5)]
-    public CryptonightHashType Hash { get; set; }
-
-    /// <summary>
-    /// Set to 0 for automatic selection from blobtemplate
-    /// </summary>
-    [JsonProperty(Order = -4, DefaultValueHandling = DefaultValueHandling.Include)]
-    public int HashVariant { get; set; }
-
-    /// <summary>
-    /// Smallest unit for Blockreward formatting
-    /// </summary>
-    public decimal SmallestUnit { get; set; }
-
-    /// <summary>
-    /// Prefix of a valid address
-    /// See: namespace config -> CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX in src/cryptonote_config.h
-    /// </summary>
-    public ulong AddressPrefix { get; set; }
-
-    /// <summary>
-    /// Sub Prefix of a valid sub address
-    /// See: namespace config -> CRYPTONOTE_PUBLIC_SUBADDRESS_BASE58_PREFIX in src/cryptonote_config.h
-    /// </summary>
-    public ulong SubAddressPrefix { get; set; }
-
-    /// <summary>
-    /// Prefix of a valid testnet-address
-    /// See: namespace config -> CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX in src/cryptonote_config.h
-    /// </summary>
-    public ulong AddressPrefixTestnet { get; set; }
-
-    /// <summary>
-    /// Sub Prefix of a valid testnet-address
-    /// See: namespace config -> CRYPTONOTE_PUBLIC_SUBADDRESS_BASE58_PREFIX in src/cryptonote_config.h
-    /// </summary>
-    public ulong SubAddressPrefixTestnet { get; set; }
-
-    /// <summary>
-    /// Prefix of a valid stagenet-address
-    /// See: namespace config -> CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX in src/cryptonote_config.h
-    /// </summary>
-    public ulong AddressPrefixStagenet { get; set; }
-
-    /// <summary>
-    /// Sub Prefix of a valid stagenet-address
-    /// See: namespace config -> CRYPTONOTE_PUBLIC_SUBADDRESS_BASE58_PREFIX in src/cryptonote_config.h
-    /// </summary>
-    public ulong SubAddressPrefixStagenet { get; set; }
-
-    /// <summary>
-    /// Prefix of a valid integrated address
-    /// See: namespace testnet -> CRYPTONOTE_PUBLIC_INTEGRATED_ADDRESS_BASE58_PREFIX  in src/cryptonote_config.h
-    /// </summary>
-    public ulong AddressPrefixIntegrated { get; set; }
-
-    /// <summary>
-    /// Prefix of a valid integrated stagenet-address
-    /// See: namespace testnet -> CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX in src/cryptonote_config.h
-    /// </summary>
-    public ulong AddressPrefixIntegratedStagenet { get; set; }
-
-    /// <summary>
-    /// Prefix of a valid integrated testnet-address
-    /// See: namespace testnet -> CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX in src/cryptonote_config.h
-    /// </summary>
-    public ulong AddressPrefixIntegratedTestnet { get; set; }
-
-    /// <summary>
-    /// Fraction of block reward, the pool really gets to keep
-    /// </summary>
-    [JsonProperty(DefaultValueHandling = DefaultValueHandling.IgnoreAndPopulate)]
-    [DefaultValue(1.0d)]
-    public decimal BlockrewardMultiplier { get; set; }
-}
-
-public enum EthereumSubfamily
-{
-    [EnumMember(Value = "none")]
-    None,
-}
-
-public partial class EthereumCoinTemplate : CoinTemplate
-{
-    [JsonProperty(Order = -7, DefaultValueHandling = DefaultValueHandling.IgnoreAndPopulate)]
-    [DefaultValue(EthereumSubfamily.None)]
-    [JsonConverter(typeof(StringEnumConverter), true)]
-    public EthereumSubfamily Subfamily { get; set; }
-}
-
-public partial class ErgoCoinTemplate : CoinTemplate
-{
-}
-
 #endregion // Coin Definitions
 
 public enum PayoutScheme
 {
     PPLNS = 1,
-    PROP = 2,
-    SOLO = 3,
-    PPS = 4,
-    PPBS = 5,
+    PPSPlus = 2,
 }
 
 public partial class ClusterLoggingConfig
@@ -608,11 +294,6 @@ public class PostgresConfig : DatabaseConfig
     public bool TlsNoValidate { get; set; }
 
     public int? CommandTimeout { get; set; }
-
-    /// <summary>
-    /// Enable Enabling Npgsql Legacy Timestamp Behavior
-    /// </summary>
-    public bool? EnableLegacyTimestamps { get; set; }
 }
 
 public class TcpProxyProtocolConfig
@@ -773,44 +454,6 @@ public class RewardRecipient
     public string Type { get; set; }
 }
 
-public partial class EmailSenderConfig : AuthenticatedNetworkEndpointConfig
-{
-    public string FromAddress { get; set; }
-    public string FromName { get; set; }
-}
-
-public class PushoverConfig
-{
-    public bool Enabled { get; set; }
-    public string User { get; set; }
-    public string Token { get; set; }
-}
-
-public partial class AdminNotifications
-{
-    public bool Enabled { get; set; }
-    public string EmailAddress { get; set; }
-    public bool NotifyBlockFound { get; set; }
-    public bool NotifyPaymentSuccess { get; set; }
-}
-
-public partial class NotificationsConfig
-{
-    public bool Enabled { get; set; }
-
-    public EmailSenderConfig Email { get; set; }
-    public PushoverConfig Pushover { get; set; }
-    public AdminNotifications Admin { get; set; }
-}
-
-public class ApiRateLimitConfig
-{
-    public bool Disabled { get; set; }
-
-    public RateLimitRule[] Rules { get; set; }
-    public string[] IpWhitelist { get; set; }
-}
-
 public class ApiTlsConfig
 {
     public bool Enabled { get; set; }
@@ -826,8 +469,6 @@ public partial class ApiConfig
     public int Port { get; set; }
 
     public ApiTlsConfig Tls { get; set; }
-
-    public ApiRateLimitConfig RateLimiting { get; set; }
 
     /// <summary>
     /// Port for admin-apis
@@ -857,38 +498,6 @@ public partial class ApiConfig
     public bool LegacyNullValueHandling { get; set; }
 }
 
-public class ZmqPubSubEndpointConfig
-{
-    public string Url { get; set; }
-    public string Topic { get; set; }
-
-    // Curve Transport Layer Security Encryption key shared by client and server
-    public string SharedEncryptionKey { get; set; }
-}
-
-public class ShareRelayEndpointConfig
-{
-    public string Url { get; set; }
-
-    /// <summary>
-    /// Curve Transport Layer Security Encryption key shared by client and server
-    /// </summary>
-    public string SharedEncryptionKey { get; set; }
-}
-
-public class ShareRelayConfig
-{
-    public string PublishUrl { get; set; }
-
-    /// <summary>
-    /// If set to true, the relay will "Connect" to the url, rather than "Bind" it
-    /// </summary>
-    public bool Connect { get; set; }
-
-    // Curve Transport Layer Security Encryption key shared by client and server
-    public string SharedEncryptionKey { get; set; }
-}
-
 public class Statistics
 {
     /// <summary>
@@ -911,14 +520,6 @@ public class Statistics
     /// </summary>
     public int? CleanupDays { get; set; }
 
-}
-
-public class NicehashClusterConfig
-{
-    /// <summary>
-    /// If set to true, the Nicehash service will be started
-    /// </summary>
-    public bool EnableAutoDiff { get; set; }
 }
 
 public class ClusterMemoryConfig
@@ -968,11 +569,6 @@ public partial class PoolConfig
     public int BlockRefreshInterval { get; set; }
 
     /// <summary>
-    /// If true, internal stratum ports are not initialized
-    /// </summary>
-    public bool? EnableInternalStratum { get; set; }
-
-    /// <summary>
     /// Interval in seconds for performing sweeps over connected miners operating on a too high diff to submit shares and adjust varDiff down
     /// </summary>
     public int? VardiffIdleSweepInterval { get; set; }
@@ -1001,34 +597,9 @@ public partial class ClusterConfig
     public ClusterBanningConfig Banning { get; set; }
     public PersistenceConfig Persistence { get; set; }
     public ClusterPaymentProcessingConfig PaymentProcessing { get; set; }
-    public NotificationsConfig Notifications { get; set; }
     public ApiConfig Api { get; set; }
     public Statistics Statistics { get; set; }
-    public NicehashClusterConfig Nicehash { get; set; }
     public ClusterMemoryConfig Memory { get; set; }
-
-    /// <summary>
-    /// If this is enabled, shares are not written to the database
-    /// but published on the specified ZeroMQ Url and using the
-    /// poolid as topic
-    /// </summary>
-    public ShareRelayConfig ShareRelay { get; set; }
-
-    /// <summary>
-    /// External relays to monitor for shares (see option above)
-    /// </summary>
-    public ShareRelayEndpointConfig[] ShareRelays { get; set; }
-
-    /// <summary>
-    /// Maximum parallelism of Equihash solver
-    /// Increasing this value by one, increases pool peak memory consumption by 1 GB
-    /// </summary>
-    public int? EquihashMaxThreads { get; set; }
-
-    /// <summary>
-    /// Cryptonight maximum parallelism
-    /// </summary>
-    public int? CryptonightMaxThreads { get; set; }
 
     public string ShareRecoveryFile { get; set; }
 

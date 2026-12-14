@@ -10,7 +10,6 @@ using Miningcore.Extensions;
 using Miningcore.JsonRpc;
 using Miningcore.Messaging;
 using Miningcore.Mining;
-using Miningcore.Nicehash;
 using Miningcore.Notifications.Messages;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Repositories;
@@ -33,9 +32,8 @@ public class BitcoinPool : PoolBase
         IMapper mapper,
         IMasterClock clock,
         IMessageBus messageBus,
-        RecyclableMemoryStreamManager rmsm,
-        NicehashService nicehashService) :
-        base(ctx, serializerSettings, cf, statsRepo, mapper, clock, messageBus, rmsm, nicehashService)
+        RecyclableMemoryStreamManager rmsm) :
+        base(ctx, serializerSettings, cf, statsRepo, mapper, clock, messageBus, rmsm)
     {
     }
 
@@ -69,17 +67,6 @@ public class BitcoinPool : PoolBase
         // setup worker context
         context.IsSubscribed = true;
         context.UserAgent = requestParams.FirstOrDefault()?.Trim();
-
-        // Nicehash support
-        var nicehashDiff = await GetNicehashStaticMinDiff(context, coin.Name, coin.GetAlgorithmName());
-
-        if(nicehashDiff.HasValue)
-        {
-            logger.Info(() => $"[{connection.ConnectionId}] Nicehash detected. Using API supplied difficulty of {nicehashDiff.Value}");
-
-            context.VarDiff = null; // disable vardiff
-            context.SetDifficulty(nicehashDiff.Value);
-        }
 
         // send intial update
         await connection.NotifyAsync(BitcoinStratumMethods.SetDifficulty, new object[] { context.Difficulty });
@@ -367,27 +354,18 @@ public class BitcoinPool : PoolBase
 
         await manager.StartAsync(ct);
 
-        if(poolConfig.EnableInternalStratum == true)
-        {
-            disposables.Add(manager.Jobs
-                .Select(job => Observable.FromAsync(() =>
-                    Guard(()=> OnNewJobAsync(job),
-                        ex=> logger.Debug(() => $"{nameof(OnNewJobAsync)}: {ex.Message}"))))
-                .Concat()
-                .Subscribe(_ => { }, ex =>
-                {
-                    logger.Debug(ex, nameof(OnNewJobAsync));
-                }));
+        disposables.Add(manager.Jobs
+            .Select(job => Observable.FromAsync(() =>
+                Guard(()=> OnNewJobAsync(job),
+                    ex=> logger.Debug(() => $"{nameof(OnNewJobAsync)}: {ex.Message}"))))
+            .Concat()
+            .Subscribe(_ => { }, ex =>
+            {
+                logger.Debug(ex, nameof(OnNewJobAsync));
+            }));
 
-            // start with initial blocktemplate
-            await manager.Jobs.Take(1).ToTask(ct);
-        }
-
-        else
-        {
-            // keep updating NetworkStats
-            disposables.Add(manager.Jobs.Subscribe());
-        }
+        // start with initial blocktemplate
+        await manager.Jobs.Take(1).ToTask(ct);
     }
 
     protected override async Task InitStatsAsync(CancellationToken ct)

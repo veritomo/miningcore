@@ -12,7 +12,6 @@ using Miningcore.Blockchain;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Messaging;
-using Miningcore.Nicehash;
 using Miningcore.Notifications.Messages;
 using Miningcore.Persistence;
 using Miningcore.Persistence.Repositories;
@@ -39,8 +38,7 @@ public abstract class PoolBase : StratumServer,
         IMapper mapper,
         IMasterClock clock,
         IMessageBus messageBus,
-        RecyclableMemoryStreamManager rmsm,
-        NicehashService nicehashService) : base(ctx, messageBus, rmsm, clock)
+        RecyclableMemoryStreamManager rmsm) : base(ctx, messageBus, rmsm, clock)
     {
         Contract.RequiresNonNull(ctx);
         Contract.RequiresNonNull(serializerSettings);
@@ -49,13 +47,11 @@ public abstract class PoolBase : StratumServer,
         Contract.RequiresNonNull(mapper);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(messageBus);
-        Contract.RequiresNonNull(nicehashService);
 
         this.serializerSettings = serializerSettings;
         this.cf = cf;
         this.statsRepo = statsRepo;
         this.mapper = mapper;
-        this.nicehashService = nicehashService;
     }
 
     protected PoolStats poolStats = new();
@@ -63,7 +59,6 @@ public abstract class PoolBase : StratumServer,
     protected readonly IConnectionFactory cf;
     protected readonly IStatsRepository statsRepo;
     protected readonly IMapper mapper;
-    protected readonly NicehashService nicehashService;
     protected readonly CompositeDisposable disposables = new();
     protected BlockchainStats blockchainStats;
     protected static readonly TimeSpan maxShareAge = TimeSpan.FromSeconds(6);
@@ -100,7 +95,7 @@ public abstract class PoolBase : StratumServer,
         // setup context
         var context = CreateWorkerContext();
         var poolEndpoint = poolConfig.Ports[ipEndPoint.Port];
-        var varDiff = poolConfig.EnableInternalStratum == true ? poolEndpoint.VarDiff : null;
+        var varDiff = poolEndpoint.VarDiff;
 
         context.Init(poolEndpoint.Difficulty, varDiff, clock);
         connection.SetContext(context);
@@ -245,10 +240,9 @@ public abstract class PoolBase : StratumServer,
         }
     }
 
-    protected virtual async Task InitStatsAsync(CancellationToken ct)
+    protected virtual Task InitStatsAsync(CancellationToken ct)
     {
-        if(clusterConfig.ShareRelay == null)
-            await LoadStatsAsync(ct);
+        return LoadStatsAsync(ct);
     }
 
     private async Task LoadStatsAsync(CancellationToken ct)
@@ -322,14 +316,6 @@ public abstract class PoolBase : StratumServer,
         await Task.WhenAll(tasks);
     }
 
-    protected virtual async Task<double?> GetNicehashStaticMinDiff(WorkerContextBase context, string coinName, string algoName)
-    {
-        if(context.IsNicehash && clusterConfig.Nicehash?.EnableAutoDiff == true)
-            return await nicehashService.GetStaticDiff(coinName, algoName, CancellationToken.None);
-
-        return null;
-    }
-
     private StratumEndpoint PoolEndpoint2IPEndpoint(int port, PoolEndpoint pep)
     {
         var listenAddress = IPAddress.Parse("127.0.0.1");
@@ -396,8 +382,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
 
             messageBus.NotifyPoolStatus(this, PoolStatus.Online);
 
-            if(poolConfig.EnableInternalStratum == true)
-                await RunStratum(ct);
+            await RunStratum(ct);
         }
 
         catch(PoolStartupException)

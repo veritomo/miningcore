@@ -68,7 +68,7 @@ public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
     {
         base.PostChainIdentifyConfigure();
 
-        if(poolConfig.EnableInternalStratum == true && coin.HeaderHasherValue is IHashAlgorithmInit hashInit)
+        if(coin.HeaderHasherValue is IHashAlgorithmInit hashInit)
         {
             if(!hashInit.DigestInit(poolConfig))
                 logger.Error(()=> $"{hashInit.GetType().Name} initialization failed");

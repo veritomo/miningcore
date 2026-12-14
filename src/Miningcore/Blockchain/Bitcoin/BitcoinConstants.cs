@@ -14,11 +14,6 @@ public enum BitcoinAddressType
     /// Bech encoded, segwit
     /// </summary>
     BechSegwit,
-
-    /// <summary>
-    /// Bitcoin Cash
-    /// </summary>
-    BCash,
 }
 
 public enum BitcoinTransactionCategory
@@ -63,11 +58,6 @@ public class BitcoinConstants
     /// https://github.com/slushpool/stratumprotocol/blob/master/stratum-extensions.mediawiki#Request_miningconfigure
     /// </summary>
     public const uint VersionRollingPoolMask = 0x1fffe000;
-
-    public const string ZmqPublisherTopicBlockHash = "hashblock";
-    public const string ZmqPublisherTopicTxHash = "hashtx";
-    public const string ZmqPublisherTopicBlockRaw = "rawblock";
-    public const string ZmqPublisherTopicTxRaw = "rawtx";
 }
 
 public enum BitcoinRPCErrorCode

@@ -14,7 +14,6 @@ using Miningcore.Util;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using NLog;
-using ZeroMQ;
 using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Rpc;
@@ -117,15 +116,6 @@ public class RpcClient
         Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(method));
 
         return WebsocketSubscribeEndpoint(logger, ct, endPoint, method, payload, payloadJsonSerializerSettings)
-            .Publish()
-            .RefCount();
-    }
-
-    public IObservable<ZMessage> ZmqSubscribe(ILogger logger, CancellationToken ct, Dictionary<DaemonEndpointConfig, (string Socket, string Topic)> portMap)
-    {
-        return portMap.Keys
-            .Select(endPoint => ZmqSubscribeEndpoint(logger, ct, portMap[endPoint].Socket, portMap[endPoint].Topic))
-            .Merge()
             .Publish()
             .RefCount();
     }
@@ -331,54 +321,6 @@ public class RpcClient
             }, cts.Token);
 
             return Disposable.Create(() => { cts.Cancel(); });
-        }));
-    }
-
-    private static IObservable<ZMessage> ZmqSubscribeEndpoint(ILogger logger, CancellationToken ct, string url, string topic)
-    {
-        return Observable.Defer(() => Observable.Create<ZMessage>(obs =>
-        {
-            var tcs = CancellationTokenSource.CreateLinkedTokenSource(ct);
-
-            var thread = new Thread(() =>
-            {
-                while(!tcs.IsCancellationRequested)
-                {
-                    try
-                    {
-                        using(var subSocket = new ZSocket(ZSocketType.SUB))
-                        {
-                            //subSocket.Options.ReceiveHighWatermark = 1000;
-                            subSocket.Connect(url);
-                            subSocket.Subscribe(topic);
-
-                            logger.Debug($"Subscribed to {url}/{topic}");
-
-                            while(!tcs.IsCancellationRequested)
-                            {
-                                var msg = subSocket.ReceiveMessage();
-                                obs.OnNext(msg);
-                            }
-                        }
-                    }
-
-                    catch(Exception ex)
-                    {
-                        logger.Error(ex);
-
-                        // do not run wild in case of a persistent error condition
-                        Thread.Sleep(1000);
-                    }
-                }
-            });
-
-            thread.Start();
-
-            return Disposable.Create(() =>
-            {
-                tcs.Cancel();
-                tcs.Dispose();
-            });
         }));
     }
 }

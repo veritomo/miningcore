@@ -8,7 +8,6 @@ using Miningcore.Extensions;
 using Miningcore.Stratum;
 using Miningcore.Tests.Util;
 using Xunit;
-#pragma warning disable 8974
 
 namespace Miningcore.Tests.Blockchain.Bitcoin;
 

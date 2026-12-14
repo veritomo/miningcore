@@ -3,34 +3,6 @@ using System.Numerics;
 
 namespace Miningcore.Blockchain.Bitcoin;
 
-public enum BitcoinTransactionCategory
-{
-    /// <summary>
-    /// wallet sending payment
-    /// </summary>
-    Send = 1,
-
-    /// <summary>
-    /// wallet receiving payment in a regular transaction
-    /// </summary>
-    Receive,
-
-    /// <summary>
-    /// matured and spendable coinbase transaction
-    /// </summary>
-    Generate,
-
-    /// <summary>
-    /// coinbase transaction that is not spendable yet
-    /// </summary>
-    Immature,
-
-    /// <summary>
-    /// coinbase transaction from a block that’s not in the local best block chain
-    /// </summary>
-    Orphan
-}
-
 public class BitcoinConstants
 {
     public const string CoinName = "Bitcoin";
@@ -118,11 +90,8 @@ public enum BitcoinRPCErrorCode
 
 public static class BitcoinCommands
 {
-    public const string GetBalance = "getbalance";
-    public const string ListUnspent = "listunspent";
     public const string GetNetworkInfo = "getnetworkinfo";
     public const string GetMiningInfo = "getmininginfo";
-    public const string GetNetworkHashPS = "getnetworkhashps";
     public const string GetPeerInfo = "getpeerinfo";
     public const string ValidateAddress = "validateaddress";
     public const string GetAddressInfo = "getaddressinfo";
@@ -130,7 +99,6 @@ public static class BitcoinCommands
     public const string SubmitBlock = "submitblock";
     public const string GetBlockchainInfo = "getblockchaininfo";
     public const string GetBlock = "getblock";
-    public const string GetBlockHash = "getblockhash";
     public const string PreciousBlock = "preciousblock";
     public const string DecodeRawTransaction = "decoderawtransaction";
     public const string GetTransaction = "gettransaction";

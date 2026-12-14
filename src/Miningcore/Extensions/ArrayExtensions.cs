@@ -102,35 +102,9 @@ public static class ArrayExtensions
         }
     }
 
-    public static T[] ToNewReverseArray<T>(this IEnumerable<T> bytes)
-    {
-        var arr = bytes.ToArray();
-        Array.Reverse(arr);
-        return arr;
-    }
-
-    public static Span<T> ToNewReverseArray<T>(this Span<T> bytes)
-    {
-        var arr = bytes.ToArray();
-        Array.Reverse(arr);
-        return arr;
-    }
-
     public static T[] ReverseInPlace<T>(this T[] arr)
     {
         Array.Reverse(arr);
         return arr;
-    }
-
-    public static byte[] PadFront(this byte[] bytes, byte padValue, int desiredLength)
-    {
-        if(bytes.Length >= desiredLength)
-            return bytes;
-
-        var result = Enumerable.Repeat(padValue, desiredLength - bytes.Length)
-            .Concat(bytes)
-            .ToArray();
-
-        return result;
     }
 }

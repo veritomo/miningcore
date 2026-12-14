@@ -18,10 +18,6 @@
 - Detailed per-pool logging to console & filesystem
 - Runs on Linux and Windows
 
-## Support
-
-For general questions visit the [Discussions Area](https://github.com/veritomo/miningcore/discussions).
-
 ## Contributions & Security
 
 This repository is maintainer-led with tightly restricted external contributions. Please read [CONTRIBUTING.md](CONTRIBUTING.md) (and [AGENTS.md](AGENTS.md) for AI coding agent guidelines) before opening issues or pull requests. All commits must follow Conventional Commits.
@@ -128,7 +124,7 @@ docker system prune -af
 
 ### Production OS
 
-Windows is **not** a supported production environment. Only Linux is. Please do not file issues related to running a pool on Windows. Windows topics should be posted under [discussions](https://github.com/veritomo/miningcore/discussions).
+Windows is **not** a supported production environment. Only Linux is. Please do not file issues related to running a pool on Windows.
 
 Running and developing Miningcore on Windows is of course supported.
 

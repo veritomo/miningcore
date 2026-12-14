@@ -8,7 +8,7 @@ This repository (`veritomo/miningcore`) is an independently maintained fork of M
 
 ## Contribution Policy
 
-1. **Pre-approval required:** Do not open unsolicited pull requests, sweeping refactors, or speculative feature additions. Open an issue or discussion first to confirm whether a change aligns with the project before writing code.
+1. **Pre-approval required:** Do not open unsolicited pull requests, sweeping refactors, or speculative feature additions. Open an issue first to confirm whether a change aligns with the project before writing code.
 2. **No unverified or automated spam:** Unsolicited, bulk, untested, or automated scanner PRs and issues will be closed immediately without review. Repeat offenders may be blocked.
 3. **Verified and scoped submissions:** Anyone submitting an approved PR takes full responsibility for reviewing the diff, ensuring changes are tightly scoped, and running local build and test checks before requesting review.
 
@@ -94,7 +94,7 @@ dotnet run --project src/Miningcore -- -gcs src/Miningcore/config.schema.json
 
 ## Pull Request Checklist
 
-- [ ] Pre-approved in an issue or discussion (for external contributors)
+- [ ] Pre-approved in an issue (for external contributors)
 - [ ] Commits follow Conventional Commits format
 - [ ] Changes are scoped, minimal, and reviewed end-to-end
 - [ ] `dotnet build` and `dotnet test` pass (or note explicitly if native/DB constraints prevented running a subset)

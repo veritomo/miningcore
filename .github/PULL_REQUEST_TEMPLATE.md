@@ -1,8 +1,8 @@
-<!-- Unsolicited pull requests without prior issue/discussion approval may be closed without review. -->
+<!-- Unsolicited pull requests without prior issue approval may be closed without review. -->
 
 ## Summary
 
-- Related issue/discussion:
+- Related issue:
 - Conventional Commit title & scope:
 
 ## Checklist

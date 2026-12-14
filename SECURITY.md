@@ -15,7 +15,7 @@ Only the latest state of the `master` branch is supported with security fixes.
 
 This repository uses **GitHub Private Vulnerability Reporting**.
 
-**Do not** disclose potential vulnerabilities in public issues, pull requests, or discussions.
+**Do not** disclose potential vulnerabilities in public issues or pull requests.
 
 1. Go to the repository's **Security** tab → **Advisories** → **Report a vulnerability** (`https://github.com/veritomo/miningcore/security/advisories/new`).
 2. Provide a clear, specific report including:

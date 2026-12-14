@@ -1,224 +1,17 @@
-using FluentValidation;
 using System.Security.Cryptography.X509Certificates;
 
 namespace Miningcore.Configuration;
 
-#region Validators
-
-public class NetworkEndpointConfigValidator<T> : AbstractValidator<T>
-    where T : NetworkEndpointConfig
+public class ConfigValidationException : Exception
 {
-    public NetworkEndpointConfigValidator()
+    public ConfigValidationException(IReadOnlyList<string> errors)
+        : base(string.Join("\n", errors))
     {
-        RuleFor(j => j.Host)
-            .NotNull()
-            .NotEmpty()
-            .WithMessage("Host missing or empty");
-
-        RuleFor(j => j.Port)
-            .GreaterThan(0)
-            .WithMessage("Invalid port number '{PropertyValue}'");
+        Errors = errors;
     }
+
+    public IReadOnlyList<string> Errors { get; }
 }
-
-public class AuthenticatedNetworkEndpointConfigValidator<T> : NetworkEndpointConfigValidator<T>
-    where T : AuthenticatedNetworkEndpointConfig
-{
-}
-
-public class PoolEndpointValidator : AbstractValidator<PoolEndpoint>
-{
-    public PoolEndpointValidator()
-    {
-        RuleFor(j => j.Difficulty)
-            .GreaterThan(0)
-            .WithMessage("Pool Endpoint: Difficulty missing or invalid");
-
-        RuleFor(j => j.TlsPfxFile)
-            .NotNull()
-            .NotEmpty()
-            .When(j => j.Tls)
-            .WithMessage("Pool Endpoint: Tls enabled but neither TlsPemFile nor TlsPfxFile specified");
-
-        RuleFor(j => j.TlsPfxFile)
-            .Must(File.Exists)
-            .When(j => j.Tls)
-            .WithMessage(j => $"Pool Endpoint: {j.TlsPfxFile} does not exist");
-
-        RuleFor(j => j.TlsPfxFile)
-            .Must((j, h, c) =>
-            {
-                try
-                {
-                    var tlsCert = new X509Certificate2(h, j.TlsPfxPassword);
-                    return tlsCert.HasPrivateKey;
-                }
-                catch
-                {
-                    return false;
-                }
-            })
-            .When(j => j.Tls)
-            .WithMessage(j => $"Pool Endpoint: {j.TlsPfxFile} is not valid or does not include the private key and cannot be used");
-        RuleFor(j => j.VarDiff)
-            .SetValidator(new VarDiffConfigValidator())
-            .When(x => x.VarDiff != null);
-    }
-}
-
-public class ApiConfigValidator : AbstractValidator<ApiConfig>
-{
-    public ApiConfigValidator()
-    {
-        RuleFor(j => j.ListenAddress)
-            .NotNull()
-            .NotEmpty()
-            .WithMessage("API: listenAddress missing or empty");
-
-        RuleFor(j => j.Port)
-            .GreaterThan(0)
-            .WithMessage("API: Invalid port number '{PropertyValue}'");
-    }
-}
-
-public class VarDiffConfigValidator : AbstractValidator<VarDiffConfig>
-{
-    public VarDiffConfigValidator()
-    {
-        RuleFor(j => j.MaxDiff)
-            .GreaterThanOrEqualTo(x => x.MinDiff)
-            .When(x => x.MaxDiff.HasValue)
-            .WithMessage("VarDiff: max value must be greater or equal min value");
-
-        RuleFor(j => j.VariancePercent)
-            .InclusiveBetween(1, 100)
-            .WithMessage("VarDiff: variancePercent must be a percentage betwen 1 and 100");
-
-        RuleFor(j => j.TargetTime)
-            .GreaterThan(0)
-            .WithMessage("VarDiff: targetTime invalid");
-
-        RuleFor(j => j.RetargetTime)
-            .GreaterThan(0)
-            .WithMessage("VarDiff: retargetTime invalid");
-    }
-}
-
-public class PoolConfigValidator : AbstractValidator<PoolConfig>
-{
-    public PoolConfigValidator()
-    {
-        RuleFor(j => j.Id)
-            .NotNull()
-            .NotEmpty()
-            .WithMessage("Pool: id missing or empty");
-
-        RuleFor(j => j.Coin)
-            .NotNull()
-            .WithMessage("Pool: Coin config missing or empty");
-
-        RuleFor(j => j.Ports)
-            .NotNull()
-            .NotEmpty()
-            .WithMessage("Pool: Stratum port config missing or empty");
-
-        RuleFor(j => j.Ports)
-            .Must((pc, ports, ctx) =>
-            {
-                if(ports?.Keys.Any(port => port < 0) == true)
-                {
-                    ctx.MessageFormatter.AppendArgument("port", ports.Keys.First(port => port < 0));
-                    return false;
-                }
-
-                return true;
-            })
-            .WithMessage("Pool: Invalid stratum port number {port}");
-
-        RuleForEach(j => j.Ports.Values)
-            .SetValidator(x => new PoolEndpointValidator())
-            .When(x => x.Ports != null);
-
-        RuleFor(j => j.Address)
-            .NotNull()
-            .NotEmpty()
-            .WithMessage("Pool: Wallet address missing or empty");
-
-        RuleFor(j => j.Daemons)
-            .NotNull()
-            .NotEmpty()
-            .WithMessage("Pool: Daemons missing or empty");
-
-        RuleForEach(j => j.Daemons)
-            .SetValidator(new AuthenticatedNetworkEndpointConfigValidator<DaemonEndpointConfig>());
-    }
-}
-
-public class ClusterConfigValidator : AbstractValidator<ClusterConfig>
-{
-    public ClusterConfigValidator()
-    {
-        RuleFor(j => j.PaymentProcessing)
-            .NotNull();
-
-        RuleFor(j => j.Persistence)
-            .NotNull()
-            .When(x => x.PaymentProcessing?.Enabled == true);
-
-        RuleFor(j => j.Pools)
-            .NotNull()
-            .NotEmpty();
-
-        RuleFor(j => j.InstanceId)
-            .GreaterThan((byte) 0)
-            .When(x => x.InstanceId.HasValue)
-            .WithMessage("instanceId must either be omitted or be non-zero");;
-
-        // ensure pool ids are unique
-        RuleFor(j => j.Pools)
-            .Must((pc, pools, ctx) =>
-            {
-                var ids = pools
-                    .GroupBy(x => x.Id)
-                    .ToArray();
-
-                if(ids.Any(id => id.Count() > 1))
-                {
-                    ctx.MessageFormatter.AppendArgument("poolId", ids.First(id => id.Count() > 1).Key);
-                    return false;
-                }
-
-                return true;
-            })
-            .WithMessage("Duplicate pool id '{poolId}'");
-
-        // ensure stratum ports are not assigned multiple times
-        RuleFor(j => j.Pools)
-            .Must((pc, pools, ctx) =>
-            {
-                var ports = pools.Where(x => x.Ports?.Any() == true).SelectMany(x => x.Ports.Select(y => y.Key))
-                    .GroupBy(x => x)
-                    .ToArray();
-
-                foreach(var port in ports)
-                {
-                    if(port.Count() > 1)
-                    {
-                        ctx.MessageFormatter.AppendArgument("port", port.Key);
-                        return false;
-                    }
-                }
-
-                return true;
-            })
-            .WithMessage("Stratum port {port} assigned multiple times");
-
-        RuleForEach(j => j.Pools)
-            .SetValidator(new PoolConfigValidator());
-    }
-}
-
-#endregion // Validators
 
 public partial class ClusterLoggingConfig
 {
@@ -226,6 +19,20 @@ public partial class ClusterLoggingConfig
 
 public partial class VarDiffConfig
 {
+    internal void Validate(List<string> errors)
+    {
+        if(MaxDiff.HasValue && MaxDiff.Value < MinDiff)
+            errors.Add("VarDiff: max value must be greater or equal min value");
+
+        if(VariancePercent is < 1 or > 100)
+            errors.Add("VarDiff: variancePercent must be a percentage between 1 and 100");
+
+        if(TargetTime <= 0)
+            errors.Add("VarDiff: targetTime invalid");
+
+        if(RetargetTime <= 0)
+            errors.Add("VarDiff: retargetTime invalid");
+    }
 }
 
 public partial class PoolShareBasedBanningConfig
@@ -246,6 +53,14 @@ public partial class PersistenceConfig
 
 public partial class NetworkEndpointConfig
 {
+    internal void Validate(List<string> errors)
+    {
+        if(string.IsNullOrEmpty(Host))
+            errors.Add("Host missing or empty");
+
+        if(Port <= 0)
+            errors.Add($"Invalid port number '{Port}'");
+    }
 }
 
 public partial class AuthenticatedNetworkEndpointConfig
@@ -254,20 +69,130 @@ public partial class AuthenticatedNetworkEndpointConfig
 
 public partial class ApiConfig
 {
+    internal void Validate(List<string> errors)
+    {
+        if(string.IsNullOrEmpty(ListenAddress))
+            errors.Add("API: listenAddress missing or empty");
+
+        if(Port <= 0)
+            errors.Add($"API: Invalid port number '{Port}'");
+    }
+}
+
+public partial class PoolEndpoint
+{
+    internal void Validate(List<string> errors)
+    {
+        if(Difficulty <= 0)
+            errors.Add("Pool Endpoint: Difficulty missing or invalid");
+
+        if(Tls)
+        {
+            if(string.IsNullOrEmpty(TlsPfxFile))
+            {
+                errors.Add("Pool Endpoint: Tls enabled but TlsPfxFile not specified");
+            }
+            else if(!File.Exists(TlsPfxFile))
+            {
+                errors.Add($"Pool Endpoint: {TlsPfxFile} does not exist");
+            }
+            else
+            {
+                try
+                {
+                    using var tlsCert = X509CertificateLoader.LoadPkcs12FromFile(TlsPfxFile, TlsPfxPassword);
+                    if(!tlsCert.HasPrivateKey)
+                        errors.Add($"Pool Endpoint: {TlsPfxFile} is not valid or does not include the private key and cannot be used");
+                }
+                catch
+                {
+                    errors.Add($"Pool Endpoint: {TlsPfxFile} is not valid or does not include the private key and cannot be used");
+                }
+            }
+        }
+
+        VarDiff?.Validate(errors);
+    }
 }
 
 public partial class PoolConfig
 {
+    internal void Validate(List<string> errors)
+    {
+        if(string.IsNullOrEmpty(Id))
+            errors.Add("Pool: id missing or empty");
+
+        if(Coin == null)
+            errors.Add("Pool: Coin config missing or empty");
+
+        if(Ports == null || Ports.Count == 0)
+        {
+            errors.Add("Pool: Stratum port config missing or empty");
+        }
+        else
+        {
+            var invalidPort = Ports.Keys.FirstOrDefault(port => port < 0);
+            if(invalidPort < 0)
+                errors.Add($"Pool: Invalid stratum port number {invalidPort}");
+
+            foreach(var endpoint in Ports.Values)
+                endpoint.Validate(errors);
+        }
+
+        if(string.IsNullOrEmpty(Address))
+            errors.Add("Pool: Wallet address missing or empty");
+
+        if(Daemons == null || Daemons.Length == 0)
+        {
+            errors.Add("Pool: Daemons missing or empty");
+        }
+        else
+        {
+            foreach(var daemon in Daemons)
+                daemon.Validate(errors);
+        }
+    }
 }
 
 public partial class ClusterConfig
 {
     public void Validate()
     {
-        var validator = new ClusterConfigValidator();
-        var result = validator.Validate(this);
+        var errors = new List<string>();
 
-        if(!result.IsValid)
-            throw new ValidationException(result.Errors);
+        if(PaymentProcessing == null)
+            errors.Add("PaymentProcessing configuration is required");
+
+        if(PaymentProcessing?.Enabled == true && Persistence == null)
+            errors.Add("Persistence configuration is required when payment processing is enabled");
+
+        if(InstanceId is 0)
+            errors.Add("instanceId must either be omitted or be non-zero");
+
+        if(Pools == null || Pools.Length == 0)
+        {
+            errors.Add("Pools configuration is missing or empty");
+        }
+        else
+        {
+            var duplicatePool = Pools.GroupBy(x => x.Id).FirstOrDefault(g => g.Count() > 1);
+            if(duplicatePool != null)
+                errors.Add($"Duplicate pool id '{duplicatePool.Key}'");
+
+            var duplicatePort = Pools
+                .Where(x => x.Ports?.Any() == true)
+                .SelectMany(x => x.Ports.Keys)
+                .GroupBy(x => x)
+                .FirstOrDefault(g => g.Count() > 1);
+
+            if(duplicatePort != null)
+                errors.Add($"Stratum port {duplicatePort.Key} assigned multiple times");
+
+            foreach(var pool in Pools)
+                pool.Validate(errors);
+        }
+
+        if(errors.Count > 0)
+            throw new ConfigValidationException(errors);
     }
 }

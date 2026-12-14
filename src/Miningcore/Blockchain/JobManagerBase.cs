@@ -1,11 +1,8 @@
 using System.Reactive;
-using System.Reactive.Linq;
 using System.Reactive.Subjects;
-using Autofac;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Messaging;
-using Miningcore.Notifications.Messages;
 using Miningcore.Util;
 using NLog;
 using Contract = Miningcore.Contracts.Contract;
@@ -14,16 +11,13 @@ namespace Miningcore.Blockchain;
 
 public abstract class JobManagerBase<TJob>
 {
-    protected JobManagerBase(IComponentContext ctx, IMessageBus messageBus)
+    protected JobManagerBase(IMessageBus messageBus)
     {
-        Contract.RequiresNonNull(ctx);
         Contract.RequiresNonNull(messageBus);
 
-        this.ctx = ctx;
         this.messageBus = messageBus;
     }
 
-    protected readonly IComponentContext ctx;
     protected readonly IMessageBus messageBus;
     protected ClusterConfig clusterConfig;
 
@@ -58,7 +52,7 @@ public abstract class JobManagerBase<TJob>
         }
     }
 
-    protected string NextJobId(string format = null)
+    protected string NextJobId(string? format = null)
     {
         Interlocked.Increment(ref jobId);
         var value = Interlocked.CompareExchange(ref jobId, 0, int.MinValue);

@@ -1,6 +1,4 @@
 using System.Net;
-using Autofac;
-using AutoMapper;
 using Microsoft.AspNetCore.Mvc;
 using Miningcore.Configuration;
 using Miningcore.Persistence;
@@ -9,18 +7,16 @@ namespace Miningcore.Api.Controllers;
 
 public abstract class ApiControllerBase : ControllerBase
 {
-    protected ApiControllerBase(IComponentContext ctx)
+    protected ApiControllerBase(ClusterConfig clusterConfig, IConnectionFactory cf)
     {
-        mapper = ctx.Resolve<IMapper>();
-        clusterConfig = ctx.Resolve<ClusterConfig>();
-        cf = ctx.Resolve<IConnectionFactory>();
+        this.clusterConfig = clusterConfig;
+        this.cf = cf;
     }
 
     protected readonly ClusterConfig clusterConfig;
     protected readonly IConnectionFactory cf;
-    protected readonly IMapper mapper;
 
-    protected PoolConfig GetPoolNoThrow(string poolId)
+    protected PoolConfig? GetPoolNoThrow(string poolId)
     {
         if(string.IsNullOrEmpty(poolId))
             return null;

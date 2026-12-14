@@ -1,5 +1,3 @@
-using Autofac;
-using AutoMapper;
 using Miningcore.Blockchain.Bitcoin.Configuration;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
@@ -21,30 +19,28 @@ using static Miningcore.Util.ActionUtils;
 
 namespace Miningcore.Blockchain.Bitcoin;
 
-[CoinFamily(CoinFamily.Bitcoin)]
 public class BitcoinPayoutHandler : PayoutHandlerBase,
     IPayoutHandler
 {
     public BitcoinPayoutHandler(
-        IComponentContext ctx,
+        JsonSerializerSettings jsonSerializerSettings,
         IConnectionFactory cf,
-        IMapper mapper,
         IShareRepository shareRepo,
         IBlockRepository blockRepo,
         IBalanceRepository balanceRepo,
         IPaymentRepository paymentRepo,
         IMasterClock clock,
         IMessageBus messageBus) :
-        base(cf, mapper, shareRepo, blockRepo, balanceRepo, paymentRepo, clock, messageBus)
+        base(cf, shareRepo, blockRepo, balanceRepo, paymentRepo, clock, messageBus)
     {
-        Contract.RequiresNonNull(ctx);
+        Contract.RequiresNonNull(jsonSerializerSettings);
         Contract.RequiresNonNull(balanceRepo);
         Contract.RequiresNonNull(paymentRepo);
 
-        this.ctx = ctx;
+        this.jsonSerializerSettings = jsonSerializerSettings;
     }
 
-    protected readonly IComponentContext ctx;
+    protected readonly JsonSerializerSettings jsonSerializerSettings;
     protected RpcClient rpcClient;
     protected BitcoinPoolConfigExtra extraPoolConfig;
     protected BitcoinDaemonEndpointConfigExtra extraPoolEndpointConfig;
@@ -67,7 +63,6 @@ public class BitcoinPayoutHandler : PayoutHandlerBase,
 
         logger = LogUtil.GetPoolScopedLogger(typeof(BitcoinPayoutHandler), pc);
 
-        var jsonSerializerSettings = ctx.Resolve<JsonSerializerSettings>();
         rpcClient = new RpcClient(pc.Daemons.First(), jsonSerializerSettings, messageBus, pc.Id);
 
         return Task.CompletedTask;

@@ -2,8 +2,7 @@ using System.Collections.Concurrent;
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
-using Autofac;
-using Autofac.Features.Metadata;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
@@ -23,7 +22,8 @@ namespace Miningcore.Payments;
 /// </summary>
 public class PayoutManager : BackgroundService
 {
-    public PayoutManager(IComponentContext ctx,
+    public PayoutManager(
+        IServiceProvider serviceProvider,
         IConnectionFactory cf,
         IBlockRepository blockRepo,
         IShareRepository shareRepo,
@@ -31,14 +31,14 @@ public class PayoutManager : BackgroundService
         ClusterConfig clusterConfig,
         IMessageBus messageBus)
     {
-        Contract.RequiresNonNull(ctx);
+        Contract.RequiresNonNull(serviceProvider);
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(blockRepo);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(balanceRepo);
         Contract.RequiresNonNull(messageBus);
 
-        this.ctx = ctx;
+        this.serviceProvider = serviceProvider;
         this.cf = cf;
         this.blockRepo = blockRepo;
         this.shareRepo = shareRepo;
@@ -54,7 +54,7 @@ public class PayoutManager : BackgroundService
     private readonly IBalanceRepository balanceRepo;
     private readonly IBlockRepository blockRepo;
     private readonly IConnectionFactory cf;
-    private readonly IComponentContext ctx;
+    private readonly IServiceProvider serviceProvider;
     private readonly IShareRepository shareRepo;
     private readonly IMessageBus messageBus;
     private readonly TimeSpan interval;
@@ -89,17 +89,12 @@ public class PayoutManager : BackgroundService
 
             try
             {
-                var family = poolConfig.Template.Family;
-
                 // resolve payout handler
-                var handlerImpl = ctx.Resolve<IEnumerable<Meta<Lazy<IPayoutHandler, CoinFamilyAttribute>>>>()
-                    .First(x => x.Value.Metadata.SupportedFamilies.Contains(family)).Value;
-
-                var handler = handlerImpl.Value;
+                var handler = serviceProvider.GetRequiredService<IPayoutHandler>();
                 await handler.ConfigureAsync(clusterConfig, poolConfig, ct);
 
                 // resolve payout scheme
-                var scheme = ctx.ResolveKeyed<IPayoutScheme>(poolConfig.PaymentProcessing.PayoutScheme);
+                var scheme = serviceProvider.GetRequiredKeyedService<IPayoutScheme>(poolConfig.PaymentProcessing.PayoutScheme);
 
                 await UpdatePoolBalancesAsync(pool, poolConfig, handler, scheme, ct);
                 await PayoutPoolBalancesAsync(pool, poolConfig, handler, ct);

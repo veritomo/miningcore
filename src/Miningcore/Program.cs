@@ -5,12 +5,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Serialization;
-using Autofac;
-using Autofac.Extensions.DependencyInjection;
-using Autofac.Features.Metadata;
-using AutoMapper;
-using FluentValidation;
-using McMaster.Extensions.CommandLineUtils;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -18,19 +12,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.IO;
-using Miningcore.Api;
 using Miningcore.Api.Controllers;
 using Miningcore.Api.Middlewares;
 using Miningcore.Api.Responses;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
-using Miningcore.Messaging;
 using Miningcore.Mining;
-using Miningcore.Notifications;
-using Miningcore.Payments;
-using Miningcore.Persistence;
-using Miningcore.Persistence.Postgres;
-using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Util;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
@@ -55,36 +42,45 @@ namespace Miningcore;
 
 public class Program : BackgroundService
 {
+    private sealed record CliOptions(
+        bool ShowVersion,
+        bool ShowHelp,
+        bool DumpConfig,
+        string? ConfigFile,
+        string? ShareRecoveryFile);
+
     public static async Task Main(string[] args)
     {
         try
         {
             AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
 
-            var app = ParseCommandLine(args);
+            var cli = ParseCommandLine(args);
 
-            if(versionOption.HasValue())
+            if(cli.ShowVersion)
             {
-                app.ShowVersion();
+                Console.WriteLine($"Miningcore {GetVersion()}");
                 return;
             }
 
-            if(dumpConfigOption.HasValue())
+            if(cli.ShowHelp || string.IsNullOrEmpty(cli.ConfigFile))
             {
+                PrintHelp();
+                return;
+            }
+
+            if(cli.DumpConfig)
+            {
+                clusterConfig = ReadConfig(cli.ConfigFile);
                 DumpParsedConfig(clusterConfig);
-                return;
-            }
-
-            if(!configFileOption.HasValue())
-            {
-                app.ShowHelp();
                 return;
             }
 
             Logo();
 
-            isShareRecoveryMode = shareRecoveryOption.HasValue();
-            clusterConfig = ReadConfig(configFileOption.Value());
+            shareRecoveryFile = cli.ShareRecoveryFile;
+            isShareRecoveryMode = !string.IsNullOrEmpty(shareRecoveryFile);
+            clusterConfig = ReadConfig(cli.ConfigFile);
 
             ValidateConfig();
 
@@ -92,11 +88,11 @@ public class Program : BackgroundService
             LogRuntimeInfo();
             ValidateRuntimeEnvironment();
 
+            var postgresConnectionString = BuildPostgresConnectionString();
+
             var hostBuilder = new HostBuilder();
 
             hostBuilder
-                .UseServiceProviderFactory(new AutofacServiceProviderFactory())
-                .ConfigureContainer((Action<ContainerBuilder>) ConfigureAutofac)
                 .UseNLog()
                 .ConfigureLogging(logging =>
                 {
@@ -104,12 +100,16 @@ public class Program : BackgroundService
                     logging.AddNLog();
                     logging.SetMinimumLevel(LogLevel.Trace);
                 })
-                .ConfigureServices((ctx, services) =>
+                .ConfigureServices((_, services) =>
                 {
                     services.AddHttpClient();
                     services.AddMemoryCache();
 
-                    ConfigureBackgroundServices(services);
+                    services.AddMiningcoreServices(clusterConfig, pools, gcStats, postgresConnectionString);
+
+                    if(clusterConfig.PaymentProcessing?.Enabled != true ||
+                       !clusterConfig.Pools.Any(x => x.PaymentProcessing?.Enabled == true))
+                        logger.Info("Payment processing is not enabled");
 
                     // MUST BE THE LAST REGISTERED HOSTED SERVICE!
                     services.AddHostedService<Program>();
@@ -135,8 +135,9 @@ public class Program : BackgroundService
                     builder.ConfigureServices(services =>
                     {
                         // Controllers
-                        services.AddSingleton<PoolApiController, PoolApiController>();
-                        services.AddSingleton<AdminApiController, AdminApiController>();
+                        services.AddSingleton<PoolApiController>();
+                        services.AddSingleton<AdminApiController>();
+                        services.AddSingleton<ClusterApiController>();
 
                         // MVC
                         services.AddSingleton<IHttpContextAccessor, HttpContextAccessor>();
@@ -150,7 +151,7 @@ public class Program : BackgroundService
                         {
                             options.JsonSerializerOptions.WriteIndented = true;
 
-                            if(!clusterConfig.Api.LegacyNullValueHandling)
+                            if(clusterConfig.Api?.LegacyNullValueHandling != true)
                                 options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
                         });
 
@@ -237,64 +238,27 @@ public class Program : BackgroundService
         }
     }
 
-    private static void ConfigureBackgroundServices(IServiceCollection services)
-    {
-        // Share processing
-        services.AddHostedService<ShareRecorder>();
-
-        // API
-        if(clusterConfig.Api == null || clusterConfig.Api.Enabled)
-            services.AddHostedService<MetricsPublisher>();
-
-        // Payment processing
-        if(clusterConfig.PaymentProcessing?.Enabled == true &&
-           clusterConfig.Pools.Any(x => x.PaymentProcessing?.Enabled == true))
-            services.AddHostedService<PayoutManager>();
-        else
-            logger.Info("Payment processing is not enabled");
-
-        // Pool stats
-        services.AddHostedService<StatsRecorder>();
-    }
-
     private static IHost host;
-    private readonly IComponentContext container;
+    private readonly IServiceProvider serviceProvider;
     private readonly IHostApplicationLifetime hal;
     private static ILogger logger;
-    private static CommandOption versionOption;
-    private static CommandOption configFileOption;
-    private static CommandOption dumpConfigOption;
-    private static CommandOption shareRecoveryOption;
+    private static string? shareRecoveryFile;
     private static bool isShareRecoveryMode;
     private static ClusterConfig clusterConfig;
     private static readonly ConcurrentDictionary<string, IMiningPool> pools = new();
     private static readonly AdminGcStats gcStats = new();
 
-    public Program(IComponentContext container, IHostApplicationLifetime hal)
+    public Program(IServiceProvider serviceProvider, IHostApplicationLifetime hal)
     {
-        this.container = container;
+        this.serviceProvider = serviceProvider;
         this.hal = hal;
-    }
-
-    private static void ConfigureAutofac(ContainerBuilder builder)
-    {
-        builder.RegisterAssemblyModules(typeof(AutofacModule).GetTypeInfo().Assembly);
-        builder.RegisterInstance(clusterConfig);
-        builder.RegisterInstance(pools);
-        builder.RegisterInstance(gcStats);
-
-        // AutoMapper
-        var amConf = new MapperConfiguration(cfg => { cfg.AddProfile(new AutoMapperProfile()); });
-        builder.Register((ctx, parms) => amConf.CreateMapper());
-
-        ConfigurePersistence(builder);
     }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         if(isShareRecoveryMode)
         {
-            await RecoverSharesAsync(shareRecoveryOption.Value());
+            await RecoverSharesAsync(shareRecoveryFile!);
             return;
         }
 
@@ -308,7 +272,7 @@ public class Program : BackgroundService
             .Where(config => config.Enabled)
             .Select(config => RunPool(config, coinTemplates, ct));
 
-        await Guard(()=> Task.WhenAll(tasks), ex =>
+        await Guard(() => Task.WhenAll(tasks), ex =>
         {
             switch(ex)
             {
@@ -337,12 +301,8 @@ public class Program : BackgroundService
 
         poolConfig.Template = template;
 
-        // resolve implementation
-        var poolImpl = container.Resolve<IEnumerable<Meta<Lazy<IMiningPool, CoinFamilyAttribute>>>>()
-            .First(x => x.Value.Metadata.SupportedFamilies.Contains(poolConfig.Template.Family)).Value;
-
         // configure
-        var pool = poolImpl.Value;
+        var pool = serviceProvider.GetRequiredService<IMiningPool>();
         pool.Configure(poolConfig, clusterConfig);
         pools[poolConfig.Id] = pool;
 
@@ -352,7 +312,7 @@ public class Program : BackgroundService
 
     private Task RecoverSharesAsync(string recoveryFilename)
     {
-        var shareRecorder = container.Resolve<ShareRecorder>();
+        var shareRecorder = serviceProvider.GetRequiredService<ShareRecorder>();
         return shareRecorder.RecoverSharesAsync(recoveryFilename);
     }
 
@@ -389,9 +349,9 @@ public class Program : BackgroundService
             }
         }
 
-        catch(ValidationException ex)
+        catch(ConfigValidationException ex)
         {
-            Console.Error.WriteLine($"Configuration is not valid:\n\n{string.Join("\n", ex.Errors.Select(x => "=> " + x.ErrorMessage))}");
+            Console.Error.WriteLine($"Configuration is not valid:\n\n{string.Join("\n", ex.Errors.Select(x => "=> " + x))}");
             throw new PoolStartupException(string.Empty);
         }
     }
@@ -407,24 +367,67 @@ public class Program : BackgroundService
         }));
     }
 
-    private static CommandLineApplication ParseCommandLine(string[] args)
+    private static CliOptions ParseCommandLine(string[] args)
     {
-        var app = new CommandLineApplication
+        bool showVersion = false;
+        bool showHelp = false;
+        bool dumpConfig = false;
+        string? configFile = null;
+        string? recoveryFile = null;
+
+        for(var i = 0; i < args.Length; i++)
         {
-            FullName = "Miningcore",
-            ShortVersionGetter = GetVersion,
-            LongVersionGetter = GetVersion
-        };
+            switch(args[i])
+            {
+                case "-v":
+                case "--version":
+                    showVersion = true;
+                    break;
 
-        versionOption = app.Option("-v|--version", "Version Information", CommandOptionType.NoValue);
-        configFileOption = app.Option("-c|--config <configfile>", "Configuration File", CommandOptionType.SingleValue);
-        dumpConfigOption = app.Option("-dc|--dumpconfig", "Dump the configuration (useful for trouble-shooting typos in the config file)",CommandOptionType.NoValue);
-        shareRecoveryOption = app.Option("-rs", "Import lost shares using existing recovery file", CommandOptionType.SingleValue);
-        app.HelpOption("-? | -h | --help");
+                case "-?":
+                case "-h":
+                case "--help":
+                    showHelp = true;
+                    break;
 
-        app.Execute(args);
+                case "-dc":
+                case "--dumpconfig":
+                    dumpConfig = true;
+                    break;
 
-        return app;
+                case "-c":
+                case "--config":
+                    if(i + 1 >= args.Length)
+                        throw new PoolStartupException($"Missing value for {args[i]}");
+                    configFile = args[++i];
+                    break;
+
+                case "-rs":
+                    if(i + 1 >= args.Length)
+                        throw new PoolStartupException($"Missing value for {args[i]}");
+                    recoveryFile = args[++i];
+                    break;
+
+                default:
+                    throw new PoolStartupException($"Unrecognized option '{args[i]}'");
+            }
+        }
+
+        return new CliOptions(showVersion, showHelp, dumpConfig, configFile, recoveryFile);
+    }
+
+    private static void PrintHelp()
+    {
+        Console.WriteLine("""
+            Usage: Miningcore [options]
+
+            Options:
+              -v | --version              Show version information
+              -c | --config <configfile>  Configuration file
+              -dc | --dumpconfig          Dump the parsed configuration
+              -rs <recoveryfile>          Import lost shares using existing recovery file
+              -? | -h | --help            Show help information
+            """);
     }
 
     private static ClusterConfig ReadConfig(string file)
@@ -614,7 +617,7 @@ public class Program : BackgroundService
 
     private static Task PreFlightChecks(IServiceProvider services)
     {
-        var rmsm = services.GetService<RecyclableMemoryStreamManager>();
+        var rmsm = services.GetRequiredService<RecyclableMemoryStreamManager>();
 
         // Configure RecyclableMemoryStream
         rmsm.MaximumFreeSmallPoolBytes = clusterConfig.Memory?.RmsmMaximumFreeSmallPoolBytes ?? 0x100000;   // 1 MB
@@ -623,17 +626,13 @@ public class Program : BackgroundService
         return Task.CompletedTask;
     }
 
-    private static void ConfigurePersistence(ContainerBuilder builder)
+    private static string BuildPostgresConnectionString()
     {
         if(clusterConfig.Persistence?.Postgres == null)
             throw new PoolStartupException("Postgres persistence is not configured!");
 
-        ConfigurePostgres(clusterConfig.Persistence.Postgres, builder);
-    }
+        var pgConfig = clusterConfig.Persistence.Postgres;
 
-    private static void ConfigurePostgres(PostgresConfig pgConfig, ContainerBuilder builder)
-    {
-        // validate config
         if(string.IsNullOrEmpty(pgConfig.Host))
             throw new PoolStartupException("Postgres configuration: invalid or missing 'host'");
 
@@ -646,7 +645,6 @@ public class Program : BackgroundService
         if(string.IsNullOrEmpty(pgConfig.User))
             throw new PoolStartupException("Postgres configuration: invalid or missing 'user'");
 
-        // build connection string
         var connectionString = new StringBuilder($"Server={pgConfig.Host};Port={pgConfig.Port};Database={pgConfig.Database};User Id={pgConfig.User};Password={pgConfig.Password};");
 
         if(pgConfig.Tls)
@@ -668,24 +666,14 @@ public class Program : BackgroundService
 
         connectionString.Append($"CommandTimeout={pgConfig.CommandTimeout ?? 300};");
 
-        logger.Debug(()=> $"Using postgres connection string: {connectionString}");
+        logger.Debug(() => $"Using postgres connection string: {connectionString}");
 
-        // register connection factory
-        builder.RegisterInstance(new PgConnectionFactory(connectionString.ToString()))
-            .AsImplementedInterfaces();
-
-        // register repositories
-        builder.RegisterAssemblyTypes(Assembly.GetExecutingAssembly())
-            .Where(t =>
-                t?.Namespace?.StartsWith(typeof(ShareRepository).Namespace) == true)
-            .AsImplementedInterfaces()
-            .SingleInstance();
+        return connectionString.ToString();
     }
 
-    private Dictionary<string, CoinTemplate> LoadCoinTemplates()
+    private static Dictionary<string, CoinTemplate> LoadCoinTemplates()
     {
-        var basePath = Path.GetDirectoryName(Assembly.GetEntryAssembly().Location);
-        var defaultTemplates = Path.Combine(basePath, "coins.json");
+        var defaultTemplates = Path.Combine(AppContext.BaseDirectory, "coins.json");
 
         // make sure default templates are loaded first
         clusterConfig.CoinTemplates = new[]
@@ -695,7 +683,7 @@ public class Program : BackgroundService
         .Concat(clusterConfig.CoinTemplates != null ? clusterConfig.CoinTemplates.Where(x => x != defaultTemplates) : Array.Empty<string>())
         .ToArray();
 
-        return CoinTemplateLoader.Load(container, clusterConfig.CoinTemplates);
+        return CoinTemplateLoader.Load(clusterConfig.CoinTemplates);
     }
 
     private static void UseIpWhiteList(IApplicationBuilder app, bool defaultToLoopback, string[] locations, string[] whitelist)

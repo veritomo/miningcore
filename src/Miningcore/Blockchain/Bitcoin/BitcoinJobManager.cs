@@ -1,4 +1,3 @@
-using Autofac;
 using Miningcore.Blockchain.Bitcoin.Configuration;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
@@ -19,11 +18,11 @@ namespace Miningcore.Blockchain.Bitcoin;
 public class BitcoinJobManager : BitcoinJobManagerBase<BitcoinJob>
 {
     public BitcoinJobManager(
-        IComponentContext ctx,
+        JsonSerializerSettings serializerSettings,
         IMasterClock clock,
         IMessageBus messageBus,
         IExtraNonceProvider extraNonceProvider) :
-        base(ctx, clock, messageBus, extraNonceProvider)
+        base(serializerSettings, clock, messageBus, extraNonceProvider)
     {
     }
 

@@ -1,11 +1,13 @@
-using Autofac;
-using Microsoft.AspNetCore.Mvc;
-using Miningcore.Extensions;
-using Miningcore.Mining;
-using Miningcore.Persistence.Repositories;
-using Miningcore.Util;
 using System.Collections.Concurrent;
 using System.Net;
+using Microsoft.AspNetCore.Mvc;
+using Miningcore.Configuration;
+using Miningcore.Extensions;
+using Miningcore.Mapping;
+using Miningcore.Mining;
+using Miningcore.Persistence;
+using Miningcore.Persistence.Repositories;
+using Miningcore.Util;
 using NLog;
 
 namespace Miningcore.Api.Controllers;
@@ -14,13 +16,20 @@ namespace Miningcore.Api.Controllers;
 [ApiController]
 public class AdminApiController : ApiControllerBase
 {
-    public AdminApiController(IComponentContext ctx) : base(ctx)
+    public AdminApiController(
+        ClusterConfig clusterConfig,
+        IConnectionFactory cf,
+        Responses.AdminGcStats gcStats,
+        IMinerRepository minerRepo,
+        ConcurrentDictionary<string, IMiningPool> pools,
+        IPaymentRepository paymentsRepo,
+        IBalanceRepository balanceRepo) : base(clusterConfig, cf)
     {
-        gcStats = ctx.Resolve<Responses.AdminGcStats>();
-        minerRepo = ctx.Resolve<IMinerRepository>();
-        pools = ctx.Resolve<ConcurrentDictionary<string, IMiningPool>>();
-        paymentsRepo = ctx.Resolve<IPaymentRepository>();
-        balanceRepo = ctx.Resolve<IBalanceRepository>();
+        this.gcStats = gcStats;
+        this.minerRepo = minerRepo;
+        this.pools = pools;
+        this.paymentsRepo = paymentsRepo;
+        this.balanceRepo = balanceRepo;
     }
 
     private readonly IPaymentRepository paymentsRepo;
@@ -71,7 +80,7 @@ public class AdminApiController : ApiControllerBase
         if(result == null)
             throw new ApiException("No settings found", HttpStatusCode.NotFound);
 
-        return mapper.Map<Responses.MinerSettings>(result);
+        return ModelMapper.ToApiMinerSettings(result);
     }
 
     [HttpPost("pools/{poolId}/miners/{address}/settings")]
@@ -87,7 +96,7 @@ public class AdminApiController : ApiControllerBase
             throw new ApiException("Invalid or missing settings", HttpStatusCode.BadRequest);
 
         // map settings
-        var mapped = mapper.Map<Persistence.Model.MinerSettings>(settings);
+        var mapped = ModelMapper.ToModel(settings);
 
         // clamp limit
         if(pool.PaymentProcessing != null)
@@ -105,7 +114,7 @@ public class AdminApiController : ApiControllerBase
 
         logger.Info(()=> $"Updated settings for pool {pool.Id}, miner {address}");
 
-        return mapper.Map<Responses.MinerSettings>(result);
+        return ModelMapper.ToApiMinerSettings(result);
     }
 
     #endregion // Actions

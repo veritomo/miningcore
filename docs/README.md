@@ -1,15 +1,16 @@
 # Miningcore Documentation
 
-Welcome to the [veritomo/miningcore](https://github.com/veritomo/miningcore) documentation. Miningcore is a high-performance, multi-currency mining pool engine built on .NET 6 and PostgreSQL.
+Welcome to the [veritomo/miningcore](https://github.com/veritomo/miningcore) documentation. Miningcore is a high-performance, Linux-only, Bitcoin-only mining pool engine built on **.NET 11** (`Native AOT`) and **PostgreSQL**.
 
 ## Table of Contents
 
-- [Configuration](configuration.md) — Cluster, database, API, Stratum port, and coin-specific settings
-- [REST API & Notifications](api.md) — REST API (v1/v2), Admin API, WebSocket event stream, and Prometheus metrics
-- [Coin Daemon & Wallet RPC](coin-daemons.md) — Example daemon and wallet RPC startup flags
+- [Architecture & Modernization Roadmap](architecture.md) — Target architecture, share storage design, PPLNS/PPS+ model, and Native AOT roadmap
+- [Bitcoin Consensus, Stratum & Cryptography Reference](bitcoin-protocol.md) — Supported address formats (`P2PKH`, `P2SH`, Bech32 `v0`, Taproot `P2TR`), coinbase serialization, BIP141 SegWit blocks, BIP320 ASICBoost, and work uniqueness
+- [Configuration](configuration.md) — Cluster, PostgreSQL, Minimal API, rate limiting, Stratum port, and Bitcoin pool settings
+- [REST API & Metrics](api.md) — Minimal API (v1/v2), Admin API, and `System.Diagnostics.Metrics` `/metrics` exposition
+- [Bitcoin Core RPC Setup](coin-daemons.md) — Recommended `bitcoind` startup flags and security guidance
 
 ## Useful Repository References
 
-- [Example Pool Configurations](../examples)
-- [Supported Coin Templates (`coins.json`)](../src/Miningcore/coins.json)
-- [JSON Config Schema (`config.schema.json`)](../src/Miningcore/config.schema.json)
+- [Example Pool Configuration (`examples/bitcoin_pool.json`)](../examples/bitcoin_pool.json)
+- [Container Build (`Dockerfile`)](../Dockerfile)

@@ -32,3 +32,4 @@ COPY --from=build /app/publish/Miningcore /app/Miningcore
 USER $APP_UID
 EXPOSE 3333 4000
 ENTRYPOINT ["/app/Miningcore"]
+CMD ["-c", "/app/config.json"]

@@ -157,7 +157,7 @@ public class BitcoinJobManager
                         logger.LogCritical("Startup coinbase failed decoderawtransaction self-check: {Message} (Code {Code})",
                             decodeResponse.Error.Message, decodeResponse.Error.Code);
                         throw new PoolStartupException(
-                            $"Coinbase failed decoderawtransaction self-check: {decodeResponse.Error.Message}", poolConfig.Id);
+                            $"Coinbase failed decoderawtransaction self-check: {decodeResponse.Error.Message}");
                     }
 
                     coinbaseValidated = true;
@@ -448,8 +448,8 @@ public class BitcoinJobManager
 
         if(!accepted)
         {
-            logger.LogWarning("Block {BlockHeight} [{BlockHash}] submission failed for pool {PoolId} because block was not found after submission",
-                share.BlockHeight, share.BlockHash, poolConfig.Id);
+            logger.LogWarning("Block {BlockHeight} [{BlockHash}] submission failed because block was not found after submission",
+                share.BlockHeight, share.BlockHash);
 
             if(acceptResult.Error != null)
                 await SaveUnsubmittedBlockAsync(share.BlockHeight, blockHash, blockHex);
@@ -563,7 +563,7 @@ public class BitcoinJobManager
                 .ToArray();
 
             if(errors.Any())
-                throw new PoolStartupException($"Init RPC failed: {string.Join(", ", errors.Select(y => y.Error!.Message))}", poolConfig.Id);
+                throw new PoolStartupException($"Init RPC failed: {string.Join(", ", errors.Select(y => y.Error!.Message))}");
         }
 
         var validateAddressResponse = responses[0].Error == null ? responses[0].Response?.Deserialize(MiningcoreJsonContext.Default.ValidateAddressResponse) : null;
@@ -574,7 +574,7 @@ public class BitcoinJobManager
         network = BitcoinUtils.ParseNetwork(blockchainInfoResponse!.Chain);
 
         if(validateAddressResponse is not { IsValid: true })
-            throw new PoolStartupException($"Daemon reports pool-address '{poolConfig.Address}' as invalid", poolConfig.Id);
+            throw new PoolStartupException($"Daemon reports pool-address '{poolConfig.Address}' as invalid");
 
         poolScriptPubKey = BitcoinUtils.AddressToScriptPubKey(poolConfig.Address, network);
 
@@ -591,7 +591,7 @@ public class BitcoinJobManager
         else if(submitBlockResponse.Error?.Code == -1)
             hasSubmitBlockMethod = true;
         else
-            throw new PoolStartupException("Unable detect block submission RPC method", poolConfig.Id);
+            throw new PoolStartupException("Unable detect block submission RPC method");
 
         await UpdateNetworkStatsAsync(ct);
 
@@ -615,14 +615,14 @@ public class BitcoinJobManager
         Contract.RequiresNonNull(pc);
         Contract.RequiresNonNull(cc);
 
-        logger = loggerFactory.CreateLogger(pc.Id);
+        logger = loggerFactory.CreateLogger<BitcoinJobManager>();
         poolConfig = pc;
         clusterConfig = cc;
 
         if(pc.MaxActiveJobs.HasValue)
             maxActiveJobs = pc.MaxActiveJobs.Value;
 
-        rpc = new RpcClient(pc.Daemons.First(), serializerOptions, metrics, pc.Id);
+        rpc = new RpcClient(pc.Daemons.First(), serializerOptions, metrics);
     }
 
     public async Task StartAsync(CancellationToken ct)
@@ -685,7 +685,6 @@ public class BitcoinJobManager
 
         var (share, blockHex) = job.ProcessShare(worker, extraNonce2 ?? string.Empty, nTime ?? string.Empty, nonce ?? string.Empty, versionBits);
 
-        share.PoolId = poolConfig.Id;
         share.IpAddress = worker.RemoteEndpoint.Address.ToString();
         share.Miner = context.Miner;
         share.Worker = context.Worker;

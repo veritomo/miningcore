@@ -3,11 +3,6 @@ namespace Miningcore.Blockchain;
 public class Share
 {
     /// <summary>
-    /// The pool originating this share from
-    /// </summary>
-    public string PoolId { get; set; } = default!;
-
-    /// <summary>
     /// Who mined it (wallet address)
     /// </summary>
     public string Miner { get; set; } = default!;

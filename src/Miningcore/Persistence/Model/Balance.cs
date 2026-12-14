@@ -2,7 +2,6 @@ namespace Miningcore.Persistence.Model;
 
 public record Balance
 {
-    public string PoolId { get; init; } = string.Empty;
     public string Address { get; init; } = string.Empty;
 
     /// <summary>

@@ -2,7 +2,6 @@ namespace Miningcore.Api.Responses;
 
 public class Block
 {
-    public string PoolId { get; set; } = string.Empty;
     public ulong BlockHeight { get; set; }
     public double NetworkDifficulty { get; set; }
     public string Status { get; set; } = string.Empty;

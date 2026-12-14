@@ -19,22 +19,19 @@ namespace Miningcore.Rpc;
 /// </summary>
 public class RpcClient
 {
-    public RpcClient(DaemonEndpointConfig endPoint, JsonSerializerOptions serializerOptions, MetricsPublisher metrics, string poolId)
+    public RpcClient(DaemonEndpointConfig endPoint, JsonSerializerOptions serializerOptions, MetricsPublisher metrics)
     {
         Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(metrics);
-        Contract.Requires<ArgumentException>(!string.IsNullOrEmpty(poolId));
 
         config = endPoint;
         this.serializerOptions = serializerOptions;
         this.metrics = metrics;
-        this.poolId = poolId;
     }
 
     private readonly JsonSerializerOptions serializerOptions;
     protected readonly DaemonEndpointConfig config;
     private readonly MetricsPublisher metrics;
-    private readonly string poolId;
 
     private static readonly HttpClient httpClient = new(new HttpClientHandler
     {
@@ -149,7 +146,7 @@ public class RpcClient
         // deserialize response
         var result = JsonSerializer.Deserialize(responseContent, MiningcoreJsonContext.Default.JsonRpcResponse)!;
 
-        metrics.RecordRpcRequest(poolId, method, sw.Elapsed);
+        metrics.RecordRpcRequest(method, sw.Elapsed);
 
         return result;
     }
@@ -194,7 +191,7 @@ public class RpcClient
 
         var result = JsonSerializer.Deserialize(responseContent, MiningcoreJsonContext.Default.JsonRpcResponseOfJsonElementArray)!;
 
-        metrics.RecordRpcRequest(poolId, string.Join(", ", batch.Select(x => x.Method)), sw.Elapsed);
+        metrics.RecordRpcRequest(string.Join(", ", batch.Select(x => x.Method)), sw.Elapsed);
 
         return result;
     }

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -101,7 +100,7 @@ public class Program : BackgroundService
 
                 builder.Services.AddHttpClient();
                 builder.Services.AddMemoryCache();
-                builder.Services.AddMiningcoreServices(clusterConfig, pools, postgresConnectionString);
+                builder.Services.AddMiningcoreServices(clusterConfig, postgresConnectionString);
                 ConfigureApiServices(builder.Services, clusterConfig);
 
                 // MUST BE THE LAST REGISTERED HOSTED SERVICE!
@@ -124,7 +123,7 @@ public class Program : BackgroundService
                     {
                         services.AddHttpClient();
                         services.AddMemoryCache();
-                        services.AddMiningcoreServices(clusterConfig, pools, postgresConnectionString);
+                        services.AddMiningcoreServices(clusterConfig, postgresConnectionString);
 
                         // MUST BE THE LAST REGISTERED HOSTED SERVICE!
                         services.AddHostedService<Program>();
@@ -138,7 +137,7 @@ public class Program : BackgroundService
             ValidateRuntimeEnvironment(startupLogger);
 
             if(clusterConfig.PaymentProcessing?.Enabled != true ||
-               !clusterConfig.Pools.Any(x => x.PaymentProcessing?.Enabled == true))
+               clusterConfig.Pool.PaymentProcessing?.Enabled != true)
                 startupLogger.LogInformation("Payment processing is not enabled");
 
             await host.RunAsync();
@@ -190,7 +189,6 @@ public class Program : BackgroundService
     private static string? shareRecoveryFile;
     private static bool isShareRecoveryMode;
     private static ClusterConfig clusterConfig = null!;
-    private static readonly ConcurrentDictionary<string, BitcoinPool> pools = new();
 
     internal static void ConfigureApiServices(IServiceCollection services, ClusterConfig config)
     {
@@ -266,11 +264,7 @@ public class Program : BackgroundService
                 clusterConfig.InstanceId.Value,
                 !string.IsNullOrEmpty(clusterConfig.ClusterName) ? $" [{clusterConfig.ClusterName}]" : string.Empty);
 
-        var tasks = clusterConfig.Pools
-            .Where(config => config.Enabled)
-            .Select(config => RunPool(config, ct));
-
-        await Guard(() => Task.WhenAll(tasks), ex =>
+        await Guard(() => RunPool(ct), ex =>
         {
             switch(ex)
             {
@@ -290,15 +284,12 @@ public class Program : BackgroundService
         });
     }
 
-    private async Task RunPool(PoolConfig poolConfig, CancellationToken ct)
+    private Task RunPool(CancellationToken ct)
     {
-        // configure
         var pool = serviceProvider.GetRequiredService<BitcoinPool>();
-        pool.Configure(poolConfig, clusterConfig);
-        pools[poolConfig.Id] = pool;
+        pool.Configure(clusterConfig.Pool, clusterConfig);
 
-        // go
-        await pool.RunAsync(ct);
+        return pool.RunAsync(ct);
     }
 
     private Task RecoverSharesAsync(string recoveryFilename)
@@ -329,9 +320,6 @@ public class Program : BackgroundService
 
     private static void ValidateConfig()
     {
-        if(!clusterConfig.Pools.Any(x => x.Enabled))
-            throw new PoolStartupException("No pools are enabled.");
-
         try
         {
             clusterConfig.Validate();

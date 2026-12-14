@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -21,7 +20,7 @@ public class PayoutManager : BackgroundService
         ShareRepository shareRepo,
         BalanceRepository balanceRepo,
         ClusterConfig clusterConfig,
-        ConcurrentDictionary<string, BitcoinPool> pools,
+        BitcoinPool pool,
         ILogger<PayoutManager> logger)
     {
         Contract.RequiresNonNull(serviceProvider);
@@ -29,7 +28,7 @@ public class PayoutManager : BackgroundService
         Contract.RequiresNonNull(blockRepo);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(balanceRepo);
-        Contract.RequiresNonNull(pools);
+        Contract.RequiresNonNull(pool);
         Contract.RequiresNonNull(logger);
 
         this.serviceProvider = serviceProvider;
@@ -38,7 +37,7 @@ public class PayoutManager : BackgroundService
         this.shareRepo = shareRepo;
         this.balanceRepo = balanceRepo;
         this.clusterConfig = clusterConfig;
-        this.pools = pools;
+        this.pool = pool;
         this.logger = logger;
 
         interval = TimeSpan.FromSeconds(clusterConfig.PaymentProcessing?.Interval is > 0 ?
@@ -52,7 +51,7 @@ public class PayoutManager : BackgroundService
     private readonly IServiceProvider serviceProvider;
     private readonly ShareRepository shareRepo;
     private readonly TimeSpan interval;
-    private readonly ConcurrentDictionary<string, BitcoinPool> pools;
+    private readonly BitcoinPool pool;
     private readonly ClusterConfig clusterConfig;
 
 #if !DEBUG
@@ -61,66 +60,65 @@ public class PayoutManager : BackgroundService
     private static readonly TimeSpan initialRunDelay = TimeSpan.FromSeconds(15);
 #endif
 
-    private async Task ProcessPoolsAsync(CancellationToken ct)
+    private async Task ProcessPoolAsync(CancellationToken ct)
     {
-        foreach(var pool in pools.Values.ToArray().Where(x => x.Config.Enabled && x.Config.PaymentProcessing?.Enabled == true))
+        var poolConfig = clusterConfig.Pool;
+        if(poolConfig.PaymentProcessing?.Enabled != true)
+            return;
+
+        logger.LogInformation("Processing payments");
+
+        try
         {
-            var poolConfig = pool.Config;
+            var handler = serviceProvider.GetRequiredService<BitcoinPayoutHandler>();
+            await handler.ConfigureAsync(clusterConfig, poolConfig, ct);
 
-            logger.LogInformation("Processing payments for pool {PoolId}", poolConfig.Id);
+            var scheme = serviceProvider.GetRequiredKeyedService<IPayoutScheme>(poolConfig.PaymentProcessing.PayoutScheme);
 
-            try
+            await UpdatePoolBalancesAsync(handler, scheme, ct);
+            await PayoutPoolBalancesAsync(poolConfig, handler, ct);
+        }
+
+        catch(InvalidOperationException ex)
+        {
+            logger.LogError(ex.InnerException ?? ex, "Payment processing failed");
+        }
+
+        catch(AggregateException ex)
+        {
+            switch(ex.InnerException)
             {
-                var handler = serviceProvider.GetRequiredService<BitcoinPayoutHandler>();
-                await handler.ConfigureAsync(clusterConfig, poolConfig, ct);
+                case HttpRequestException httpEx:
+                    logger.LogError("Payment processing failed: {Message}", httpEx.Message);
+                    break;
 
-                var scheme = serviceProvider.GetRequiredKeyedService<IPayoutScheme>(poolConfig.PaymentProcessing!.PayoutScheme);
-
-                await UpdatePoolBalancesAsync(pool, poolConfig, handler, scheme, ct);
-                await PayoutPoolBalancesAsync(pool, poolConfig, handler, ct);
+                default:
+                    logger.LogError(ex.InnerException, "Payment processing failed");
+                    break;
             }
+        }
 
-            catch(InvalidOperationException ex)
-            {
-                logger.LogError(ex.InnerException ?? ex, "[{PoolId}] Payment processing failed", poolConfig.Id);
-            }
-
-            catch(AggregateException ex)
-            {
-                switch(ex.InnerException)
-                {
-                    case HttpRequestException httpEx:
-                        logger.LogError("[{PoolId}] Payment processing failed: {Message}", poolConfig.Id, httpEx.Message);
-                        break;
-
-                    default:
-                        logger.LogError(ex.InnerException, "[{PoolId}] Payment processing failed", poolConfig.Id);
-                        break;
-                }
-            }
-
-            catch(Exception ex)
-            {
-                logger.LogError(ex, "[{PoolId}] Payment processing failed", poolConfig.Id);
-            }
+        catch(Exception ex)
+        {
+            logger.LogError(ex, "Payment processing failed");
         }
     }
 
-    private async Task UpdatePoolBalancesAsync(BitcoinPool pool, PoolConfig poolConfig, BitcoinPayoutHandler handler, IPayoutScheme scheme, CancellationToken ct)
+    private async Task UpdatePoolBalancesAsync(BitcoinPayoutHandler handler, IPayoutScheme scheme, CancellationToken ct)
     {
-        var pendingBlocks = await cf.Run(con => blockRepo.GetPendingBlocksForPoolAsync(con, poolConfig.Id));
+        var pendingBlocks = await cf.Run(con => blockRepo.GetPendingBlocksForPoolAsync(con));
         var updatedBlocks = await handler.ClassifyBlocksAsync(pool, pendingBlocks, ct);
 
         if(updatedBlocks.Any())
         {
             foreach(var block in updatedBlocks.OrderBy(x => x.Created))
             {
-                logger.LogInformation("Processing payments for pool {PoolId}, block {BlockHeight}", poolConfig.Id, block.BlockHeight);
+                logger.LogInformation("Processing payments for block {BlockHeight}", block.BlockHeight);
 
                 await cf.RunTx(async (con, tx) =>
                 {
                     if(!block.Effort.HasValue)
-                        await CalculateBlockEffortAsync(pool, poolConfig, block, handler, ct);
+                        await CalculateBlockEffortAsync(block, handler, ct);
 
                     switch(block.Status)
                     {
@@ -141,26 +139,26 @@ public class PayoutManager : BackgroundService
         }
 
         else
-            logger.LogInformation("No updated blocks for pool {PoolId}", poolConfig.Id);
+            logger.LogInformation("No updated blocks");
     }
 
-    private async Task PayoutPoolBalancesAsync(BitcoinPool pool, PoolConfig config, BitcoinPayoutHandler handler, CancellationToken ct)
+    private async Task PayoutPoolBalancesAsync(PoolConfig config, BitcoinPayoutHandler handler, CancellationToken ct)
     {
         var poolBalancesOverMinimum = await cf.Run(con =>
-            balanceRepo.GetPoolBalancesOverThresholdAsync(con, config.Id, config.PaymentProcessing!.MinimumPayment));
+            balanceRepo.GetPoolBalancesOverThresholdAsync(con, config.PaymentProcessing!.MinimumPayment));
 
         if(poolBalancesOverMinimum.Length > 0)
             await handler.PayoutAsync(pool, poolBalancesOverMinimum, ct);
         else
-            logger.LogInformation("No balances over configured minimum payout for pool {PoolId}", config.Id);
+            logger.LogInformation("No balances over configured minimum payout");
     }
 
-    private async Task CalculateBlockEffortAsync(BitcoinPool pool, PoolConfig poolConfig, Block block, BitcoinPayoutHandler handler, CancellationToken ct)
+    private async Task CalculateBlockEffortAsync(Block block, BitcoinPayoutHandler handler, CancellationToken ct)
     {
         var from = DateTime.MinValue;
         var to = block.Created;
 
-        var lastBlock = await cf.Run(con => blockRepo.GetBlockBeforeAsync(con, poolConfig.Id, new[]
+        var lastBlock = await cf.Run(con => blockRepo.GetBlockBeforeAsync(con, new[]
         {
             BlockStatus.Confirmed,
             BlockStatus.Orphaned,
@@ -171,7 +169,7 @@ public class PayoutManager : BackgroundService
             from = lastBlock.Created;
 
         block.Effort = await cf.Run(con =>
-            shareRepo.GetEffectiveAccumulatedShareDifficultyBetweenAsync(con, pool.Config.Id, from, to, ct));
+            shareRepo.GetEffectiveAccumulatedShareDifficultyBetweenAsync(con, from, to, ct));
 
         if(block.Effort.HasValue)
             block.Effort = handler.AdjustBlockEffort(block.Effort.Value);
@@ -181,7 +179,7 @@ public class PayoutManager : BackgroundService
     {
         logger.LogInformation("Online");
 
-        // Allow all pools to actually come up before the first payment processing run
+        // Allow pool to come up before the first payment processing run
         await Task.Delay(initialRunDelay, ct);
 
         using var timer = new PeriodicTimer(interval);
@@ -190,7 +188,7 @@ public class PayoutManager : BackgroundService
         {
             try
             {
-                await ProcessPoolsAsync(ct);
+                await ProcessPoolAsync(ct);
             }
 
             catch(OperationCanceledException)

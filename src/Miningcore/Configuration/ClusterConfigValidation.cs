@@ -119,9 +119,6 @@ public partial class PoolConfig
 {
     internal void Validate(List<string> errors)
     {
-        if(string.IsNullOrEmpty(Id))
-            errors.Add("Pool: id missing or empty");
-
         if(Ports == null || Ports.Count == 0)
         {
             errors.Add("Pool: Stratum port config missing or empty");
@@ -166,28 +163,10 @@ public partial class ClusterConfig
         if(InstanceId is 0)
             errors.Add("instanceId must either be omitted or be non-zero");
 
-        if(Pools == null || Pools.Length == 0)
-        {
-            errors.Add("Pools configuration is missing or empty");
-        }
+        if(Pool == null)
+            errors.Add("Pool configuration is missing");
         else
-        {
-            var duplicatePool = Pools.GroupBy(x => x.Id).FirstOrDefault(g => g.Count() > 1);
-            if(duplicatePool != null)
-                errors.Add($"Duplicate pool id '{duplicatePool.Key}'");
-
-            var duplicatePort = Pools
-                .Where(x => x.Ports?.Any() == true)
-                .SelectMany(x => x.Ports.Keys)
-                .GroupBy(x => x)
-                .FirstOrDefault(g => g.Count() > 1);
-
-            if(duplicatePort != null)
-                errors.Add($"Stratum port {duplicatePort.Key} assigned multiple times");
-
-            foreach(var pool in Pools)
-                pool.Validate(errors);
-        }
+            Pool.Validate(errors);
 
         if(errors.Count > 0)
             throw new ConfigValidationException(errors);

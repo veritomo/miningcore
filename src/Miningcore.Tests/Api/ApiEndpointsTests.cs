@@ -1,15 +1,14 @@
 using System;
-using System.Collections.Concurrent;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Notifications;
 using Xunit;
@@ -27,14 +26,7 @@ public class ApiEndpointsTests : TestBase
             Enabled = true,
             RateLimiting = rateLimiting ?? new ApiRateLimitingConfig { Enabled = false }
         },
-        Pools =
-        [
-            new PoolConfig
-            {
-                Id = "btc1",
-                Enabled = true
-            }
-        ]
+        Pool = new PoolConfig()
     };
 
     private static async Task<WebApplication> StartTestServerAsync(ClusterConfig config)
@@ -45,7 +37,7 @@ public class ApiEndpointsTests : TestBase
 
         builder.Services.AddHttpClient();
         builder.Services.AddMemoryCache();
-        builder.Services.AddMiningcoreServices(config, new ConcurrentDictionary<string, BitcoinPool>(), TestConnectionString);
+        builder.Services.AddMiningcoreServices(config, TestConnectionString);
         Program.ConfigureApiServices(builder.Services, config);
 
         var app = builder.Build();
@@ -65,7 +57,7 @@ public class ApiEndpointsTests : TestBase
         try
         {
             var metrics = app.Services.GetRequiredService<MetricsPublisher>();
-            metrics.RecordConnections("btc1", 7);
+            metrics.RecordConnections(7);
 
             using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
 
@@ -78,7 +70,7 @@ public class ApiEndpointsTests : TestBase
             var helpResp = await client.GetAsync("/api/help");
             Assert.Equal(HttpStatusCode.OK, helpResp.StatusCode);
             var helpText = await helpResp.Content.ReadAsStringAsync();
-            Assert.Contains("GET   -> api/pools", helpText);
+            Assert.Contains("GET   -> api/pool\n", helpText);
             Assert.Contains("POST  -> api/admin/forcegc", helpText);
 
             // Prometheus metrics endpoint
@@ -86,7 +78,7 @@ public class ApiEndpointsTests : TestBase
             Assert.Equal(HttpStatusCode.OK, metricsResp.StatusCode);
             Assert.Equal("text/plain", metricsResp.Content.Headers.ContentType?.MediaType);
             var metricsText = await metricsResp.Content.ReadAsStringAsync();
-            Assert.Contains("miningcore_pool_connections{pool=\"btc1\"} 7\n", metricsText);
+            Assert.Contains("miningcore_pool_connections 7\n", metricsText);
 
             // Admin GC stats (source-generated JSON via MiningcoreJsonContext)
             var gcResp = await client.GetAsync("/api/admin/stats/gc");
@@ -100,10 +92,11 @@ public class ApiEndpointsTests : TestBase
             Assert.Equal(HttpStatusCode.OK, forceGcResp.StatusCode);
             Assert.Equal("Ok", await forceGcResp.Content.ReadAsStringAsync());
 
-            // Exception handling middleware on unknown pool
-            var unknownPoolResp = await client.GetAsync("/api/pools/unknown-pool");
-            Assert.Equal(HttpStatusCode.NotFound, unknownPoolResp.StatusCode);
-            Assert.Equal("Unknown pool unknown-pool", await unknownPoolResp.Content.ReadAsStringAsync());
+            // Exception handling middleware on invalid miner settings request
+            using var content = new StringContent("{}", Encoding.UTF8, "application/json");
+            var invalidSettingsResp = await client.PostAsync("/api/miners/bc1qexample/settings", content);
+            Assert.Equal(HttpStatusCode.BadRequest, invalidSettingsResp.StatusCode);
+            Assert.Equal("Invalid or missing settings", await invalidSettingsResp.Content.ReadAsStringAsync());
         }
         finally
         {

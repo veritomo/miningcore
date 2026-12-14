@@ -11,7 +11,6 @@ public static class ModelMapper
 {
     public static Persistence.Model.Share ToPersistenceShare(Blockchain.Share src) => new()
     {
-        PoolId = src.PoolId,
         BlockHeight = (ulong) src.BlockHeight,
         Miner = src.Miner,
         Worker = src.Worker ?? string.Empty,
@@ -25,7 +24,6 @@ public static class ModelMapper
 
     public static Block ToPersistenceBlock(Blockchain.Share src) => new()
     {
-        PoolId = src.PoolId,
         BlockHeight = (ulong) src.BlockHeight,
         NetworkDifficulty = src.NetworkDifficulty,
         TransactionConfirmationData = src.TransactionConfirmationData ?? string.Empty,
@@ -37,9 +35,8 @@ public static class ModelMapper
         Created = src.Created
     };
 
-    public static PoolStats ToPersistencePoolStats(string poolId, DateTime created, Mining.PoolStats poolStats, BlockchainStats networkStats) => new()
+    public static PoolStats ToPersistencePoolStats(DateTime created, Mining.PoolStats poolStats, BlockchainStats networkStats) => new()
     {
-        PoolId = poolId,
         Created = created,
         ConnectedMiners = poolStats.ConnectedMiners,
         PoolHashrate = poolStats.PoolHashrate,
@@ -93,7 +90,6 @@ public static class ModelMapper
 
     public static ApiResponses.PoolInfo ToApiPoolInfo(PoolConfig src) => new()
     {
-        Id = src.Id,
         Coin = ToApiCoinConfig(),
         Ports = src.Ports,
         PaymentProcessing = ToApiPaymentProcessingConfig(src.PaymentProcessing),
@@ -114,7 +110,6 @@ public static class ModelMapper
 
     public static ApiResponses.Block ToApiBlock(Block src) => new()
     {
-        PoolId = src.PoolId,
         BlockHeight = src.BlockHeight,
         NetworkDifficulty = src.NetworkDifficulty,
         Status = src.Status.ToString().ToLowerInvariant(),
@@ -141,7 +136,6 @@ public static class ModelMapper
 
     public static ApiResponses.Payment ToApiPayment(Payment src) => new()
     {
-        Coin = src.Coin,
         Address = src.Address,
         Amount = src.Amount,
         TransactionConfirmationData = src.TransactionConfirmationData,
@@ -150,7 +144,6 @@ public static class ModelMapper
 
     public static ApiResponses.BalanceChange ToApiBalanceChange(BalanceChange src) => new()
     {
-        PoolId = src.PoolId,
         Address = src.Address,
         Amount = src.Amount,
         Usage = src.Usage,

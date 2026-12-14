@@ -88,8 +88,6 @@ public class BitcoinPayoutHandler
                         {
                             var payment = new Payment
                             {
-                                PoolId = poolConfig.Id,
-                                Coin = BitcoinConstants.CoinSymbol,
                                 Address = balance.Address,
                                 Amount = balance.Amount,
                                 Created = clock.GetUtcNow().UtcDateTime,
@@ -100,7 +98,7 @@ public class BitcoinPayoutHandler
                         }
 
                         logger.LogInformation("[{Category}] Resetting balance of {Address}", LogCategory, balance.Address);
-                        await balanceRepo.AddAmountAsync(con, tx, poolConfig.Id, balance.Address, -balance.Amount, "Balance reset after payment");
+                        await balanceRepo.AddAmountAsync(con, tx, balance.Address, -balance.Amount, "Balance reset after payment");
                     }
                 }),
                 RetryCount,
@@ -125,9 +123,9 @@ public class BitcoinPayoutHandler
         poolConfig = pc;
         clusterConfig = cc;
 
-        logger = loggerFactory.CreateLogger(pc.Id);
+        logger = loggerFactory.CreateLogger<BitcoinPayoutHandler>();
 
-        rpcClient = new RpcClient(pc.Daemons.First(), jsonSerializerOptions, metrics, pc.Id);
+        rpcClient = new RpcClient(pc.Daemons.First(), jsonSerializerOptions, metrics);
 
         return Task.CompletedTask;
     }
@@ -238,7 +236,7 @@ public class BitcoinPayoutHandler
             if(address != poolConfig.Address)
             {
                 logger.LogInformation("Crediting {Address} with {Amount}", address, FormatAmount(amount));
-                await balanceRepo.AddAmountAsync(con, tx, poolConfig.Id, address, amount, $"Reward for block {block.BlockHeight}");
+                await balanceRepo.AddAmountAsync(con, tx, address, amount, $"Reward for block {block.BlockHeight}");
             }
         }
 

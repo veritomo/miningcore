@@ -17,7 +17,7 @@ using Share = Miningcore.Blockchain.Share;
 namespace Miningcore.Mining;
 
 /// <summary>
-/// Asynchronously persist shares produced by all pools
+/// Asynchronously persist shares produced by the pool
 /// </summary>
 public class ShareRecorder : BackgroundService
 {

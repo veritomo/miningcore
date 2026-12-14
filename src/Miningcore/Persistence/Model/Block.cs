@@ -3,7 +3,6 @@ namespace Miningcore.Persistence.Model;
 public class Block
 {
     public long Id { get; set; }
-    public string PoolId { get; set; } = string.Empty;
     public ulong BlockHeight { get; set; }
     public double NetworkDifficulty { get; set; }
     public BlockStatus Status { get; set; }

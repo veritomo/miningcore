@@ -11,8 +11,8 @@ public class BitcoinExtraNonceProviderTests : TestBase
     [Fact]
     public void Next_Produces_Unique_Non_Overlapping_ExtraNonce1_Values()
     {
-        var providerA = new BitcoinExtraNonceProvider("btc-1", clusterInstanceId: 1, NullLogger.Instance);
-        var providerB = new BitcoinExtraNonceProvider("btc-1", clusterInstanceId: 2, NullLogger.Instance);
+        var providerA = new BitcoinExtraNonceProvider(clusterInstanceId: 1, NullLogger.Instance);
+        var providerB = new BitcoinExtraNonceProvider(clusterInstanceId: 2, NullLogger.Instance);
 
         var seenA = new HashSet<string>();
         var seenB = new HashSet<string>();
@@ -37,6 +37,6 @@ public class BitcoinExtraNonceProviderTests : TestBase
     public void Constructor_Rejects_OutOfRange_ClusterInstanceId()
     {
         Assert.Throws<PoolStartupException>(() =>
-            new BitcoinExtraNonceProvider("btc-1", clusterInstanceId: 16, NullLogger.Instance));
+            new BitcoinExtraNonceProvider(clusterInstanceId: 16, NullLogger.Instance));
     }
 }

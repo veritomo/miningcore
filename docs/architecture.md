@@ -81,8 +81,8 @@ flowchart LR
 
 #### PostgreSQL 19 Schema & Tuning Principles
 - **Declarative Range Partitioning on `created`:** Daily or hourly partitions (`PARTITION BY RANGE (created)`). Dropping expired PPLNS windows becomes `DROP TABLE` instead of `DELETE FROM shares WHERE created < ...`, eliminating MVCC dead tuples and autovacuum storms.
-- **`BRIN` Index on `created` + Narrow Composite Indexes:** Replace the 3 wide B-tree indexes on `shares` with a tiny `BRIN` index on `created` (and partition-local `(pool_id, created)` / `(miner_id, created)` only where queried).
-- **Normalize High-Cardinality Strings:** Store integer/smallint `pool_id` and `miner_id` / `worker_id` lookup IDs rather than repeating full address strings, user-agents, and IP strings on every share row (cuts row size by ~60–75%).
+- **`BRIN` Index on `created` + Narrow Composite Indexes:** Replace the 3 wide B-tree indexes on `shares` with a tiny `BRIN` index on `created` (and partition-local `(miner_id, created)` only where queried).
+- **Normalize High-Cardinality Strings:** Store integer `miner_id` / `worker_id` lookup IDs rather than repeating full address strings, user-agents, and IP strings on every share row (cuts row size by ~60–75%).
 - **Postgres 19 Features:** Enable `io_method = io_uring` on Linux containers, asynchronous I/O read/write batching, and `Npgsql` multiplexing (`NpgsqlDataSource`) with prepared binary `COPY` and pipelined batches.
 
 ### Unified PPLNS & PPS+ Accounting Model

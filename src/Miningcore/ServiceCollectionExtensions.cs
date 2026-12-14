@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Miningcore.Banning;
 using Miningcore.Blockchain.Bitcoin;
@@ -18,11 +17,10 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddMiningcoreServices(
         this IServiceCollection services,
         ClusterConfig clusterConfig,
-        ConcurrentDictionary<string, BitcoinPool> pools,
         string postgresConnectionString)
     {
         services.AddSingleton(clusterConfig);
-        services.AddSingleton(pools);
+        services.AddSingleton(clusterConfig.Pool);
 
         services.AddSingleton(MiningcoreJson.Options);
         services.AddSingleton<MetricsPublisher>();
@@ -34,7 +32,7 @@ public static class ServiceCollectionExtensions
         services.AddPostgresPersistence(postgresConnectionString);
 
         // Pool & Payouts
-        services.AddTransient<BitcoinPool>();
+        services.AddSingleton<BitcoinPool>();
         services.AddTransient<BitcoinPayoutHandler>();
         services.AddKeyedSingleton<IPayoutScheme, PPLNSPaymentScheme>(PayoutScheme.PPLNS);
 
@@ -47,7 +45,7 @@ public static class ServiceCollectionExtensions
         services.AddHostedService(sp => sp.GetRequiredService<StatsRecorder>());
 
         if(clusterConfig.PaymentProcessing?.Enabled == true &&
-           clusterConfig.Pools.Any(x => x.PaymentProcessing?.Enabled == true))
+           clusterConfig.Pool.PaymentProcessing?.Enabled == true)
             services.AddHostedService(sp => sp.GetRequiredService<PayoutManager>());
 
         return services;

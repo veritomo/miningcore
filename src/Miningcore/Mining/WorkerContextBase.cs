@@ -1,5 +1,4 @@
 using Miningcore.Configuration;
-using Miningcore.Nicehash.API;
 using Miningcore.Time;
 using Miningcore.VarDiff;
 
@@ -39,15 +38,8 @@ public class WorkerContextBase
     public string UserAgent
     {
         get => userAgent;
-        set
-        {
-            userAgent = value;
-
-            IsNicehash = userAgent?.Contains(NicehashConstants.NicehashUA, StringComparison.OrdinalIgnoreCase) == true;
-        }
+        set => userAgent = value;
     }
-
-    public bool IsNicehash { get; private set; }
 
     public void Init(double difficulty, VarDiffConfig varDiffConfig, IMasterClock clock)
     {

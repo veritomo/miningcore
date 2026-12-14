@@ -1,0 +1,33 @@
+<Project>
+    <PropertyGroup>
+        <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageVersion Include="Autofac" Version="8.1.1" />
+        <PackageVersion Include="Autofac.Extensions.DependencyInjection" Version="10.0.0" />
+        <PackageVersion Include="AutoMapper" Version="12.0.1" />
+        <PackageVersion Include="BenchmarkDotNet" Version="0.14.0" />
+        <PackageVersion Include="BenchmarkDotNet.Annotations" Version="0.14.0" />
+        <PackageVersion Include="CircularBuffer" Version="1.4.0" />
+        <PackageVersion Include="Dapper" Version="2.1.35" />
+        <PackageVersion Include="FluentValidation" Version="11.11.0" />
+        <PackageVersion Include="JetBrains.Annotations" Version="2024.3.0" />
+        <PackageVersion Include="McMaster.Extensions.CommandLineUtils" Version="4.1.1" />
+        <PackageVersion Include="Microsoft.IO.RecyclableMemoryStream" Version="2.3.2" />
+        <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+        <PackageVersion Include="Microsoft.Reactive.Testing" Version="6.0.1" />
+        <PackageVersion Include="NBitcoin" Version="7.0.37" />
+        <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />
+        <PackageVersion Include="NLog" Version="5.3.4" />
+        <PackageVersion Include="NLog.Extensions.Hosting" Version="5.3.14" />
+        <PackageVersion Include="NLog.Extensions.Logging" Version="5.3.14" />
+        <PackageVersion Include="Npgsql" Version="9.0.2" />
+        <PackageVersion Include="NSubstitute" Version="5.3.0" />
+        <PackageVersion Include="Polly" Version="7.2.4" />
+        <PackageVersion Include="prometheus-net" Version="8.2.1" />
+        <PackageVersion Include="prometheus-net.AspNetCore" Version="8.2.1" />
+        <PackageVersion Include="System.Reactive" Version="6.0.1" />
+        <PackageVersion Include="xunit" Version="2.9.2" />
+        <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
+    </ItemGroup>
+</Project>

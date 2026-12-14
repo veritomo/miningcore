@@ -1,18 +1,8 @@
-FROM mcr.microsoft.com/dotnet/sdk:6.0-jammy AS builder
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS builder
 WORKDIR /app
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        cmake \
-        build-essential \
-        libssl-dev \
-        pkg-config \
-        libboost-all-dev \
-        libsodium-dev \
-        libzmq5 \
-        libzmq3-dev && \
-    rm -rf /var/lib/apt/lists/*
-
+COPY src/Directory.Build.props src/
+COPY src/Directory.Packages.props src/
 COPY src/Miningcore.sln src/
 COPY src/Miningcore/Miningcore.csproj src/Miningcore/
 COPY src/Miningcore.Tests/Miningcore.Tests.csproj src/Miningcore.Tests/
@@ -20,18 +10,12 @@ RUN dotnet restore src
 
 COPY . .
 WORKDIR /app/src/Miningcore
-RUN dotnet publish --no-restore -c Release --framework net6.0 -o /app/build
+RUN dotnet publish --no-restore -c Release -o /app/build
 
-FROM mcr.microsoft.com/dotnet/aspnet:6.0-jammy
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 WORKDIR /app
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        libzmq5 \
-        libzmq3-dev \
-        libsodium-dev && \
-    rm -rf /var/lib/apt/lists/* && \
-    groupadd --system miningcore && \
+RUN groupadd --system miningcore && \
     useradd --system --gid miningcore --home-dir /app --shell /usr/sbin/nologin miningcore
 
 EXPOSE 4000-4090

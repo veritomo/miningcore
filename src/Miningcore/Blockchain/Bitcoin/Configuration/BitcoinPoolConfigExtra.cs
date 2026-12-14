@@ -1,4 +1,3 @@
-using Miningcore.Configuration;
 using Newtonsoft.Json.Linq;
 
 namespace Miningcore.Blockchain.Bitcoin.Configuration;
@@ -28,11 +27,6 @@ public class BitcoinPoolConfigExtra
     /// Overrides property of same name from BitcoinTemplate
     /// </summary>
     public string CoinbaseTxComment { get; set; }
-
-    /// <summary>
-    /// Blocktemplate stream published via ZMQ
-    /// </summary>
-    public ZmqPubSubEndpointConfig BtStream { get; set; }
 
     /// <summary>
     /// Custom Arguments for getblocktemplate RPC

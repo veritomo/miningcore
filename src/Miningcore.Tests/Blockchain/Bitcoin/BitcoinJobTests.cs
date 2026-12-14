@@ -19,7 +19,7 @@ public class BitcoinJobTests : TestBase
     {
         var (job, worker) = CreateJob();
 
-        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"yXHmbak4AdgK5vWamwqFtEijn2NpgLvmi4\",\"00000001\",\"01000000\",\"63445774\",\"51036775\"]", jsonSerializerSettings);
+        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"0000b4fe\"]", jsonSerializerSettings);
 
         // extract params
         var extraNonce2 = submitParams[2] as string;
@@ -30,8 +30,8 @@ public class BitcoinJobTests : TestBase
         var (share, blockHex) = job.ProcessShare(worker, extraNonce2, nTime, nonce);
 
         Assert.NotNull(share);
-        Assert.Equal("00000056300e9fd18624edd7eaa8bcd6c8466d7eb8cf91b4e60f9d35fa97f504", share.BlockHash);
-        Assert.Equal("000000204b0e40a0b523ec3d00fc1a7cee084165a111646b9b35e50936ada1861a0100000362a84c2b4b2e530ec640e2a7f85e05da2c42c8e3645a5bbc2245e74ec1ae967457446371d7011e756703510103000500010000000000000000000000000000000000000000000000000000000000000000ffffffff1d03b66a0c04745744630060000001010000000a4d696e696e67636f7265000000000241016d40000000001976a91464f2b2b84f62d68a2cd7f7f5fb2b5aa75ef716d788ac2c56f32a000000001976a9141a9cab092e161f3822af4b27f4f33051dbb7d32088ac00000000460200b66a0c00fbab6816312c05803d026cce30fec0332c059f66e421ab0bf65b96ea9efb8a22e12cfc31666208b47a006e5b74f95a4c0797b6bc620ea1cc07cb53616e547302", blockHex);
+        Assert.Equal("00008b3908b6899b893d09a03a4323691b7ad419b9d9bdf8b32d8a1c48f851ac", share.BlockHash);
+        Assert.Equal("000000200936ada1864b0e40a0b523ec3d00fc1a7cee084165a1010000000000000000003673d4ae66222af8f30b20fa89e902ae212fe759495e94a87758c181f67c563074574463ffff001ffeb400000101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1d03b66a0c04745744630060000001010000000a4d696e696e67636f7265000000000140be4025000000001976a91462e907b15cbf27d5425399ebf6f0fb50ebb88f1888ac00000000", blockHex);
         Assert.Equal(813750, share.BlockHeight);
         Assert.True(share.IsBlockCandidate);
     }
@@ -41,7 +41,7 @@ public class BitcoinJobTests : TestBase
     {
         var (job, worker) = CreateJob();
 
-        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"yXHmbak4AdgK5vWamwqFtEijn2NpgLvmi4\",\"00000001\",\"01000000\",\"63445774\",\"51036775\"]", jsonSerializerSettings);
+        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"0000b4fe\"]", jsonSerializerSettings);
 
         // extract params
         var extraNonce2 = submitParams[2] as string;
@@ -54,7 +54,7 @@ public class BitcoinJobTests : TestBase
         Assert.NotNull(share);
         Assert.True(share.IsBlockCandidate);
 
-        Assert.ThrowsAny<StratumException>(()=> job.ProcessShare(worker, extraNonce2, nTime, nonce));
+        Assert.ThrowsAny<StratumException>(() => job.ProcessShare(worker, extraNonce2, nTime, nonce));
     }
 
     [Fact]
@@ -62,7 +62,7 @@ public class BitcoinJobTests : TestBase
     {
         var (job, worker) = CreateJob();
 
-        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"yXHmbak4AdgK5vWamwqFtEijn2NpgLvmi4\",\"00000001\",\"01000000\",\"63445774\",\"61036775\"]", jsonSerializerSettings);
+        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"63445774\",\"00000000\"]", jsonSerializerSettings);
 
         // extract params
         var extraNonce2 = submitParams[2] as string;
@@ -70,7 +70,7 @@ public class BitcoinJobTests : TestBase
         var nonce = submitParams[4] as string;
 
         // validate & process
-        Assert.ThrowsAny<StratumException>(()=> job.ProcessShare(worker, extraNonce2, nTime, nonce));
+        Assert.ThrowsAny<StratumException>(() => job.ProcessShare(worker, extraNonce2, nTime, nonce));
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public class BitcoinJobTests : TestBase
     {
         var (job, worker) = CreateJob();
 
-        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"yXHmbak4AdgK5vWamwqFtEijn2NpgLvmi4\",\"00000001\",\"01000000\",\"13445774\",\"51036775\"]", jsonSerializerSettings);
+        var submitParams = JsonConvert.DeserializeObject<object[]>("[\"1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa\",\"00000001\",\"01000000\",\"13445774\",\"0000b4fe\"]", jsonSerializerSettings);
 
         // extract params
         var extraNonce2 = submitParams[2] as string;
@@ -86,23 +86,23 @@ public class BitcoinJobTests : TestBase
         var nonce = submitParams[4] as string;
 
         // validate & process
-        Assert.ThrowsAny<StratumException>(()=> job.ProcessShare(worker, extraNonce2, nTime, nonce));
+        Assert.ThrowsAny<StratumException>(() => job.ProcessShare(worker, extraNonce2, nTime, nonce));
     }
 
     private (BitcoinJob, StratumConnection) CreateJob()
     {
         var job = new BitcoinJob();
-        var coin = (BitcoinTemplate) ModuleInitializer.CoinTemplates["dash"];
+        var coin = (BitcoinTemplate) ModuleInitializer.CoinTemplates["bitcoin"];
         var pc = new PoolConfig { Template = coin };
 
-        var blockTemplate = JsonConvert.DeserializeObject<Miningcore.Blockchain.Bitcoin.DaemonResponses.BlockTemplate>("{\"version\":536870912,\"previousBlockhash\":\"0000011a86a1ad3609e5359b6b6411a1654108ee7c1afc003dec23b5a0400e4b\",\"coinbaseValue\":1801475949,\"target\":\"000001d771000000000000000000000000000000000000000000000000000000\",\"nonceRange\":\"00000000ffffffff\",\"curTime\":1665423220,\"bits\":\"1e01d771\",\"height\":813750,\"transactions\":[],\"coinbaseAux\":{\"flags\":null},\"default_witness_commitment\":null,\"capabilities\":[\"proposal\"],\"rules\":[\"csv\",\"dip0001\",\"bip147\",\"dip0003\",\"dip0008\",\"realloc\",\"dip0020\",\"dip0024\"],\"vbavailable\":{},\"vbrequired\":0,\"longpollid\":\"0000011a86a1ad3609e5359b6b6411a1654108ee7c1afc003dec23b5a0400e4b814670\",\"mintime\":1665422408,\"mutable\":[\"time\",\"transactions\",\"prevblock\"],\"sigoplimit\":40000,\"sizelimit\":2000000,\"previousbits\":\"1e01bee4\",\"masternode\":[{\"payee\":\"yVXDAM73Tg6A44Bm3qduXsMCYxzuqBCT48\",\"script\":\"76a91464f2b2b84f62d68a2cd7f7f5fb2b5aa75ef716d788ac\",\"amount\":1080885569}],\"masternode_payments_started\":true,\"masternode_payments_enforced\":true,\"superblock\":[],\"superblocks_started\":true,\"superblocks_enabled\":true,\"coinbase_payload\":\"0200b66a0c00fbab6816312c05803d026cce30fec0332c059f66e421ab0bf65b96ea9efb8a22e12cfc31666208b47a006e5b74f95a4c0797b6bc620ea1cc07cb53616e547302\"}", jsonSerializerSettings);
+        var blockTemplate = JsonConvert.DeserializeObject<Miningcore.Blockchain.Bitcoin.DaemonResponses.BlockTemplate>("{\"version\":536870912,\"previousBlockhash\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609\",\"coinbaseValue\":625000000,\"target\":\"0000ffff00000000000000000000000000000000000000000000000000000000\",\"nonceRange\":\"00000000ffffffff\",\"curTime\":1665423220,\"bits\":\"1f00ffff\",\"height\":813750,\"transactions\":[],\"coinbaseAux\":{\"flags\":null},\"default_witness_commitment\":null,\"capabilities\":[\"proposal\"],\"rules\":[\"csv\",\"segwit\"],\"vbavailable\":{},\"vbrequired\":0,\"longpollid\":\"00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609814670\",\"mintime\":1665422408,\"mutable\":[\"time\",\"transactions\",\"prevblock\"],\"sigoplimit\":80000,\"sizelimit\":4000000}", jsonSerializerSettings);
         var clock = MockMasterClock.FromTicks(638010200200475015);
-        var poolAddressDestination = BitcoinUtils.AddressToDestination("yNkA6gVSPqKzW6WmJtTazRLKbSkQA5ND2h", Network.TestNet);
-        var network = Network.GetNetwork("testnet");
+        var poolAddressDestination = BitcoinUtils.AddressToDestination("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", Network.Main);
+        var network = Network.Main;
 
         var context = new BitcoinWorkerContext
         {
-            Miner = "yXHmbak4AdgK5vWamwqFtEijn2NpgLvmi4",
+            Miner = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa",
             ExtraNonce1 = "60000001",
             Difficulty = 0.01,
             UserAgent = "cpuminer-multi/1.3.1"

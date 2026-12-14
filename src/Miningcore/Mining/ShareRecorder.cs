@@ -73,7 +73,6 @@ public class ShareRecorder : BackgroundService
     private string recoveryFilename;
     private const int RetryCount = 3;
     private const string PolicyContextKeyShares = "share";
-    private bool notifiedAdminOnPolicyFallback = false;
 
     private async Task PersistSharesAsync(IList<Share> shares)
     {
@@ -139,8 +138,6 @@ public class ShareRecorder : BackgroundService
                     }
                 }
             }
-
-            NotifyAdminOnPolicyFallback();
         }
 
         catch(Exception ex)
@@ -263,19 +260,6 @@ public class ShareRecorder : BackgroundService
         catch(FileNotFoundException)
         {
             logger.Error(() => $"Recovery file {filename} was not found");
-        }
-    }
-
-    private void NotifyAdminOnPolicyFallback()
-    {
-        if(clusterConfig.Notifications?.Admin?.Enabled == true &&
-           clusterConfig.Notifications?.Admin?.NotifyPaymentSuccess == true &&
-           !notifiedAdminOnPolicyFallback)
-        {
-            notifiedAdminOnPolicyFallback = true;
-
-            messageBus.SendMessage(new AdminNotification("Share Recorder Policy Fallback",
-                $"The Share Recorder's Policy Fallback has been engaged. Check share recovery file {recoveryFilename}."));
         }
     }
 

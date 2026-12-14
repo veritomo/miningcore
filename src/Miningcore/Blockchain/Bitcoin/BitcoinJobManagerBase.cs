@@ -68,113 +68,38 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
     {
         jobRebroadcastTimeout = TimeSpan.FromSeconds(Math.Max(1, poolConfig.JobRebroadcastTimeout));
         var blockFound = blockFoundSubject.Synchronize();
-        var pollTimerRestart = blockFoundSubject.Synchronize();
 
         var triggers = new List<IObservable<(bool Force, string Via, string Data)>>
         {
             blockFound.Select(_ => (false, JobRefreshBy.BlockFound, (string) null))
         };
 
-        if(extraPoolConfig?.BtStream == null)
+        if(poolConfig.BlockRefreshInterval > 0)
         {
-            // collect ports
-            var zmq = poolConfig.Daemons
-                .Where(x => !string.IsNullOrEmpty(x.Extra.SafeExtensionDataAs<BitcoinDaemonEndpointConfigExtra>()?.ZmqBlockNotifySocket))
-                .ToDictionary(x => x, x =>
-                {
-                    var extra = x.Extra.SafeExtensionDataAs<BitcoinDaemonEndpointConfigExtra>();
-                    var topic = !string.IsNullOrEmpty(extra.ZmqBlockNotifyTopic?.Trim()) ? extra.ZmqBlockNotifyTopic.Trim() : BitcoinConstants.ZmqPublisherTopicBlockHash;
+            // periodically update block-template
+            var pollingInterval = poolConfig.BlockRefreshInterval > 0 ? poolConfig.BlockRefreshInterval : 1000;
 
-                    return (Socket: extra.ZmqBlockNotifySocket, Topic: topic);
-                });
-
-            if(zmq.Count > 0)
-            {
-                logger.Info(() => $"Subscribing to ZMQ push-updates from {string.Join(", ", zmq.Values)}");
-
-                var blockNotify = rpc.ZmqSubscribe(logger, ct, zmq)
-                    .Select(msg =>
-                    {
-                        using(msg)
-                        {
-                            // We just take the second frame's raw data and turn it into a hex string.
-                            // If that string changes, we got an update (DistinctUntilChanged)
-                            var result = msg[1].Read().ToHexString();
-                            return result;
-                        }
-                    })
-                    .DistinctUntilChanged()
-                    .Select(_ => (false, JobRefreshBy.PubSub, (string) null))
-                    .Publish()
-                    .RefCount();
-
-                pollTimerRestart = blockFound
-                    .Merge(blockNotify.Select(_ => Unit.Default))
-                    .Publish()
-                    .RefCount();
-
-                triggers.Add(blockNotify);
-            }
-
-            if(poolConfig.BlockRefreshInterval > 0)
-            {
-                // periodically update block-template
-                var pollingInterval = poolConfig.BlockRefreshInterval > 0 ? poolConfig.BlockRefreshInterval : 1000;
-
-                triggers.Add(Observable.Timer(TimeSpan.FromMilliseconds(pollingInterval))
-                    .TakeUntil(pollTimerRestart)
-                    .Select(_ => (false, JobRefreshBy.Poll, (string) null))
-                    .Repeat());
-            }
-
-            else
-            {
-                // get initial blocktemplate
-                triggers.Add(Observable.Interval(TimeSpan.FromMilliseconds(1000))
-                    .Select(_ => (false, JobRefreshBy.Initial, (string) null))
-                    .TakeWhile(_ => !hasInitialBlockTemplate));
-            }
-
-            // periodically update transactions for current template
-            if(poolConfig.JobRebroadcastTimeout > 0)
-            {
-                triggers.Add(Observable.Timer(jobRebroadcastTimeout)
-                    .TakeUntil(pollTimerRestart)
-                    .Select(_ => (true, JobRefreshBy.PollRefresh, (string) null))
-                    .Repeat());
-            }
+            triggers.Add(Observable.Timer(TimeSpan.FromMilliseconds(pollingInterval))
+                .TakeUntil(blockFound)
+                .Select(_ => (false, JobRefreshBy.Poll, (string) null))
+                .Repeat());
         }
 
         else
         {
-            var btStream = BtStreamSubscribe(extraPoolConfig.BtStream);
-
-            if(poolConfig.JobRebroadcastTimeout > 0)
-            {
-                var interval = TimeSpan.FromSeconds(Math.Max(1, poolConfig.JobRebroadcastTimeout - 0.1d));
-
-                triggers.Add(btStream
-                    .Select(json =>
-                    {
-                        var force = !lastJobRebroadcast.HasValue || (clock.Now - lastJobRebroadcast >= interval);
-                        return (force, !force ? JobRefreshBy.BlockTemplateStream : JobRefreshBy.BlockTemplateStreamRefresh, json);
-                    })
-                    .Publish()
-                    .RefCount());
-            }
-
-            else
-            {
-                triggers.Add(btStream
-                    .Select(json => (false, JobRefreshBy.BlockTemplateStream, json))
-                    .Publish()
-                    .RefCount());
-            }
-
             // get initial blocktemplate
             triggers.Add(Observable.Interval(TimeSpan.FromMilliseconds(1000))
                 .Select(_ => (false, JobRefreshBy.Initial, (string) null))
                 .TakeWhile(_ => !hasInitialBlockTemplate));
+        }
+
+        // periodically update transactions for current template
+        if(poolConfig.JobRebroadcastTimeout > 0)
+        {
+            triggers.Add(Observable.Timer(jobRebroadcastTimeout)
+                .TakeUntil(blockFound)
+                .Select(_ => (true, JobRefreshBy.PollRefresh, (string) null))
+                .Repeat());
         }
 
         Jobs = triggers.Merge()
@@ -279,7 +204,6 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
         if(!string.IsNullOrEmpty(submitError))
         {
             logger.Warn(() => $"Block {share.BlockHeight} submission failed with: {submitError}");
-            messageBus.SendMessage(new AdminNotification("Block submission failed", $"Pool {poolConfig.Id} {(!string.IsNullOrEmpty(share.Source) ? $"[{share.Source.ToUpper()}] " : string.Empty)}failed to submit block {share.BlockHeight}: {submitError}"));
             return new SubmitResult(false, null);
         }
 
@@ -291,7 +215,6 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
         if(!accepted)
         {
             logger.Warn(() => $"Block {share.BlockHeight} submission failed for pool {poolConfig.Id} because block was not found after submission");
-            messageBus.SendMessage(new AdminNotification($"[{share.PoolId.ToUpper()}]-[{share.Source}] Block submission failed", $"[{share.PoolId.ToUpper()}]-[{share.Source}] Block {share.BlockHeight} submission failed for pool {poolConfig.Id} because block was not found after submission"));
         }
 
         return new SubmitResult(accepted, block?.Transactions.FirstOrDefault());
@@ -530,9 +453,6 @@ public abstract class BitcoinJobManagerBase<TJob> : JobManagerBase<TJob>
         {
             case BitcoinAddressType.BechSegwit:
                 return BitcoinUtils.BechSegwitAddressToDestination(poolConfig.Address, network);
-
-            case BitcoinAddressType.BCash:
-                return BitcoinUtils.BCashAddressToDestination(poolConfig.Address, network);
 
             default:
                 return BitcoinUtils.AddressToDestination(poolConfig.Address, network);

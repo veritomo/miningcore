@@ -5,40 +5,6 @@ namespace Miningcore.Configuration;
 
 #region Validators
 
-public class EmailSenderConfigValidator : AuthenticatedNetworkEndpointConfigValidator<EmailSenderConfig>
-{
-    public EmailSenderConfigValidator()
-    {
-        RuleFor(j => j.FromAddress)
-            .NotNull()
-            .NotEmpty()
-            .WithMessage("EmailSender fromAddress missing or empty");
-    }
-}
-
-public class AdminNotificationsValidator : AbstractValidator<AdminNotifications>
-{
-    public AdminNotificationsValidator()
-    {
-        RuleFor(j => j.EmailAddress)
-            .NotNull()
-            .NotEmpty()
-            .When(x => x.Enabled)
-            .WithMessage("Admin notification recipient missing or empty");
-    }
-}
-
-public class NotificationsConfigValidator : AbstractValidator<NotificationsConfig>
-{
-    public NotificationsConfigValidator()
-    {
-        RuleFor(j => j.Email)
-            .NotNull()
-            .When(x => x.Enabled)
-            .WithMessage("You must configure at least one notifications provider when notifications are enabled");
-    }
-}
-
 public class NetworkEndpointConfigValidator<T> : AbstractValidator<T>
     where T : NetworkEndpointConfig
 {
@@ -154,7 +120,6 @@ public class PoolConfigValidator : AbstractValidator<PoolConfig>
         RuleFor(j => j.Ports)
             .NotNull()
             .NotEmpty()
-            .When(j => j.EnableInternalStratum == true)
             .WithMessage("Pool: Stratum port config missing or empty");
 
         RuleFor(j => j.Ports)
@@ -198,7 +163,7 @@ public class ClusterConfigValidator : AbstractValidator<ClusterConfig>
 
         RuleFor(j => j.Persistence)
             .NotNull()
-            .When(x => x.PaymentProcessing?.Enabled == true && x.ShareRelay == null);
+            .When(x => x.PaymentProcessing?.Enabled == true);
 
         RuleFor(j => j.Pools)
             .NotNull()
@@ -284,18 +249,6 @@ public partial class NetworkEndpointConfig
 }
 
 public partial class AuthenticatedNetworkEndpointConfig
-{
-}
-
-public partial class EmailSenderConfig
-{
-}
-
-public partial class AdminNotifications
-{
-}
-
-public partial class NotificationsConfig
 {
 }
 

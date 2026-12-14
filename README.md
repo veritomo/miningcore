@@ -16,7 +16,7 @@
 - WebSocket streaming of notable events like Blocks found, Blocks unlocked, Payments and more
 - POW (proof-of-work) & POS (proof-of-stake) support
 - Detailed per-pool logging to console & filesystem
-- Runs on Linux and Windows
+- Supported on Linux (production and development)
 
 ## Contributions & Security
 
@@ -38,31 +38,10 @@ Depending on your OS Version run either of these scripts:
 ```
 or
 ```console
-./scripts/build-ubuntu-20.04.sh
-```
-or
-```console
-./scripts/build-ubuntu-21.04.sh
-```
-or
-```console
 ./scripts/build-ubuntu-22.04.sh
 ```
 
-## Building on Windows
-
-Download and install the [.NET 6 SDK](https://dotnet.microsoft.com/download/dotnet/6.0)
-
-```dosbatch
-git clone https://github.com/veritomo/miningcore
-cd miningcore
-scripts\build-windows.bat
-```
-
-### Building in Visual Studio
-
-- Install [Visual Studio 2022](https://www.visualstudio.com/vs/). Visual Studio Community Edition is fine.
-- Open `Miningcore.sln` in Visual Studio
+> **Note:** Native Windows is not supported for production or development. Windows developers should use Linux via [WSL](https://learn.microsoft.com/en-us/windows/wsl/) or a Linux development machine.
 
 ## Building using Docker Engine
 In case you don't want to install any dependencies then you can build the app using the official Microsoft .NET SDK Docker image.
@@ -76,13 +55,7 @@ Then build using Docker:
 ```console
 docker run --rm -v $(pwd):/app -w /app mcr.microsoft.com/dotnet/sdk:6.0 /bin/bash -c 'apt update && apt install libssl-dev pkg-config libboost-all-dev libsodium-dev build-essential cmake -y --no-install-recommends && cd src/Miningcore && dotnet publish -c Release --framework net6.0 -o /app/build/'
 ```
-It will use a Linux container, you will build a Linux executable that will not run on Windows or macOS. You can use a runtime argument (-r) to specify the type of assets that you want to publish (if they don't match the SDK container). The following examples assume you want assets that match your host operating system, and use runtime arguments to ensure that.
-
-For macOS:
-
-```console
-docker run --rm -v $(pwd):/app -w /app mcr.microsoft.com/dotnet/sdk:6.0 /bin/bash -c 'apt update && apt install libssl-dev pkg-config libboost-all-dev libsodium-dev build-essential cmake -y --no-install-recommends && cd src/Miningcore && dotnet publish -c Release --framework net6.0 -o /app/build/ -r osx-x64 --self-contained false'
-```
+It runs in a Linux container and produces a Linux build. Use a Linux host or Linux container runtime (including WSL on Windows).
 
 ### Building and Running Miningcore from a container
 
@@ -105,16 +78,6 @@ docker run -d \
 
 ```
 
-
-
-
-
-For Windows using Linux container:
-
-```console
-docker run --rm -v $(pwd):/app -w /app mcr.microsoft.com/dotnet/sdk:6.0 /bin/bash -c 'apt update && apt install libssl-dev pkg-config libboost-all-dev libsodium-dev build-essential cmake -y --no-install-recommends && cd src/Miningcore && dotnet publish -c Release --framework net6.0 -o /app/build/ -r win-x64 --self-contained false'
-```
-
 To delete used images and containers you can run after all:
 ```console
 docker system prune -af
@@ -122,11 +85,9 @@ docker system prune -af
 
 ## Running Miningcore
 
-### Production OS
+### Supported OS
 
-Windows is **not** a supported production environment. Only Linux is. Please do not file issues related to running a pool on Windows.
-
-Running and developing Miningcore on Windows is of course supported.
+Linux is the only supported operating system for both production and development. Windows is **not** supported; Windows developers should use Linux via WSL or a dedicated Linux dev box. Please do not file issues related to running or building natively on Windows.
 
 ### Database setup
 
@@ -216,4 +177,4 @@ Miningcore comes with an integrated REST API. Please refer to this page for inst
 
 A public production pool requires a web-frontend for your users to check their hashrate, earnings etc. Miningcore does not include such frontend but there are several community projects that can be used as starting point.
 
-Once again, do not run a production pool on Windows! This is not a supported configuration.
+Linux is the only supported platform for running Miningcore.

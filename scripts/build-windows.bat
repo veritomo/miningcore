@@ -1,3 +1,0 @@
-@echo off
-cd /d "%~dp0..\src\Miningcore"
-dotnet publish -c Release --framework net6.0 -o ..\..\build

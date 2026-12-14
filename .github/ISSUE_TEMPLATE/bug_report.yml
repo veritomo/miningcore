@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Please search existing issues before opening a new one, and **redact all RPC credentials, private keys, and wallet secrets** before submitting.
-        Production pools are only supported on Linux (not Windows).
+        Miningcore only supports Linux (Windows is not supported for production or development; use WSL or a Linux dev box).
   - type: input
     id: commit
     attributes:

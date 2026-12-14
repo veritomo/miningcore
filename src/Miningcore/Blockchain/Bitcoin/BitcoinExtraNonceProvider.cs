@@ -29,10 +29,14 @@ public class BitcoinExtraNonceProvider
         else
         {
             Span<byte> bytes = stackalloc byte[1];
-            RandomNumberGenerator.Fill(bytes);
-            while(bytes[0] == 0)
+            byte candidate;
+            do
+            {
                 RandomNumberGenerator.Fill(bytes);
-            id = bytes[0];
+                candidate = (byte) (bytes[0] & mask);
+            } while(candidate == 0);
+
+            id = candidate;
         }
 
         id = (byte) (id & mask);

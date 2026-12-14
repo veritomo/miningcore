@@ -73,6 +73,9 @@ public class BitcoinJob
             extraNoncePlaceHolderLength +
             scriptSigFinalBytes.Length);
 
+        if(sigScriptLength is < 2 or > 100)
+            throw new InvalidOperationException($"Coinbase scriptSig length {sigScriptLength} violates Bitcoin consensus bounds [2..100]");
+
         rewardToPoolSatoshi = BlockTemplate.CoinbaseValue;
 
         var writer = new ArrayBufferWriter<byte>(256);
@@ -131,13 +134,14 @@ public class BitcoinJob
         return writer.WrittenSpan.ToArray();
     }
 
-    protected bool RegisterSubmit(string extraNonce1, string extraNonce2, string nTime, string nonce)
+    protected bool RegisterSubmit(string extraNonce1, string extraNonce2, string nTime, string nonce, uint versionBits)
     {
         var key = new StringBuilder()
             .Append(extraNonce1)
-            .Append(extraNonce2) // lowercase as we don't want to accept case-sensitive values as valid.
+            .Append(extraNonce2)
             .Append(nTime)
-            .Append(nonce) // lowercase as we don't want to accept case-sensitive values as valid.
+            .Append(nonce)
+            .Append(versionBits.ToString("x8", CultureInfo.InvariantCulture))
             .ToString();
 
         return submissions.TryAdd(key, true);
@@ -145,7 +149,8 @@ public class BitcoinJob
 
     protected void SerializeHeader(ReadOnlySpan<byte> coinbaseHash, uint nTime, uint nonce, uint? versionMask, uint? versionBits, Span<byte> destination)
     {
-        var merkleRoot = mt.WithFirst(coinbaseHash.ToArray());
+        Span<byte> merkleRoot = stackalloc byte[32];
+        mt.WithFirst(coinbaseHash, merkleRoot);
 
         var version = BlockTemplate.Version;
 
@@ -251,10 +256,36 @@ public class BitcoinJob
 
     protected virtual byte[] SerializeBlock(ReadOnlySpan<byte> header, ReadOnlySpan<byte> coinbase)
     {
-        var writer = new ArrayBufferWriter<byte>(header.Length + 9 + coinbase.Length);
+        var hasWitnessCommitment = !string.IsNullOrEmpty(BlockTemplate.DefaultWitnessCommitment);
+        var witnessOverhead = hasWitnessCommitment ? 36 : 0; // 2-byte marker/flag + 34-byte witness stack item
+        var writer = new ArrayBufferWriter<byte>(header.Length + 9 + coinbase.Length + witnessOverhead);
         writer.Write(header);
         BitcoinUtils.WriteVarInt(writer, (ulong) BlockTemplate.Transactions.Length + 1);
-        writer.Write(coinbase);
+
+        if(hasWitnessCommitment)
+        {
+            // BIP141 witness coinbase serialization: version + marker(0x00) + flag(0x01) + inputs/outputs + witness + locktime
+            writer.Write(coinbase[..4]);
+
+            var markerFlag = writer.GetSpan(2);
+            markerFlag[0] = 0x00;
+            markerFlag[1] = 0x01;
+            writer.Advance(2);
+
+            writer.Write(coinbase[4..^4]);
+
+            var witness = writer.GetSpan(34);
+            witness[0] = 0x01; // 1 witness stack element
+            witness[1] = 0x20; // 32 bytes (witness reserved value = 0)
+            witness[2..34].Clear();
+            writer.Advance(34);
+
+            writer.Write(coinbase[^4..]);
+        }
+        else
+        {
+            writer.Write(coinbase);
+        }
 
         foreach(var tx in BlockTemplate.Transactions)
             writer.Write(Convert.FromHexString(tx.Data));
@@ -351,26 +382,29 @@ public class BitcoinJob
 
         var context = worker.Context;
 
-        // validate nTime
-        if(nTime.Length != 8)
-            throw new StratumException(StratumError.Other, "incorrect size of ntime");
+        // validate extraNonce2
+        var expectedExtraNonce2HexLength = (extraNoncePlaceHolderLength - BitcoinExtraNonceProvider.ByteSize) * 2;
+        if(extraNonce2.Length != expectedExtraNonce2HexLength || !IsHexString(extraNonce2))
+            throw new StratumException(StratumError.Other, "incorrect size or format of extranonce2");
 
-        var nTimeInt = uint.Parse(nTime, NumberStyles.HexNumber);
+        // validate nTime
+        if(nTime.Length != 8 || !uint.TryParse(nTime, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var nTimeInt))
+            throw new StratumException(StratumError.Other, "incorrect size or format of ntime");
+
         if(nTimeInt < BlockTemplate.CurTime || nTimeInt > clock.GetUtcNow().ToUnixTimeSeconds() + 7200)
             throw new StratumException(StratumError.Other, "ntime out of range");
 
         // validate nonce
-        if(nonce.Length != 8)
-            throw new StratumException(StratumError.Other, "incorrect size of nonce");
-
-        var nonceInt = uint.Parse(nonce, NumberStyles.HexNumber);
+        if(nonce.Length != 8 || !uint.TryParse(nonce, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var nonceInt))
+            throw new StratumException(StratumError.Other, "incorrect size or format of nonce");
 
         // validate version-bits (overt ASIC boost)
         uint versionBitsInt = 0;
 
         if(context.VersionRollingMask.HasValue && versionBits != null)
         {
-            versionBitsInt = uint.Parse(versionBits, NumberStyles.HexNumber);
+            if(versionBits.Length != 8 || !uint.TryParse(versionBits, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out versionBitsInt))
+                throw new StratumException(StratumError.Other, "incorrect size or format of versionbits");
 
             // enforce that only bits covered by current mask are changed by miner
             if((versionBitsInt & ~context.VersionRollingMask.Value) != 0)
@@ -378,10 +412,21 @@ public class BitcoinJob
         }
 
         // dupe check
-        if(!RegisterSubmit(context.ExtraNonce1, extraNonce2, nTime, nonce))
+        if(!RegisterSubmit(context.ExtraNonce1, extraNonce2, nTime, nonce, versionBitsInt))
             throw new StratumException(StratumError.DuplicateShare, "duplicate share");
 
         return ProcessShareInternal(worker, extraNonce2, nTimeInt, nonceInt, versionBitsInt);
+    }
+
+    private static bool IsHexString(string value)
+    {
+        foreach(var c in value)
+        {
+            if(!Uri.IsHexDigit(c))
+                return false;
+        }
+
+        return true;
     }
 
     #endregion // API-Surface

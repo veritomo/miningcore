@@ -342,7 +342,6 @@ public partial class PoolConfig
     public PoolShareBasedBanningConfig Banning { get; set; }
     public RewardRecipient[] RewardRecipients { get; set; }
     public string Address { get; set; }
-    public BitcoinAddressType AddressType { get; set; } = BitcoinAddressType.Legacy;
     public int? MaxActiveJobs { get; set; }
     public JsonElement? GBTArgs { get; set; }
     public int? MinimumConfirmations { get; set; }

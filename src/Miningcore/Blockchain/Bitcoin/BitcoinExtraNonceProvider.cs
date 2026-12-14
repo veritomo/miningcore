@@ -7,7 +7,7 @@ namespace Miningcore.Blockchain.Bitcoin;
 
 public class BitcoinExtraNonceProvider
 {
-    public BitcoinExtraNonceProvider(string poolId, byte? clusterInstanceId, ILogger logger)
+    public BitcoinExtraNonceProvider(byte? clusterInstanceId, ILogger logger)
     {
         Contract.RequiresNonNull(logger);
         this.logger = logger;
@@ -24,7 +24,7 @@ public class BitcoinExtraNonceProvider
             id = clusterInstanceId.Value;
 
             if(id > idMax)
-                throw new PoolStartupException($"Provided instance id too large to fit into {IdBits} bits (limit {idMax})", poolId);
+                throw new PoolStartupException($"Provided instance id too large to fit into {IdBits} bits (limit {idMax})");
         }
         else
         {

@@ -19,26 +19,28 @@ public class MetricsPublisher : IDisposable
     private readonly ObservableGauge<int> poolConnectionsGauge;
     private readonly ObservableGauge<double> poolHashrateGauge;
 
-    private readonly ConcurrentDictionary<string, int> poolConnections = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, double> poolHashrates = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, ShareCounts> shareCounts = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<(string Pool, string Method), DurationStats> rpcDurations = new();
-    private readonly ConcurrentDictionary<(string Pool, string Method), DurationStats> stratumDurations = new();
+    private int poolConnections;
+    private double poolHashrate;
+    private long totalShares;
+    private long validShares;
+    private long invalidShares;
+    private readonly ConcurrentDictionary<string, DurationStats> rpcDurations = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DurationStats> stratumDurations = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DurationStats> apiDurations = new(StringComparer.Ordinal);
 
     public MetricsPublisher()
     {
         shareCounter = meter.CreateCounter<long>(
             "miningcore_shares_total",
-            description: "Received shares per pool");
+            description: "Received shares");
 
         validShareCounter = meter.CreateCounter<long>(
             "miningcore_valid_shares_total",
-            description: "Valid received shares per pool");
+            description: "Valid received shares");
 
         invalidShareCounter = meter.CreateCounter<long>(
             "miningcore_invalid_shares_total",
-            description: "Invalid received shares per pool");
+            description: "Invalid received shares");
 
         rpcRequestDuration = meter.CreateHistogram<double>(
             "miningcore_rpcrequest_execution_time",
@@ -57,46 +59,47 @@ public class MetricsPublisher : IDisposable
 
         poolConnectionsGauge = meter.CreateObservableGauge(
             "miningcore_pool_connections",
-            ObservePoolConnections,
-            description: "Number of connections per pool");
+            () => Volatile.Read(ref poolConnections),
+            description: "Number of active Stratum connections");
 
         poolHashrateGauge = meter.CreateObservableGauge(
             "miningcore_pool_hashrate",
-            ObservePoolHashrates,
-            description: "Hashrate per pool");
+            () => Volatile.Read(ref poolHashrate),
+            description: "Pool hashrate");
     }
 
-    public void RecordShare(string poolId, bool valid)
+    public void RecordShare(bool valid)
     {
-        var counts = shareCounts.GetOrAdd(poolId, static _ => new ShareCounts());
-        counts.Increment(valid);
-
-        var tag = new KeyValuePair<string, object?>("pool", poolId);
-        shareCounter.Add(1, tag);
+        Interlocked.Increment(ref totalShares);
+        shareCounter.Add(1);
 
         if(valid)
-            validShareCounter.Add(1, tag);
+        {
+            Interlocked.Increment(ref validShares);
+            validShareCounter.Add(1);
+        }
         else
-            invalidShareCounter.Add(1, tag);
+        {
+            Interlocked.Increment(ref invalidShares);
+            invalidShareCounter.Add(1);
+        }
     }
 
-    public void RecordRpcRequest(string poolId, string method, TimeSpan elapsed)
+    public void RecordRpcRequest(string method, TimeSpan elapsed)
     {
         var ms = elapsed.TotalMilliseconds;
-        rpcDurations.GetOrAdd((poolId, method), static _ => new DurationStats()).Record(ms);
+        rpcDurations.GetOrAdd(method, static _ => new DurationStats()).Record(ms);
 
         rpcRequestDuration.Record(ms,
-            new KeyValuePair<string, object?>("pool", poolId),
             new KeyValuePair<string, object?>("method", method));
     }
 
-    public void RecordStratumRequest(string poolId, string method, TimeSpan elapsed)
+    public void RecordStratumRequest(string method, TimeSpan elapsed)
     {
         var ms = elapsed.TotalMilliseconds;
-        stratumDurations.GetOrAdd((poolId, method), static _ => new DurationStats()).Record(ms);
+        stratumDurations.GetOrAdd(method, static _ => new DurationStats()).Record(ms);
 
         stratumRequestDuration.Record(ms,
-            new KeyValuePair<string, object?>("pool", poolId),
             new KeyValuePair<string, object?>("method", method));
     }
 
@@ -109,53 +112,38 @@ public class MetricsPublisher : IDisposable
             new KeyValuePair<string, object?>("request", path));
     }
 
-    public void RecordConnections(string poolId, int count)
+    public void RecordConnections(int count)
     {
-        poolConnections[poolId] = count;
+        Volatile.Write(ref poolConnections, count);
     }
 
-    public void RecordPoolHashrate(string poolId, double hashrate)
+    public void RecordPoolHashrate(double hashrate)
     {
-        poolHashrates[poolId] = hashrate;
+        Volatile.Write(ref poolHashrate, hashrate);
     }
 
     public string RenderPrometheusText()
     {
         var sb = new StringBuilder(2048);
 
-        WriteMetricHeader(sb, "miningcore_pool_connections", "gauge", "Number of connections per pool");
-        foreach(var kv in poolConnections)
-            WriteSingleLabelSample(sb, "miningcore_pool_connections", "pool", kv.Key, kv.Value.ToString(CultureInfo.InvariantCulture));
+        WriteMetricHeader(sb, "miningcore_pool_connections", "gauge", "Number of active Stratum connections");
+        sb.Append("miningcore_pool_connections ").Append(Volatile.Read(ref poolConnections).ToString(CultureInfo.InvariantCulture)).Append('\n');
 
-        WriteMetricHeader(sb, "miningcore_pool_hashrate", "gauge", "Hashrate per pool");
-        foreach(var kv in poolHashrates)
-            WriteSingleLabelSample(sb, "miningcore_pool_hashrate", "pool", kv.Key, kv.Value.ToString("G17", CultureInfo.InvariantCulture));
+        WriteMetricHeader(sb, "miningcore_pool_hashrate", "gauge", "Pool hashrate");
+        sb.Append("miningcore_pool_hashrate ").Append(Volatile.Read(ref poolHashrate).ToString("G17", CultureInfo.InvariantCulture)).Append('\n');
 
-        WriteMetricHeader(sb, "miningcore_shares_total", "counter", "Received shares per pool");
-        foreach(var kv in shareCounts)
-            WriteSingleLabelSample(sb, "miningcore_shares_total", "pool", kv.Key, kv.Value.Total.ToString(CultureInfo.InvariantCulture));
+        WriteMetricHeader(sb, "miningcore_shares_total", "counter", "Received shares");
+        sb.Append("miningcore_shares_total ").Append(Interlocked.Read(ref totalShares).ToString(CultureInfo.InvariantCulture)).Append('\n');
 
-        WriteMetricHeader(sb, "miningcore_valid_shares_total", "counter", "Valid received shares per pool");
-        foreach(var kv in shareCounts)
-            WriteSingleLabelSample(sb, "miningcore_valid_shares_total", "pool", kv.Key, kv.Value.Valid.ToString(CultureInfo.InvariantCulture));
+        WriteMetricHeader(sb, "miningcore_valid_shares_total", "counter", "Valid received shares");
+        sb.Append("miningcore_valid_shares_total ").Append(Interlocked.Read(ref validShares).ToString(CultureInfo.InvariantCulture)).Append('\n');
 
-        WriteMetricHeader(sb, "miningcore_invalid_shares_total", "counter", "Invalid received shares per pool");
-        foreach(var kv in shareCounts)
-            WriteSingleLabelSample(sb, "miningcore_invalid_shares_total", "pool", kv.Key, kv.Value.Invalid.ToString(CultureInfo.InvariantCulture));
+        WriteMetricHeader(sb, "miningcore_invalid_shares_total", "counter", "Invalid received shares");
+        sb.Append("miningcore_invalid_shares_total ").Append(Interlocked.Read(ref invalidShares).ToString(CultureInfo.InvariantCulture)).Append('\n');
 
-        WriteDurationSummary(sb, "miningcore_rpcrequest_execution_time", "RPC request execution time ms", rpcDurations);
-        WriteDurationSummary(sb, "miningcore_stratum_request_execution_time", "Stratum request execution time ms", stratumDurations);
-
-        WriteMetricHeader(sb, "miningcore_api_request_execution_time", "summary", "API request execution time ms");
-        foreach(var kv in apiDurations)
-        {
-            var (count, sumMs) = kv.Value.Snapshot();
-            var label = EscapeLabelValue(kv.Key);
-            sb.Append("miningcore_api_request_execution_time_sum{request=\"").Append(label).Append("\"} ")
-                .Append(sumMs.ToString("G17", CultureInfo.InvariantCulture)).Append('\n');
-            sb.Append("miningcore_api_request_execution_time_count{request=\"").Append(label).Append("\"} ")
-                .Append(count.ToString(CultureInfo.InvariantCulture)).Append('\n');
-        }
+        WriteDurationSummary(sb, "miningcore_rpcrequest_execution_time", "RPC request execution time ms", "method", rpcDurations);
+        WriteDurationSummary(sb, "miningcore_stratum_request_execution_time", "Stratum request execution time ms", "method", stratumDurations);
+        WriteDurationSummary(sb, "miningcore_api_request_execution_time", "API request execution time ms", "request", apiDurations);
 
         return sb.ToString();
     }
@@ -165,44 +153,27 @@ public class MetricsPublisher : IDisposable
         meter.Dispose();
     }
 
-    private IEnumerable<Measurement<int>> ObservePoolConnections()
-    {
-        foreach(var kv in poolConnections)
-            yield return new Measurement<int>(kv.Value, new KeyValuePair<string, object?>("pool", kv.Key));
-    }
-
-    private IEnumerable<Measurement<double>> ObservePoolHashrates()
-    {
-        foreach(var kv in poolHashrates)
-            yield return new Measurement<double>(kv.Value, new KeyValuePair<string, object?>("pool", kv.Key));
-    }
-
     private static void WriteMetricHeader(StringBuilder sb, string name, string type, string help)
     {
         sb.Append("# HELP ").Append(name).Append(' ').Append(help).Append('\n');
         sb.Append("# TYPE ").Append(name).Append(' ').Append(type).Append('\n');
     }
 
-    private static void WriteSingleLabelSample(StringBuilder sb, string name, string labelName, string labelValue, string value)
-    {
-        sb.Append(name).Append('{').Append(labelName).Append("=\"").Append(EscapeLabelValue(labelValue)).Append("\"} ").Append(value).Append('\n');
-    }
-
     private static void WriteDurationSummary(
         StringBuilder sb,
         string name,
         string help,
-        ConcurrentDictionary<(string Pool, string Method), DurationStats> map)
+        string labelName,
+        ConcurrentDictionary<string, DurationStats> map)
     {
         WriteMetricHeader(sb, name, "summary", help);
         foreach(var kv in map)
         {
             var (count, sumMs) = kv.Value.Snapshot();
-            var pool = EscapeLabelValue(kv.Key.Pool);
-            var method = EscapeLabelValue(kv.Key.Method);
-            sb.Append(name).Append("_sum{pool=\"").Append(pool).Append("\",method=\"").Append(method).Append("\"} ")
+            var label = EscapeLabelValue(kv.Key);
+            sb.Append(name).Append("_sum{").Append(labelName).Append("=\"").Append(label).Append("\"} ")
                 .Append(sumMs.ToString("G17", CultureInfo.InvariantCulture)).Append('\n');
-            sb.Append(name).Append("_count{pool=\"").Append(pool).Append("\",method=\"").Append(method).Append("\"} ")
+            sb.Append(name).Append("_count{").Append(labelName).Append("=\"").Append(label).Append("\"} ")
                 .Append(count.ToString(CultureInfo.InvariantCulture)).Append('\n');
         }
     }
@@ -216,26 +187,6 @@ public class MetricsPublisher : IDisposable
             .Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("\n", "\\n", StringComparison.Ordinal)
             .Replace("\"", "\\\"", StringComparison.Ordinal);
-    }
-
-    private sealed class ShareCounts
-    {
-        private long total;
-        private long valid;
-        private long invalid;
-
-        public long Total => Interlocked.Read(ref total);
-        public long Valid => Interlocked.Read(ref valid);
-        public long Invalid => Interlocked.Read(ref invalid);
-
-        public void Increment(bool isValid)
-        {
-            Interlocked.Increment(ref total);
-            if(isValid)
-                Interlocked.Increment(ref valid);
-            else
-                Interlocked.Increment(ref invalid);
-        }
     }
 
     private sealed class DurationStats

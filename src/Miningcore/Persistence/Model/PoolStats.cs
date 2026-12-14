@@ -3,7 +3,6 @@ namespace Miningcore.Persistence.Model;
 public record PoolStats
 {
     public long Id { get; init; }
-    public string PoolId { get; init; } = string.Empty;
 
     public int ConnectedMiners { get; init; }
     public float PoolHashrate { get; init; }

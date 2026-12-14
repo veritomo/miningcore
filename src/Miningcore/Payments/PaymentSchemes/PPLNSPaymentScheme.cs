@@ -75,21 +75,21 @@ public class PPLNSPaymentScheme : IPayoutScheme
             {
                 logger.LogInformation("Crediting {Address} with {Amount} for {ShareQty} ({Shares}) shares for block {BlockHeight}",
                     address, payoutHandler.FormatAmount(amount), FormatUtil.FormatQuantity(shares[address]), shares[address], block.BlockHeight);
-                await balanceRepo.AddAmountAsync(con, tx, poolConfig.Id, address, amount, $"Reward for {FormatUtil.FormatQuantity(shares[address])} shares for block {block.BlockHeight}");
+                await balanceRepo.AddAmountAsync(con, tx, address, amount, $"Reward for {FormatUtil.FormatQuantity(shares[address])} shares for block {block.BlockHeight}");
             }
         }
 
         // delete discarded shares
         if(shareCutOffDate.HasValue)
         {
-            var cutOffCount = await shareRepo.CountSharesBeforeAsync(con, tx, poolConfig.Id, shareCutOffDate.Value, ct);
+            var cutOffCount = await shareRepo.CountSharesBeforeAsync(con, tx, shareCutOffDate.Value, ct);
 
             if(cutOffCount > 0)
             {
-                await LogDiscardedSharesAsync(ct, poolConfig, block, shareCutOffDate.Value);
+                await LogDiscardedSharesAsync(ct, block, shareCutOffDate.Value);
 
                 logger.LogInformation("Deleting {CutOffCount} discarded shares before {CutOffDate:O}", cutOffCount, shareCutOffDate.Value);
-                await shareRepo.DeleteSharesBeforeAsync(con, tx, poolConfig.Id, shareCutOffDate.Value, ct);
+                await shareRepo.DeleteSharesBeforeAsync(con, tx, shareCutOffDate.Value, ct);
             }
         }
 
@@ -102,7 +102,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
                 FormatUtil.FormatQuantity((double) totalShareCount), Math.Round(totalShareCount, 2), payoutHandler.FormatAmount(totalRewards), totalRewards / blockReward * 100, rewards.Keys.Count);
     }
 
-    private async Task LogDiscardedSharesAsync(CancellationToken ct, PoolConfig poolConfig, Block block, DateTime value)
+    private async Task LogDiscardedSharesAsync(CancellationToken ct, Block block, DateTime value)
     {
         var before = value;
         var pageSize = 50000;
@@ -111,10 +111,10 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
         while(true)
         {
-            logger.LogInformation("Fetching page {Page} of discarded shares for pool {PoolId}, block {BlockHeight}", currentPage, poolConfig.Id, block.BlockHeight);
+            logger.LogInformation("Fetching page {Page} of discarded shares for block {BlockHeight}", currentPage, block.BlockHeight);
 
             var page = await RetryHelper.ExecuteWithRetryAsync(
-                () => cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, poolConfig.Id, before, false, pageSize, ct)),
+                () => cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, before, false, pageSize, ct)),
                 RetryCount,
                 _ => TimeSpan.Zero,
                 RetryHelper.IsTransientDbException,
@@ -160,7 +160,6 @@ public class PPLNSPaymentScheme : IPayoutScheme
     private async Task<DateTime?> CalculateRewardsAsync(BitcoinPool pool, BitcoinPayoutHandler payoutHandler, decimal window, Block block, decimal blockReward,
         Dictionary<string, double> shares, Dictionary<string, decimal> rewards, CancellationToken ct)
     {
-        var poolConfig = pool.Config;
         var done = false;
         var before = block.Created;
         var inclusive = true;
@@ -172,10 +171,10 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
         while(!done && !ct.IsCancellationRequested)
         {
-            logger.LogInformation("Fetching page {Page} of shares for pool {PoolId}, block {BlockHeight}", currentPage, poolConfig.Id, block.BlockHeight);
+            logger.LogInformation("Fetching page {Page} of shares for block {BlockHeight}", currentPage, block.BlockHeight);
 
             var page = await RetryHelper.ExecuteWithRetryAsync(
-                () => cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, poolConfig.Id, before, inclusive, pageSize, ct)),
+                () => cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, before, inclusive, pageSize, ct)),
                 RetryCount,
                 _ => TimeSpan.Zero,
                 RetryHelper.IsTransientDbException,
@@ -233,8 +232,8 @@ public class PPLNSPaymentScheme : IPayoutScheme
             before = page[^1].Created;
         }
 
-        logger.LogInformation("Balance-calculation for pool {PoolId}, block {BlockHeight} completed with accumulated score {Score:0.####} ({Percent:0.#}%)",
-            poolConfig.Id, block.BlockHeight, accumulatedScore, (accumulatedScore / window) * 100);
+        logger.LogInformation("Balance-calculation for block {BlockHeight} completed with accumulated score {Score:0.####} ({Percent:0.#}%)",
+            block.BlockHeight, accumulatedScore, (accumulatedScore / window) * 100);
 
         return shareCutOffDate;
     }

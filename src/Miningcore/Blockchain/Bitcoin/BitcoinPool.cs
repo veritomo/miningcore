@@ -233,7 +233,7 @@ public class BitcoinPool : StratumServer
         {
             logger.LogDebug("Loading pool stats");
 
-            var stats = await cf.Run(con => statsRepo.GetLastPoolStatsAsync(con, poolConfig.Id, ct));
+            var stats = await cf.Run(con => statsRepo.GetLastPoolStatsAsync(con, ct));
 
             if(stats != null)
             {
@@ -316,7 +316,6 @@ public class BitcoinPool : StratumServer
 
         var msg = $@"
 
-Mining Pool:            {poolConfig.Id}
 Coin Type:              {BitcoinConstants.CoinSymbol}
 Network Connected:      {blockchainStats.NetworkType}
 Current Block Height:   {blockchainStats.BlockHeight}
@@ -333,7 +332,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
     private async Task SetupJobManager(CancellationToken ct)
     {
         manager = ActivatorUtilities.CreateInstance<BitcoinJobManager>(serviceProvider,
-            new BitcoinExtraNonceProvider(poolConfig.Id, clusterConfig.InstanceId, logger));
+            new BitcoinExtraNonceProvider(clusterConfig.InstanceId, logger));
 
         manager.Configure(poolConfig, clusterConfig);
 
@@ -484,7 +483,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
 
             await shareRecorder.RecordShareAsync(share, ct);
 
-            metrics.RecordShare(poolConfig.Id, true);
+            metrics.RecordShare(true);
 
             PoolLog.ShareAccepted(logger, connection.ConnectionId, Math.Round(share.Difficulty * BitcoinConstants.ShareMultiplier, 3));
 
@@ -498,7 +497,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
 
         catch(StratumException ex)
         {
-            metrics.RecordShare(poolConfig.Id, false);
+            metrics.RecordShare(false);
 
             context.Stats.InvalidShares++;
             PoolLog.ShareRejected(logger, connection.ConnectionId, ex.Message, context.UserAgent);
@@ -697,7 +696,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
         Contract.RequiresNonNull(pc);
         Contract.RequiresNonNull(cc);
 
-        logger = loggerFactory.CreateLogger(pc.Id);
+        logger = loggerFactory.CreateLogger<BitcoinPool>();
         poolConfig = pc;
         clusterConfig = cc;
     }

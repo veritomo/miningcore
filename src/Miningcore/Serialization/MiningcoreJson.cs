@@ -75,7 +75,6 @@ public static class MiningcoreJson
 [JsonSerializable(typeof(Dictionary<string, JsonElement>), TypeInfoPropertyName = "DictionaryStringJsonElement")]
 [JsonSerializable(typeof(UpdateMinerSettingsRequest))]
 [JsonSerializable(typeof(AdminGcStats))]
-[JsonSerializable(typeof(GetPoolsResponse))]
 [JsonSerializable(typeof(GetPoolResponse))]
 [JsonSerializable(typeof(GetPoolStatsResponse))]
 [JsonSerializable(typeof(MinerPerformanceStats[]))]

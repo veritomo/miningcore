@@ -2,14 +2,11 @@ namespace Miningcore.Mining;
 
 public class PoolStartupException : Exception
 {
-    public PoolStartupException(string msg, string? poolId = null) : base(msg)
+    public PoolStartupException(string msg) : base(msg)
     {
-        PoolId = poolId;
     }
 
     public PoolStartupException()
     {
     }
-
-    public string? PoolId { get; }
 }

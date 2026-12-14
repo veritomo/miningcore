@@ -12,7 +12,7 @@ public class ShareRepository
 
     public async Task BatchInsertAsync(NpgsqlConnection con, NpgsqlTransaction? tx, IEnumerable<Share> shares, CancellationToken ct)
     {
-        const string query = @"COPY shares (poolid, blockheight, difficulty,
+        const string query = @"COPY shares (blockheight, difficulty,
             networkdifficulty, miner, worker, useragent, ipaddress, source, created) FROM STDIN (FORMAT BINARY)";
 
         await using var writer = await con.BeginBinaryImportAsync(query, ct);
@@ -20,7 +20,6 @@ public class ShareRepository
         {
             await writer.StartRowAsync(ct);
 
-            await writer.WriteAsync(share.PoolId, ct);
             await writer.WriteAsync((long) share.BlockHeight, NpgsqlDbType.Bigint, ct);
             await writer.WriteAsync(share.Difficulty, NpgsqlDbType.Double, ct);
             await writer.WriteAsync(share.NetworkDifficulty, NpgsqlDbType.Double, ct);
@@ -35,15 +34,14 @@ public class ShareRepository
         await writer.CompleteAsync(ct);
     }
 
-    public async Task<Share[]> ReadSharesBeforeAsync(NpgsqlConnection con, string poolId, DateTime before,
+    public async Task<Share[]> ReadSharesBeforeAsync(NpgsqlConnection con, DateTime before,
         bool inclusive, int pageSize, CancellationToken ct)
     {
-        var query = $@"SELECT poolid, blockheight, difficulty, networkdifficulty, miner, worker, useragent, ipaddress, source, created
-            FROM shares WHERE poolid = @poolId AND created {(inclusive ? "<=" : "<")} @before
+        var query = $@"SELECT blockheight, difficulty, networkdifficulty, miner, worker, useragent, ipaddress, source, created
+            FROM shares WHERE created {(inclusive ? "<=" : "<")} @before
             ORDER BY created DESC FETCH NEXT @pageSize ROWS ONLY";
 
         await using var cmd = new NpgsqlCommand(query, con);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.Add(new NpgsqlParameter("before", NpgsqlDbType.TimestampTz) { Value = AsUtc(before) });
         cmd.Parameters.AddWithValue("pageSize", pageSize);
 
@@ -53,52 +51,48 @@ public class ShareRepository
         {
             list.Add(new Share
             {
-                PoolId = reader.GetString(0),
-                BlockHeight = (ulong) reader.GetInt64(1),
-                Difficulty = reader.GetDouble(2),
-                NetworkDifficulty = reader.GetDouble(3),
-                Miner = reader.GetString(4),
-                Worker = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
-                UserAgent = reader.IsDBNull(6) ? string.Empty : reader.GetString(6),
-                IpAddress = reader.GetString(7),
-                Source = reader.IsDBNull(8) ? string.Empty : reader.GetString(8),
-                Created = reader.GetDateTime(9)
+                BlockHeight = (ulong) reader.GetInt64(0),
+                Difficulty = reader.GetDouble(1),
+                NetworkDifficulty = reader.GetDouble(2),
+                Miner = reader.GetString(3),
+                Worker = reader.IsDBNull(4) ? string.Empty : reader.GetString(4),
+                UserAgent = reader.IsDBNull(5) ? string.Empty : reader.GetString(5),
+                IpAddress = reader.GetString(6),
+                Source = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                Created = reader.GetDateTime(8)
             });
         }
 
         return list.ToArray();
     }
 
-    public async Task<long> CountSharesBeforeAsync(NpgsqlConnection con, NpgsqlTransaction tx, string poolId, DateTime before, CancellationToken ct)
+    public async Task<long> CountSharesBeforeAsync(NpgsqlConnection con, NpgsqlTransaction tx, DateTime before, CancellationToken ct)
     {
-        const string query = "SELECT count(*) FROM shares WHERE poolid = @poolId AND created < @before";
+        const string query = "SELECT count(*) FROM shares WHERE created < @before";
 
         await using var cmd = new NpgsqlCommand(query, con, tx);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.Add(new NpgsqlParameter("before", NpgsqlDbType.TimestampTz) { Value = AsUtc(before) });
 
         var result = await cmd.ExecuteScalarAsync(ct);
         return Convert.ToInt64(result);
     }
 
-    public async Task<long> CountSharesByMinerAsync(NpgsqlConnection con, NpgsqlTransaction tx, string poolId, string miner, CancellationToken ct)
+    public async Task<long> CountSharesByMinerAsync(NpgsqlConnection con, NpgsqlTransaction tx, string miner, CancellationToken ct)
     {
-        const string query = "SELECT count(*) FROM shares WHERE poolid = @poolId AND miner = @miner";
+        const string query = "SELECT count(*) FROM shares WHERE miner = @miner";
 
         await using var cmd = new NpgsqlCommand(query, con, tx);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.AddWithValue("miner", miner);
 
         var result = await cmd.ExecuteScalarAsync(ct);
         return Convert.ToInt64(result);
     }
 
-    public async Task<double?> GetEffortBetweenCreatedAsync(NpgsqlConnection con, string poolId, double shareConst, DateTime start, DateTime end)
+    public async Task<double?> GetEffortBetweenCreatedAsync(NpgsqlConnection con, double shareConst, DateTime start, DateTime end)
     {
-        const string query = "SELECT SUM((difficulty * @shareConst) / networkdifficulty) FROM shares WHERE poolid = @poolId AND created > @start AND created < @end";
+        const string query = "SELECT SUM((difficulty * @shareConst) / networkdifficulty) FROM shares WHERE created > @start AND created < @end";
 
         await using var cmd = new NpgsqlCommand(query, con);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.Add(new NpgsqlParameter("shareConst", NpgsqlDbType.Double) { Value = shareConst });
         cmd.Parameters.Add(new NpgsqlParameter("start", NpgsqlDbType.TimestampTz) { Value = AsUtc(start) });
         cmd.Parameters.Add(new NpgsqlParameter("end", NpgsqlDbType.TimestampTz) { Value = AsUtc(end) });
@@ -107,34 +101,31 @@ public class ShareRepository
         return result is null or DBNull ? null : Convert.ToDouble(result);
     }
 
-    public async Task DeleteSharesByMinerAsync(NpgsqlConnection con, NpgsqlTransaction tx, string poolId, string miner, CancellationToken ct)
+    public async Task DeleteSharesByMinerAsync(NpgsqlConnection con, NpgsqlTransaction tx, string miner, CancellationToken ct)
     {
-        const string query = "DELETE FROM shares WHERE poolid = @poolId AND miner = @miner";
+        const string query = "DELETE FROM shares WHERE miner = @miner";
 
         await using var cmd = new NpgsqlCommand(query, con, tx);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.AddWithValue("miner", miner);
 
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task DeleteSharesBeforeAsync(NpgsqlConnection con, NpgsqlTransaction tx, string poolId, DateTime before, CancellationToken ct)
+    public async Task DeleteSharesBeforeAsync(NpgsqlConnection con, NpgsqlTransaction tx, DateTime before, CancellationToken ct)
     {
-        const string query = "DELETE FROM shares WHERE poolid = @poolId AND created < @before";
+        const string query = "DELETE FROM shares WHERE created < @before";
 
         await using var cmd = new NpgsqlCommand(query, con, tx);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.Add(new NpgsqlParameter("before", NpgsqlDbType.TimestampTz) { Value = AsUtc(before) });
 
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task<double?> GetAccumulatedShareDifficultyBetweenAsync(NpgsqlConnection con, string poolId, DateTime start, DateTime end, CancellationToken ct)
+    public async Task<double?> GetAccumulatedShareDifficultyBetweenAsync(NpgsqlConnection con, DateTime start, DateTime end, CancellationToken ct)
     {
-        const string query = "SELECT SUM(difficulty) FROM shares WHERE poolid = @poolId AND created > @start AND created < @end";
+        const string query = "SELECT SUM(difficulty) FROM shares WHERE created > @start AND created < @end";
 
         await using var cmd = new NpgsqlCommand(query, con);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.Add(new NpgsqlParameter("start", NpgsqlDbType.TimestampTz) { Value = AsUtc(start) });
         cmd.Parameters.Add(new NpgsqlParameter("end", NpgsqlDbType.TimestampTz) { Value = AsUtc(end) });
 
@@ -142,12 +133,11 @@ public class ShareRepository
         return result is null or DBNull ? null : Convert.ToDouble(result);
     }
 
-    public async Task<double?> GetEffectiveAccumulatedShareDifficultyBetweenAsync(NpgsqlConnection con, string poolId, DateTime start, DateTime end, CancellationToken ct)
+    public async Task<double?> GetEffectiveAccumulatedShareDifficultyBetweenAsync(NpgsqlConnection con, DateTime start, DateTime end, CancellationToken ct)
     {
-        const string query = "SELECT SUM(difficulty / networkdifficulty) FROM shares WHERE poolid = @poolId AND created > @start AND created < @end";
+        const string query = "SELECT SUM(difficulty / networkdifficulty) FROM shares WHERE created > @start AND created < @end";
 
         await using var cmd = new NpgsqlCommand(query, con);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.Add(new NpgsqlParameter("start", NpgsqlDbType.TimestampTz) { Value = AsUtc(start) });
         cmd.Parameters.Add(new NpgsqlParameter("end", NpgsqlDbType.TimestampTz) { Value = AsUtc(end) });
 
@@ -155,14 +145,13 @@ public class ShareRepository
         return result is null or DBNull ? null : Convert.ToDouble(result);
     }
 
-    public async Task<MinerWorkerHashes[]> GetHashAccumulationBetweenAsync(NpgsqlConnection con, string poolId, DateTime start, DateTime end, CancellationToken ct)
+    public async Task<MinerWorkerHashes[]> GetHashAccumulationBetweenAsync(NpgsqlConnection con, DateTime start, DateTime end, CancellationToken ct)
     {
         const string query = @"SELECT SUM(difficulty), COUNT(difficulty), MIN(created) AS firstshare, MAX(created) AS lastshare, miner, worker FROM shares
-            WHERE poolid = @poolId AND created >= @start AND created <= @end
+            WHERE created >= @start AND created <= @end
             GROUP BY miner, worker";
 
         await using var cmd = new NpgsqlCommand(query, con);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.Add(new NpgsqlParameter("start", NpgsqlDbType.TimestampTz) { Value = AsUtc(start) });
         cmd.Parameters.Add(new NpgsqlParameter("end", NpgsqlDbType.TimestampTz) { Value = AsUtc(end) });
 
@@ -185,18 +174,17 @@ public class ShareRepository
     }
 
     public async Task<KeyValuePair<string, double>[]> GetAccumulatedUserAgentShareDifficultyBetweenAsync(
-        NpgsqlConnection con, string poolId, DateTime start, DateTime end, bool byVersion, CancellationToken ct)
+        NpgsqlConnection con, DateTime start, DateTime end, bool byVersion, CancellationToken ct)
     {
         const string query = @"SELECT SUM(difficulty) AS value, REGEXP_REPLACE(useragent, '/.+', '') AS key FROM shares
-                WHERE poolid = @poolId AND created > @start AND created < @end
+                WHERE created > @start AND created < @end
                 GROUP BY key ORDER BY value DESC";
 
         const string queryByVersion = @"SELECT SUM(difficulty) AS value, useragent AS key FROM shares
-            WHERE poolid = @poolId AND created > @start AND created < @end
+            WHERE created > @start AND created < @end
             GROUP BY key ORDER BY value DESC";
 
         await using var cmd = new NpgsqlCommand(!byVersion ? query : queryByVersion, con);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.Add(new NpgsqlParameter("start", NpgsqlDbType.TimestampTz) { Value = AsUtc(start) });
         cmd.Parameters.Add(new NpgsqlParameter("end", NpgsqlDbType.TimestampTz) { Value = AsUtc(end) });
 
@@ -212,13 +200,12 @@ public class ShareRepository
         return list.ToArray();
     }
 
-    public async Task<string[]> GetRecentyUsedIpAddressesAsync(NpgsqlConnection con, NpgsqlTransaction? tx, string poolId, string miner, CancellationToken ct)
+    public async Task<string[]> GetRecentyUsedIpAddressesAsync(NpgsqlConnection con, NpgsqlTransaction? tx, string miner, CancellationToken ct)
     {
         const string query = @"SELECT DISTINCT s.ipaddress FROM (SELECT ipaddress FROM shares
-            WHERE poolid = @poolId AND miner = @miner ORDER BY created DESC LIMIT 100) s";
+            WHERE miner = @miner ORDER BY created DESC LIMIT 100) s";
 
         await using var cmd = new NpgsqlCommand(query, con, tx);
-        cmd.Parameters.AddWithValue("poolId", poolId);
         cmd.Parameters.AddWithValue("miner", miner);
 
         var list = new List<string>();

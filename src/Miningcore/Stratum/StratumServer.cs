@@ -152,7 +152,7 @@ public abstract class StratumServer
         var result = connections.TryAdd(connection.ConnectionId, connection);
         Debug.Assert(result);
 
-        metrics.RecordConnections(poolConfig.Id, connections.Count);
+        metrics.RecordConnections(connections.Count);
     }
 
     protected void UnregisterConnection(StratumConnection connection)
@@ -160,7 +160,7 @@ public abstract class StratumServer
         var result = connections.TryRemove(connection.ConnectionId, out _);
         Debug.Assert(result);
 
-        metrics.RecordConnections(poolConfig.Id, connections.Count);
+        metrics.RecordConnections(connections.Count);
     }
 
     protected abstract void OnConnect(StratumConnection connection, IPEndPoint portItem1);
@@ -180,7 +180,7 @@ public abstract class StratumServer
 
         await OnRequestAsync(connection, tsRequest, ct);
 
-        metrics.RecordStratumRequest(poolConfig.Id, request.Method, clock.GetUtcNow() - tsRequest.Timestamp);
+        metrics.RecordStratumRequest(request.Method, clock.GetUtcNow() - tsRequest.Timestamp);
     }
 
     protected void OnConnectionError(StratumConnection connection, Exception ex)

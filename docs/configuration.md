@@ -96,84 +96,79 @@ See [`examples/bitcoin_pool.json`](../examples/bitcoin_pool.json) for a ready-to
     "cleanupDays": 30 // Days of stats to retain
   },
 
-  "pools": [
-    {
-      // Do NOT rename id after collecting shares in production
-      "id": "btc-1",
-      "enabled": true,
-      "address": "bc1q...", // Supports Legacy P2PKH, P2SH, Bech32 (v0), and Taproot Bech32m (v1)
-      "rewardRecipients": [
-        {
-          "address": "bc1q...",
-          "percentage": 1.0
-        }
-      ],
-      "maxActiveJobs": 4, // Active job window kept for stale-share acceptance
-      "minimumConfirmations": 102, // Optional override for coinbase maturity
-      "blockRefreshInterval": 500, // Milliseconds between getblocktemplate polls
-      "jobRebroadcastTimeout": 10, // Seconds before rebroadcasting current job (0 to disable)
-      "clientConnectionTimeout": 600, // Seconds before dropping idle miners
-      "vardiffIdleSweepInterval": 60, // Seconds between idle vardiff sweeps
-      // Optional custom getblocktemplate RPC params override:
-      // "gbtArgs": [ { "rules": [ "segwit" ] } ],
-
-      "banning": {
-        "enabled": true,
-        "time": 600, // Seconds
-        "invalidPercent": 50,
-        "checkThreshold": 50
-      },
-
-      "ports": {
-        "3333": {
-          "listenAddress": "0.0.0.0",
-          "name": "ASIC Mining",
-          "difficulty": 1024,
-          "tls": false,
-          "tlsAuto": false, // Sniff TLS handshake vs plain Stratum
-          "tlsPfxFile": "/var/lib/certs/mycert.pfx",
-          "tlsPfxPassword": "",
-          "tcpProxyProtocol": {
-            "enable": false,
-            "mandatory": false,
-            "proxyAddresses": [ "127.0.0.1" ]
-          },
-          "varDiff": {
-            "minDiff": 512,
-            "maxDiff": null, // null uses network difficulty as upper bound
-            "targetTime": 15, // Target seconds between shares
-            "retargetTime": 90, // Retarget interval in seconds
-            "variancePercent": 30, // Allowed targetTime variance (1-100)
-            "maxDelta": 500
-          }
-        }
-      },
-
-      // Multiple redundant Bitcoin Core daemons are recommended
-      "daemons": [
-        {
-          "host": "127.0.0.1",
-          "port": 8332,
-          "user": "user",
-          "password": "password",
-          "ssl": false,
-          "http2": false,
-          "httpPath": ""
-        }
-      ],
-
-      "paymentProcessing": {
-        "enabled": true,
-        "minimumPayment": 0.001, // In BTC (not Satoshis)
-        "payoutScheme": "PPLNS", // Planned: "PPS+" alongside "PPLNS"
-        "payoutSchemeConfig": {
-          "factor": 2.0 // PPLNS window multiplier
-        }
-        // Optional BTC pool paymentProcessing properties (via JsonExtensionData):
-        // "walletPassword": "...",
-        // "minersPayTxFees": false
+  "pool": {
+    "address": "bc1q...", // Supports Legacy P2PKH, P2SH, Bech32 (v0), and Taproot Bech32m (v1)
+    "rewardRecipients": [
+      {
+        "address": "bc1q...",
+        "percentage": 1.0
       }
+    ],
+    "maxActiveJobs": 4, // Active job window kept for stale-share acceptance
+    "minimumConfirmations": 102, // Optional override for coinbase maturity
+    "blockRefreshInterval": 500, // Milliseconds between getblocktemplate polls
+    "jobRebroadcastTimeout": 10, // Seconds before rebroadcasting current job (0 to disable)
+    "clientConnectionTimeout": 600, // Seconds before dropping idle miners
+    "vardiffIdleSweepInterval": 60, // Seconds between idle vardiff sweeps
+    // Optional custom getblocktemplate RPC params override:
+    // "gbtArgs": [ { "rules": [ "segwit" ] } ],
+
+    "banning": {
+      "enabled": true,
+      "time": 600, // Seconds
+      "invalidPercent": 50,
+      "checkThreshold": 50
+    },
+
+    "ports": {
+      "3333": {
+        "listenAddress": "0.0.0.0",
+        "name": "ASIC Mining",
+        "difficulty": 1024,
+        "tls": false,
+        "tlsAuto": false, // Sniff TLS handshake vs plain Stratum
+        "tlsPfxFile": "/var/lib/certs/mycert.pfx",
+        "tlsPfxPassword": "",
+        "tcpProxyProtocol": {
+          "enable": false,
+          "mandatory": false,
+          "proxyAddresses": [ "127.0.0.1" ]
+        },
+        "varDiff": {
+          "minDiff": 512,
+          "maxDiff": null, // null uses network difficulty as upper bound
+          "targetTime": 15, // Target seconds between shares
+          "retargetTime": 90, // Retarget interval in seconds
+          "variancePercent": 30, // Allowed targetTime variance (1-100)
+          "maxDelta": 500
+        }
+      }
+    },
+
+    // Multiple redundant Bitcoin Core daemons are recommended
+    "daemons": [
+      {
+        "host": "127.0.0.1",
+        "port": 8332,
+        "user": "user",
+        "password": "password",
+        "ssl": false,
+        "http2": false,
+        "httpPath": ""
+      }
+    ],
+
+    "paymentProcessing": {
+      "enabled": true,
+      "minimumPayment": 0.001, // In BTC (not Satoshis)
+      "payoutScheme": "PPLNS", // Planned: "PPS+" alongside "PPLNS"
+      "payoutSchemeConfig": {
+        "factor": 2.0 // PPLNS window multiplier
+      }
+      // Optional BTC pool paymentProcessing properties (via JsonExtensionData):
+      // "walletPassword": "...",
+      // "minersPayTxFees": false
     }
-  ]
+  }
 }
 ```

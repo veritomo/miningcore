@@ -22,9 +22,7 @@
         "interval": 600,
         "shareRecoveryFile": "recovered-shares.txt"
     },
-    "pools": [{
-        "id": "btc-1",
-        "enabled": true,
+    "pool": {
         "address": "bc1qexamplepooladdress0000000000000000000000",
         "rewardRecipients": [
             {
@@ -69,5 +67,5 @@
                 "factor": 2.0
             }
         }
-    }]
+    }
 }

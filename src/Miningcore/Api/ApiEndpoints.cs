@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Data;
 using System.Net;
 using Microsoft.AspNetCore.Builder;
@@ -9,12 +8,10 @@ using Microsoft.Extensions.Logging;
 using Miningcore.Api.Extensions;
 using Miningcore.Api.Requests;
 using Miningcore.Api.Responses;
-using Miningcore.Blockchain;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mapping;
-using Miningcore.Mining;
 using Miningcore.Notifications;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Model.Projections;
@@ -31,7 +28,7 @@ public static class ApiEndpoints
 
     public static IEndpointRouteBuilder MapMiningcoreApi(this IEndpointRouteBuilder endpoints, ClusterConfig clusterConfig)
     {
-        var enabledPools = new HashSet<string>(clusterConfig.Pools.Where(x => x.Enabled).Select(x => x.Id));
+        var poolConfig = clusterConfig.Pool;
         var logger = endpoints.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Miningcore.Api");
 
         // Metrics
@@ -57,7 +54,63 @@ public static class ApiEndpoints
             return Results.Text(result, "text/plain; charset=utf-8");
         });
 
-        // Cluster endpoints
+        // Pool endpoints
+        endpoints.MapGet("/api/pool", async (
+            NpgsqlDataSource cf,
+            StatsRepository statsRepo,
+            BlockRepository blocksRepo,
+            ShareRepository shareRepo,
+            TimeProvider clock,
+            BitcoinPool pool,
+            CancellationToken ct,
+            uint topMinersRange = 24) =>
+        {
+            return new GetPoolResponse
+            {
+                Pool = await BuildPoolInfoAsync(poolConfig, cf, statsRepo, blocksRepo, shareRepo, clock, pool, topMinersRange, ct)
+            };
+        });
+
+        endpoints.MapGet("/api/pool/performance", async (
+            NpgsqlDataSource cf,
+            StatsRepository statsRepo,
+            TimeProvider clock,
+            CancellationToken ct,
+            SampleRange r = SampleRange.Day,
+            SampleInterval i = SampleInterval.Hour) =>
+        {
+            var end = clock.GetUtcNow().UtcDateTime;
+            var start = r switch
+            {
+                SampleRange.Day => end.AddDays(-1),
+                SampleRange.Month => end.AddDays(-30),
+                _ => throw new ApiException("invalid interval")
+            };
+
+            var stats = await cf.Run(con => statsRepo.GetPoolPerformanceBetweenAsync(con, i, start, end, ct));
+
+            return new GetPoolStatsResponse
+            {
+                Stats = stats.Select(ModelMapper.ToApiAggregatedPoolStats).ToArray()
+            };
+        });
+
+        endpoints.MapGet("/api/miners", async (
+            NpgsqlDataSource cf,
+            StatsRepository statsRepo,
+            TimeProvider clock,
+            CancellationToken ct,
+            int page = 0,
+            int pageSize = 15,
+            uint topMinersRange = 24) =>
+        {
+            var start = clock.GetUtcNow().UtcDateTime.AddHours(-topMinersRange);
+
+            return (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, start, page, pageSize, ct)))
+                .Select(ModelMapper.ToApiMinerPerformanceStats)
+                .ToArray();
+        });
+
         endpoints.MapGet("/api/blocks", async (
             NpgsqlDataSource cf,
             BlockRepository blocksRepo,
@@ -67,96 +120,15 @@ public static class ApiEndpoints
             string[]? state = null) =>
         {
             var blockStates = ParseBlockStates(state);
+
             var blocks = (await cf.Run(con => blocksRepo.PageBlocksAsync(con, blockStates, page, pageSize, ct)))
                 .Select(ModelMapper.ToApiBlock)
-                .Where(x => enabledPools.Contains(x.PoolId))
                 .ToArray();
 
             return EnrichBlocks(blocks);
         });
 
-        // Pool endpoints
-        endpoints.MapGet("/api/pools", async (
-            NpgsqlDataSource cf,
-            StatsRepository statsRepo,
-            BlockRepository blocksRepo,
-            ShareRepository shareRepo,
-            TimeProvider clock,
-            ConcurrentDictionary<string, BitcoinPool> pools,
-            CancellationToken ct,
-            uint topMinersRange = 24) =>
-        {
-            return new GetPoolsResponse
-            {
-                Pools = await Task.WhenAll(clusterConfig.Pools.Where(x => x.Enabled).Select(config =>
-                    BuildPoolInfoAsync(config, cf, statsRepo, blocksRepo, shareRepo, clock, pools, topMinersRange, ct)))
-            };
-        });
-
-        endpoints.MapGet("/api/pools/{poolId}", async (
-            string poolId,
-            NpgsqlDataSource cf,
-            StatsRepository statsRepo,
-            BlockRepository blocksRepo,
-            ShareRepository shareRepo,
-            TimeProvider clock,
-            ConcurrentDictionary<string, BitcoinPool> pools,
-            CancellationToken ct,
-            uint topMinersRange = 24) =>
-        {
-            var pool = GetPool(clusterConfig, poolId);
-            return new GetPoolResponse
-            {
-                Pool = await BuildPoolInfoAsync(pool, cf, statsRepo, blocksRepo, shareRepo, clock, pools, topMinersRange, ct)
-            };
-        });
-
-        endpoints.MapGet("/api/pools/{poolId}/performance", async (
-            string poolId,
-            NpgsqlDataSource cf,
-            StatsRepository statsRepo,
-            TimeProvider clock,
-            CancellationToken ct,
-            SampleRange r = SampleRange.Day,
-            SampleInterval i = SampleInterval.Hour) =>
-        {
-            var pool = GetPool(clusterConfig, poolId);
-            var end = clock.GetUtcNow().UtcDateTime;
-            var start = r switch
-            {
-                SampleRange.Day => end.AddDays(-1),
-                SampleRange.Month => end.AddDays(-30),
-                _ => throw new ApiException("invalid interval")
-            };
-
-            var stats = await cf.Run(con => statsRepo.GetPoolPerformanceBetweenAsync(con, pool.Id, i, start, end, ct));
-
-            return new GetPoolStatsResponse
-            {
-                Stats = stats.Select(ModelMapper.ToApiAggregatedPoolStats).ToArray()
-            };
-        });
-
-        endpoints.MapGet("/api/pools/{poolId}/miners", async (
-            string poolId,
-            NpgsqlDataSource cf,
-            StatsRepository statsRepo,
-            TimeProvider clock,
-            CancellationToken ct,
-            int page = 0,
-            int pageSize = 15,
-            uint topMinersRange = 24) =>
-        {
-            var pool = GetPool(clusterConfig, poolId);
-            var start = clock.GetUtcNow().UtcDateTime.AddHours(-topMinersRange);
-
-            return (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, pool.Id, start, page, pageSize, ct)))
-                .Select(ModelMapper.ToApiMinerPerformanceStats)
-                .ToArray();
-        });
-
-        endpoints.MapGet("/api/pools/{poolId}/blocks", async (
-            string poolId,
+        endpoints.MapGet("/api/v2/blocks", async (
             NpgsqlDataSource cf,
             BlockRepository blocksRepo,
             CancellationToken ct,
@@ -164,73 +136,46 @@ public static class ApiEndpoints
             int pageSize = 15,
             string[]? state = null) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             var blockStates = ParseBlockStates(state);
 
-            var blocks = (await cf.Run(con => blocksRepo.PageBlocksAsync(con, pool.Id, blockStates, page, pageSize, ct)))
-                .Select(ModelMapper.ToApiBlock)
-                .ToArray();
-
-            return EnrichBlocks(blocks);
-        });
-
-        endpoints.MapGet("/api/v2/pools/{poolId}/blocks", async (
-            string poolId,
-            NpgsqlDataSource cf,
-            BlockRepository blocksRepo,
-            CancellationToken ct,
-            int page = 0,
-            int pageSize = 15,
-            string[]? state = null) =>
-        {
-            var pool = GetPool(clusterConfig, poolId);
-            var blockStates = ParseBlockStates(state);
-
-            uint pageCount = (uint) Math.Floor((await cf.Run(con => blocksRepo.GetPoolBlockCountAsync(con, poolId, ct))) / (double) pageSize);
-            var blocks = (await cf.Run(con => blocksRepo.PageBlocksAsync(con, pool.Id, blockStates, page, pageSize, ct)))
+            uint pageCount = (uint) Math.Floor((await cf.Run(con => blocksRepo.GetPoolBlockCountAsync(con, ct))) / (double) pageSize);
+            var blocks = (await cf.Run(con => blocksRepo.PageBlocksAsync(con, blockStates, page, pageSize, ct)))
                 .Select(ModelMapper.ToApiBlock)
                 .ToArray();
 
             return new PagedResultResponse<Responses.Block[]>(EnrichBlocks(blocks), pageCount);
         });
 
-        endpoints.MapGet("/api/pools/{poolId}/payments", async (
-            string poolId,
+        endpoints.MapGet("/api/payments", async (
             NpgsqlDataSource cf,
             PaymentRepository paymentsRepo,
             CancellationToken ct,
             int page = 0,
             int pageSize = 15) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
-
-            var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(con, pool.Id, null, page, pageSize, ct)))
+            var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(con, null, page, pageSize, ct)))
                 .Select(ModelMapper.ToApiPayment)
                 .ToArray();
 
             return EnrichPayments(payments);
         });
 
-        endpoints.MapGet("/api/v2/pools/{poolId}/payments", async (
-            string poolId,
+        endpoints.MapGet("/api/v2/payments", async (
             NpgsqlDataSource cf,
             PaymentRepository paymentsRepo,
             CancellationToken ct,
             int page = 0,
             int pageSize = 15) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
-
-            uint pageCount = (uint) Math.Floor((await cf.Run(con => paymentsRepo.GetPaymentsCountAsync(con, poolId, null, ct))) / (double) pageSize);
-            var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(con, pool.Id, null, page, pageSize, ct)))
+            uint pageCount = (uint) Math.Floor((await cf.Run(con => paymentsRepo.GetPaymentsCountAsync(con, null, ct))) / (double) pageSize);
+            var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(con, null, page, pageSize, ct)))
                 .Select(ModelMapper.ToApiPayment)
                 .ToArray();
 
             return new PagedResultResponse<Responses.Payment[]>(EnrichPayments(payments), pageCount);
         });
 
-        endpoints.MapGet("/api/pools/{poolId}/miners/{address}", async (
-            string poolId,
+        endpoints.MapGet("/api/miners/{address}", async (
             string address,
             NpgsqlDataSource cf,
             StatsRepository statsRepo,
@@ -238,11 +183,10 @@ public static class ApiEndpoints
             CancellationToken ct,
             SampleRange perfMode = SampleRange.Day) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
             var statsResult = await cf.RunTx((con, tx) =>
-                statsRepo.GetMinerStatsAsync(con, tx, pool.Id, address, ct), true, IsolationLevel.Serializable);
+                statsRepo.GetMinerStatsAsync(con, tx, address, ct), true, IsolationLevel.Serializable);
 
             if(statsResult == null)
                 return null;
@@ -255,12 +199,11 @@ public static class ApiEndpoints
                 stats.LastPaymentLink = string.Format(BitcoinConstants.ExplorerTxLink, statsResult.LastPayment.TransactionConfirmationData);
             }
 
-            stats.PerformanceSamples = await GetMinerPerformanceAsync(perfMode, pool, address, cf, statsRepo, clock, ct);
+            stats.PerformanceSamples = await GetMinerPerformanceAsync(perfMode, address, cf, statsRepo, clock, ct);
             return stats;
         });
 
-        endpoints.MapGet("/api/pools/{poolId}/miners/{address}/payments", async (
-            string poolId,
+        endpoints.MapGet("/api/miners/{address}/payments", async (
             string address,
             NpgsqlDataSource cf,
             PaymentRepository paymentsRepo,
@@ -268,18 +211,16 @@ public static class ApiEndpoints
             int page = 0,
             int pageSize = 15) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
-            var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(con, pool.Id, address, page, pageSize, ct)))
+            var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(con, address, page, pageSize, ct)))
                 .Select(ModelMapper.ToApiPayment)
                 .ToArray();
 
             return EnrichPayments(payments);
         });
 
-        endpoints.MapGet("/api/v2/pools/{poolId}/miners/{address}/payments", async (
-            string poolId,
+        endpoints.MapGet("/api/v2/miners/{address}/payments", async (
             string address,
             NpgsqlDataSource cf,
             PaymentRepository paymentsRepo,
@@ -287,19 +228,17 @@ public static class ApiEndpoints
             int page = 0,
             int pageSize = 15) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
-            uint pageCount = (uint) Math.Floor((await cf.Run(con => paymentsRepo.GetPaymentsCountAsync(con, poolId, address, ct))) / (double) pageSize);
-            var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(con, pool.Id, address, page, pageSize, ct)))
+            uint pageCount = (uint) Math.Floor((await cf.Run(con => paymentsRepo.GetPaymentsCountAsync(con, address, ct))) / (double) pageSize);
+            var payments = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(con, address, page, pageSize, ct)))
                 .Select(ModelMapper.ToApiPayment)
                 .ToArray();
 
             return new PagedResultResponse<Responses.Payment[]>(EnrichPayments(payments), pageCount);
         });
 
-        endpoints.MapGet("/api/pools/{poolId}/miners/{address}/balancechanges", async (
-            string poolId,
+        endpoints.MapGet("/api/miners/{address}/balancechanges", async (
             string address,
             NpgsqlDataSource cf,
             PaymentRepository paymentsRepo,
@@ -307,16 +246,14 @@ public static class ApiEndpoints
             int page = 0,
             int pageSize = 15) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
-            return (await cf.Run(con => paymentsRepo.PageBalanceChangesAsync(con, pool.Id, address, page, pageSize, ct)))
+            return (await cf.Run(con => paymentsRepo.PageBalanceChangesAsync(con, address, page, pageSize, ct)))
                 .Select(ModelMapper.ToApiBalanceChange)
                 .ToArray();
         });
 
-        endpoints.MapGet("/api/v2/pools/{poolId}/miners/{address}/balancechanges", async (
-            string poolId,
+        endpoints.MapGet("/api/v2/miners/{address}/balancechanges", async (
             string address,
             NpgsqlDataSource cf,
             PaymentRepository paymentsRepo,
@@ -324,19 +261,17 @@ public static class ApiEndpoints
             int page = 0,
             int pageSize = 15) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
-            uint pageCount = (uint) Math.Floor((await cf.Run(con => paymentsRepo.GetBalanceChangesCountAsync(con, poolId, address))) / (double) pageSize);
-            var balanceChanges = (await cf.Run(con => paymentsRepo.PageBalanceChangesAsync(con, pool.Id, address, page, pageSize, ct)))
+            uint pageCount = (uint) Math.Floor((await cf.Run(con => paymentsRepo.GetBalanceChangesCountAsync(con, address))) / (double) pageSize);
+            var balanceChanges = (await cf.Run(con => paymentsRepo.PageBalanceChangesAsync(con, address, page, pageSize, ct)))
                 .Select(ModelMapper.ToApiBalanceChange)
                 .ToArray();
 
             return new PagedResultResponse<Responses.BalanceChange[]>(balanceChanges, pageCount);
         });
 
-        endpoints.MapGet("/api/pools/{poolId}/miners/{address}/earnings/daily", async (
-            string poolId,
+        endpoints.MapGet("/api/miners/{address}/earnings/daily", async (
             string address,
             NpgsqlDataSource cf,
             PaymentRepository paymentsRepo,
@@ -344,15 +279,13 @@ public static class ApiEndpoints
             int page = 0,
             int pageSize = 15) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
-            return (await cf.Run(con => paymentsRepo.PageMinerPaymentsByDayAsync(con, pool.Id, address, page, pageSize, ct)))
+            return (await cf.Run(con => paymentsRepo.PageMinerPaymentsByDayAsync(con, address, page, pageSize, ct)))
                 .ToArray();
         });
 
-        endpoints.MapGet("/api/v2/pools/{poolId}/miners/{address}/earnings/daily", async (
-            string poolId,
+        endpoints.MapGet("/api/v2/miners/{address}/earnings/daily", async (
             string address,
             NpgsqlDataSource cf,
             PaymentRepository paymentsRepo,
@@ -360,18 +293,16 @@ public static class ApiEndpoints
             int page = 0,
             int pageSize = 15) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
-            uint pageCount = (uint) Math.Floor((await cf.Run(con => paymentsRepo.GetMinerPaymentsByDayCountAsync(con, poolId, address))) / (double) pageSize);
-            var earnings = (await cf.Run(con => paymentsRepo.PageMinerPaymentsByDayAsync(con, pool.Id, address, page, pageSize, ct)))
+            uint pageCount = (uint) Math.Floor((await cf.Run(con => paymentsRepo.GetMinerPaymentsByDayCountAsync(con, address))) / (double) pageSize);
+            var earnings = (await cf.Run(con => paymentsRepo.PageMinerPaymentsByDayAsync(con, address, page, pageSize, ct)))
                 .ToArray();
 
             return new PagedResultResponse<AmountByDate[]>(earnings, pageCount);
         });
 
-        endpoints.MapGet("/api/pools/{poolId}/miners/{address}/performance", async (
-            string poolId,
+        endpoints.MapGet("/api/miners/{address}/performance", async (
             string address,
             NpgsqlDataSource cf,
             StatsRepository statsRepo,
@@ -379,30 +310,26 @@ public static class ApiEndpoints
             CancellationToken ct,
             SampleRange mode = SampleRange.Day) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
-            return await GetMinerPerformanceAsync(mode, pool, address, cf, statsRepo, clock, ct);
+            return await GetMinerPerformanceAsync(mode, address, cf, statsRepo, clock, ct);
         });
 
-        endpoints.MapGet("/api/pools/{poolId}/miners/{address}/settings", async (
-            string poolId,
+        endpoints.MapGet("/api/miners/{address}/settings", async (
             string address,
             NpgsqlDataSource cf,
             MinerRepository minerRepo) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
-            var result = await cf.Run(con => minerRepo.GetSettingsAsync(con, null, pool.Id, address));
+            var result = await cf.Run(con => minerRepo.GetSettingsAsync(con, null, address));
             if(result == null)
                 throw new ApiException("No settings found", HttpStatusCode.NotFound);
 
             return ModelMapper.ToApiMinerSettings(result);
         });
 
-        endpoints.MapPost("/api/pools/{poolId}/miners/{address}/settings", async (
-            string poolId,
+        endpoints.MapPost("/api/miners/{address}/settings", async (
             string address,
             UpdateMinerSettingsRequest? request,
             NpgsqlDataSource cf,
@@ -410,7 +337,6 @@ public static class ApiEndpoints
             ShareRepository shareRepo,
             CancellationToken ct) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
             if(request?.Settings == null)
@@ -419,14 +345,14 @@ public static class ApiEndpoints
             if(!IPAddress.TryParse(request.IpAddress, out var requestIp))
                 throw new ApiException("Invalid IP address", HttpStatusCode.BadRequest);
 
-            var ips = await cf.Run(con => shareRepo.GetRecentyUsedIpAddressesAsync(con, null, poolId, address, ct));
+            var ips = await cf.Run(con => shareRepo.GetRecentyUsedIpAddressesAsync(con, null, address, ct));
             if(ips == null || ips.Length == 0)
                 throw new ApiException("Address not recently used for mining", HttpStatusCode.NotFound);
 
             if(!ips.Any(x => IPAddress.TryParse(x, out var ipAddress) && ipAddress.IsEqual(requestIp)))
                 throw new ApiException("None of the recently used IP addresses matches the request", HttpStatusCode.Forbidden);
 
-            return await UpdateMinerSettingsAsync(pool, address, request.Settings, cf, minerRepo, logger);
+            return await UpdateMinerSettingsAsync(poolConfig, address, request.Settings, cf, minerRepo, logger);
         });
 
         // Admin endpoints
@@ -444,60 +370,43 @@ public static class ApiEndpoints
             return "Ok";
         });
 
-        endpoints.MapGet("/api/admin/pools/{poolId}/miners/{address}/getbalance", async (
-            string poolId,
+        endpoints.MapGet("/api/admin/miners/{address}/getbalance", async (
             string address,
             NpgsqlDataSource cf,
             BalanceRepository balanceRepo) =>
         {
-            return await cf.Run(con => balanceRepo.GetBalanceAsync(con, poolId, address));
+            return await cf.Run(con => balanceRepo.GetBalanceAsync(con, address));
         });
 
-        endpoints.MapGet("/api/admin/pools/{poolId}/miners/{address}/settings", async (
-            string poolId,
+        endpoints.MapGet("/api/admin/miners/{address}/settings", async (
             string address,
             NpgsqlDataSource cf,
             MinerRepository minerRepo) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
-            var result = await cf.Run(con => minerRepo.GetSettingsAsync(con, null, pool.Id, address));
+            var result = await cf.Run(con => minerRepo.GetSettingsAsync(con, null, address));
             if(result == null)
                 throw new ApiException("No settings found", HttpStatusCode.NotFound);
 
             return ModelMapper.ToApiMinerSettings(result);
         });
 
-        endpoints.MapPost("/api/admin/pools/{poolId}/miners/{address}/settings", async (
-            string poolId,
+        endpoints.MapPost("/api/admin/miners/{address}/settings", async (
             string address,
             Responses.MinerSettings? settings,
             NpgsqlDataSource cf,
             MinerRepository minerRepo) =>
         {
-            var pool = GetPool(clusterConfig, poolId);
             ValidateMinerAddress(address);
 
             if(settings == null)
                 throw new ApiException("Invalid or missing settings", HttpStatusCode.BadRequest);
 
-            return await UpdateMinerSettingsAsync(pool, address, settings, cf, minerRepo, logger);
+            return await UpdateMinerSettingsAsync(poolConfig, address, settings, cf, minerRepo, logger);
         });
 
         return endpoints;
-    }
-
-    private static PoolConfig GetPool(ClusterConfig clusterConfig, string poolId)
-    {
-        if(string.IsNullOrEmpty(poolId))
-            throw new ApiException("Invalid pool id", HttpStatusCode.NotFound);
-
-        var pool = clusterConfig.Pools.FirstOrDefault(x => x.Id == poolId && x.Enabled);
-        if(pool == null)
-            throw new ApiException($"Unknown pool {poolId}", HttpStatusCode.NotFound);
-
-        return pool;
     }
 
     private static void ValidateMinerAddress(string address)
@@ -528,28 +437,27 @@ public static class ApiEndpoints
         BlockRepository blocksRepo,
         ShareRepository shareRepo,
         TimeProvider clock,
-        ConcurrentDictionary<string, BitcoinPool> pools,
+        BitcoinPool pool,
         uint topMinersRange,
         CancellationToken ct)
     {
-        var stats = await cf.Run(con => statsRepo.GetLastPoolStatsAsync(con, config.Id, ct));
-        pools.TryGetValue(config.Id, out var pool);
+        var stats = await cf.Run(con => statsRepo.GetLastPoolStatsAsync(con, ct));
 
         var result = config.ToPoolInfo(stats, pool);
-        result.TotalPaid = await cf.Run(con => statsRepo.GetTotalPoolPaymentsAsync(con, config.Id, ct));
-        result.TotalBlocks = await cf.Run(con => blocksRepo.GetPoolBlockCountAsync(con, config.Id, ct));
-        var lastBlockTime = await cf.Run(con => blocksRepo.GetLastPoolBlockTimeAsync(con, config.Id));
+        result.TotalPaid = await cf.Run(con => statsRepo.GetTotalPoolPaymentsAsync(con, ct));
+        result.TotalBlocks = await cf.Run(con => blocksRepo.GetPoolBlockCountAsync(con, ct));
+        var lastBlockTime = await cf.Run(con => blocksRepo.GetLastPoolBlockTimeAsync(con));
         result.LastPoolBlockTime = lastBlockTime;
 
-        if(lastBlockTime.HasValue && pool != null)
+        if(lastBlockTime.HasValue)
         {
             var poolEffort = await cf.Run(con =>
-                shareRepo.GetEffortBetweenCreatedAsync(con, config.Id, pool.ShareMultiplier, lastBlockTime.Value, clock.GetUtcNow().UtcDateTime));
+                shareRepo.GetEffortBetweenCreatedAsync(con, pool.ShareMultiplier, lastBlockTime.Value, clock.GetUtcNow().UtcDateTime));
             result.PoolEffort = poolEffort ?? 0;
         }
 
         var from = clock.GetUtcNow().UtcDateTime.AddHours(-topMinersRange);
-        var minersByHashrate = await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, config.Id, from, 0, 15, ct));
+        var minersByHashrate = await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, from, 0, 15, ct));
         result.TopMiners = minersByHashrate.Select(ModelMapper.ToApiMinerPerformanceStats).ToArray();
 
         return result;
@@ -568,24 +476,22 @@ public static class ApiEndpoints
         if(pool.PaymentProcessing != null)
             mapped.PaymentThreshold = Math.Max(mapped.PaymentThreshold, pool.PaymentProcessing.MinimumPayment);
 
-        mapped.PoolId = pool.Id;
         mapped.Address = address;
 
         var result = await cf.RunTx(async (con, tx) =>
         {
             await minerRepo.UpdateSettingsAsync(con, tx, mapped);
-            return await minerRepo.GetSettingsAsync(con, tx, mapped.PoolId, mapped.Address);
+            return await minerRepo.GetSettingsAsync(con, tx, mapped.Address);
         });
 
         var sanitizedAddress = address.Replace("\r", string.Empty).Replace("\n", string.Empty);
-        logger.LogInformation("Updated settings for pool {PoolId}, miner {Address}", pool.Id, sanitizedAddress);
+        logger.LogInformation("Updated settings for miner {Address}", sanitizedAddress);
 
         return ModelMapper.ToApiMinerSettings(result!);
     }
 
     private static async Task<Responses.WorkerPerformanceStatsContainer[]> GetMinerPerformanceAsync(
         SampleRange mode,
-        PoolConfig pool,
         string address,
         NpgsqlDataSource cf,
         StatsRepository statsRepo,
@@ -601,7 +507,7 @@ public static class ApiEndpoints
             case SampleRange.Hour:
                 end = end.AddSeconds(-end.Second);
                 start = end.AddHours(-1);
-                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenThreeMinutelyAsync(con, pool.Id, address, start, end, ct));
+                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenThreeMinutelyAsync(con, address, start, end, ct));
                 break;
 
             case SampleRange.Day:
@@ -611,7 +517,7 @@ public static class ApiEndpoints
                 end = end.AddMinutes(-end.Minute);
                 end = end.AddSeconds(-end.Second);
                 start = end.AddDays(-1);
-                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenHourlyAsync(con, pool.Id, address, start, end, ct));
+                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenHourlyAsync(con, address, start, end, ct));
                 break;
 
             case SampleRange.Month:
@@ -620,7 +526,7 @@ public static class ApiEndpoints
 
                 end = end.Date;
                 start = end.AddMonths(-1);
-                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenDailyAsync(con, pool.Id, address, start, end, ct));
+                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenDailyAsync(con, address, start, end, ct));
                 break;
 
             default:

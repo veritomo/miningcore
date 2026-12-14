@@ -320,14 +320,6 @@ public class Statistics
 
 public partial class PoolConfig
 {
-    /// <summary>
-    /// unique id
-    /// </summary>
-    [Required]
-    public string Id { get; set; } = string.Empty;
-
-    public bool Enabled { get; set; }
-
     [Required]
     public Dictionary<int, PoolEndpoint> Ports { get; set; } = new();
 
@@ -369,5 +361,5 @@ public partial class ClusterConfig
     public string? ShareRecoveryFile { get; set; }
 
     [Required]
-    public PoolConfig[] Pools { get; set; } = [];
+    public PoolConfig Pool { get; set; } = new();
 }

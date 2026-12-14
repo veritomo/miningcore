@@ -33,13 +33,13 @@ public class MetricsPublisherTests : TestBase
 
         listener.Start();
 
-        publisher.RecordShare("btc-metrics-test", valid: true);
-        publisher.RecordShare("btc-metrics-test", valid: false);
-        publisher.RecordRpcRequest("btc-metrics-test", "getblocktemplate", TimeSpan.FromMilliseconds(12.5));
-        publisher.RecordStratumRequest("btc-metrics-test", "mining.submit", TimeSpan.FromMilliseconds(2.25));
-        publisher.RecordApiRequest("/api/pools", TimeSpan.FromMilliseconds(5.5));
-        publisher.RecordConnections("btc-metrics-test", 42);
-        publisher.RecordPoolHashrate("btc-metrics-test", 123456.5);
+        publisher.RecordShare(valid: true);
+        publisher.RecordShare(valid: false);
+        publisher.RecordRpcRequest("getblocktemplate", TimeSpan.FromMilliseconds(12.5));
+        publisher.RecordStratumRequest("mining.submit", TimeSpan.FromMilliseconds(2.25));
+        publisher.RecordApiRequest("/api/pool", TimeSpan.FromMilliseconds(5.5));
+        publisher.RecordConnections(42);
+        publisher.RecordPoolHashrate(123456.5);
 
         listener.RecordObservableInstruments();
 
@@ -49,20 +49,20 @@ public class MetricsPublisherTests : TestBase
         Assert.Contains(recordedDoubles["miningcore_rpcrequest_execution_time"], x => Math.Abs(x.Value - 12.5) < 0.001);
         Assert.Contains(recordedDoubles["miningcore_stratum_request_execution_time"], x => Math.Abs(x.Value - 2.25) < 0.001);
         Assert.Contains(recordedDoubles["miningcore_api_request_execution_time"], x => Math.Abs(x.Value - 5.5) < 0.001);
-        Assert.Contains(recordedInts["miningcore_pool_connections"], x => x.Value == 42 && Equals(x.Tags["pool"], "btc-metrics-test"));
-        Assert.Contains(recordedDoubles["miningcore_pool_hashrate"], x => Math.Abs(x.Value - 123456.5) < 0.001 && Equals(x.Tags["pool"], "btc-metrics-test"));
+        Assert.Contains(recordedInts["miningcore_pool_connections"], x => x.Value == 42);
+        Assert.Contains(recordedDoubles["miningcore_pool_hashrate"], x => Math.Abs(x.Value - 123456.5) < 0.001);
 
         var prometheusText = publisher.RenderPrometheusText();
         Assert.Contains("# TYPE miningcore_pool_connections gauge\n", prometheusText);
-        Assert.Contains("miningcore_pool_connections{pool=\"btc-metrics-test\"} 42\n", prometheusText);
-        Assert.Contains("miningcore_pool_hashrate{pool=\"btc-metrics-test\"} 123456.5\n", prometheusText);
-        Assert.Contains("miningcore_shares_total{pool=\"btc-metrics-test\"} 2\n", prometheusText);
-        Assert.Contains("miningcore_valid_shares_total{pool=\"btc-metrics-test\"} 1\n", prometheusText);
-        Assert.Contains("miningcore_invalid_shares_total{pool=\"btc-metrics-test\"} 1\n", prometheusText);
-        Assert.Contains("miningcore_rpcrequest_execution_time_sum{pool=\"btc-metrics-test\",method=\"getblocktemplate\"} 12.5\n", prometheusText);
-        Assert.Contains("miningcore_rpcrequest_execution_time_count{pool=\"btc-metrics-test\",method=\"getblocktemplate\"} 1\n", prometheusText);
-        Assert.Contains("miningcore_stratum_request_execution_time_sum{pool=\"btc-metrics-test\",method=\"mining.submit\"} 2.25\n", prometheusText);
-        Assert.Contains("miningcore_api_request_execution_time_sum{request=\"/api/pools\"} 5.5\n", prometheusText);
+        Assert.Contains("miningcore_pool_connections 42\n", prometheusText);
+        Assert.Contains("miningcore_pool_hashrate 123456.5\n", prometheusText);
+        Assert.Contains("miningcore_shares_total 2\n", prometheusText);
+        Assert.Contains("miningcore_valid_shares_total 1\n", prometheusText);
+        Assert.Contains("miningcore_invalid_shares_total 1\n", prometheusText);
+        Assert.Contains("miningcore_rpcrequest_execution_time_sum{method=\"getblocktemplate\"} 12.5\n", prometheusText);
+        Assert.Contains("miningcore_rpcrequest_execution_time_count{method=\"getblocktemplate\"} 1\n", prometheusText);
+        Assert.Contains("miningcore_stratum_request_execution_time_sum{method=\"mining.submit\"} 2.25\n", prometheusText);
+        Assert.Contains("miningcore_api_request_execution_time_sum{request=\"/api/pool\"} 5.5\n", prometheusText);
     }
 
     private static Dictionary<string, object?> ToDict(ReadOnlySpan<KeyValuePair<string, object?>> tags)

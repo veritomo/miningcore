@@ -11,38 +11,36 @@ Miningcore exposes an HTTP Minimal API (`System.Text.Json` source-generated) and
 
 ## Endpoints
 
-### Cluster & Utility
+### Utility
 
 - `GET /api/help` — Plain-text list of all mapped HTTP routes (via `EndpointDataSource`)
 - `GET /api/health-check` — Health check (`👍`)
-- `GET /api/blocks` — Paged blocks across all enabled pools
 
-### Pools
+### Pool
 
-- `GET /api/pools` — All enabled pools and live stats
-- `GET /api/pools/<pool-id>` — Single pool configuration and stats
-- `GET /api/pools/<pool-id>/performance` — Pool performance history
-- `GET /api/pools/<pool-id>/miners` — Top miners by hashrate
-- `GET /api/pools/<pool-id>/blocks` and `GET /api/v2/pools/<pool-id>/blocks` — Paged pool blocks
-- `GET /api/pools/<pool-id>/payments` and `GET /api/v2/pools/<pool-id>/payments` — Paged pool payments
+- `GET /api/pool` — Pool configuration and live stats
+- `GET /api/pool/performance` — Pool performance history
+- `GET /api/miners` — Top miners by hashrate
+- `GET /api/blocks` and `GET /api/v2/blocks` — Paged pool blocks
+- `GET /api/payments` and `GET /api/v2/payments` — Paged pool payments
 
 ### Miners
 
-- `GET /api/pools/<pool-id>/miners/<address>` — Miner summary, workers, and performance samples
-- `GET /api/pools/<pool-id>/miners/<address>/payments` and `GET /api/v2/pools/<pool-id>/miners/<address>/payments` — Miner payment history
-- `GET /api/pools/<pool-id>/miners/<address>/balancechanges` and `GET /api/v2/pools/<pool-id>/miners/<address>/balancechanges` — Miner balance change ledger
-- `GET /api/pools/<pool-id>/miners/<address>/earnings/daily` and `GET /api/v2/pools/<pool-id>/miners/<address>/earnings/daily` — Daily miner earnings
-- `GET /api/pools/<pool-id>/miners/<address>/performance` — Miner worker performance samples
-- `GET /api/pools/<pool-id>/miners/<address>/settings` — Read miner payout settings
-- `POST /api/pools/<pool-id>/miners/<address>/settings` — Update miner payout threshold
+- `GET /api/miners/<address>` — Miner summary, workers, and performance samples
+- `GET /api/miners/<address>/payments` and `GET /api/v2/miners/<address>/payments` — Miner payment history
+- `GET /api/miners/<address>/balancechanges` and `GET /api/v2/miners/<address>/balancechanges` — Miner balance change ledger
+- `GET /api/miners/<address>/earnings/daily` and `GET /api/v2/miners/<address>/earnings/daily` — Daily miner earnings
+- `GET /api/miners/<address>/performance` — Miner worker performance samples
+- `GET /api/miners/<address>/settings` — Read miner payout settings
+- `POST /api/miners/<address>/settings` — Update miner payout threshold
 
 ### Admin (IP-Whitelisted, Localhost Only by Default)
 
 - `GET /api/admin/stats/gc`
 - `POST /api/admin/forcegc`
-- `GET /api/admin/pools/<pool-id>/miners/<address>/getbalance`
-- `GET /api/admin/pools/<pool-id>/miners/<address>/settings`
-- `POST /api/admin/pools/<pool-id>/miners/<address>/settings`
+- `GET /api/admin/miners/<address>/getbalance`
+- `GET /api/admin/miners/<address>/settings`
+- `POST /api/admin/miners/<address>/settings`
 
 ### Metrics (IP-Whitelisted, Localhost Only by Default)
 
@@ -50,7 +48,7 @@ Miningcore exposes an HTTP Minimal API (`System.Text.Json` source-generated) and
 
 ---
 
-## Cluster & Utility
+## Utility
 
 ### `GET /api/help`
 
@@ -60,23 +58,13 @@ Returns a newline-delimited list of active `/api` routes and HTTP methods.
 
 Returns `200 OK` with `👍`.
 
-### `GET /api/blocks`
-
-Returns paged blocks across all enabled pools.
-
-**Query Parameters:**
-
-- `page` (int, default `0`) — 0-based page index
-- `pageSize` (int, default `15`)
-- `state` (repeatable enum: `confirmed`, `pending`, `orphaned`; defaults to all three)
-
 ---
 
-## Pools
+## Pool
 
-### `GET /api/pools`
+### `GET /api/pool`
 
-Returns summary configuration and current stats for all enabled pools.
+Returns summary configuration and current stats for the pool.
 
 **Query Parameters:**
 
@@ -86,84 +74,77 @@ Returns summary configuration and current stats for all enabled pools.
 
 ```json
 {
-  "pools": [
-    {
-      "id": "btc-1",
-      "coin": {
-        "type": "BTC",
-        "name": "Bitcoin",
-        "symbol": "BTC",
-        "algorithm": "SHA256D"
-      },
-      "ports": {
-        "3333": {
-          "listenAddress": "0.0.0.0",
-          "name": "ASIC Mining",
-          "difficulty": 1024.0,
-          "varDiff": {
-            "minDiff": 512.0,
-            "targetTime": 15.0,
-            "retargetTime": 90.0,
-            "variancePercent": 30.0
-          }
+  "pool": {
+    "coin": {
+      "type": "BTC",
+      "name": "Bitcoin",
+      "symbol": "BTC",
+      "algorithm": "SHA256D"
+    },
+    "ports": {
+      "3333": {
+        "listenAddress": "0.0.0.0",
+        "name": "ASIC Mining",
+        "difficulty": 1024.0,
+        "varDiff": {
+          "minDiff": 512.0,
+          "targetTime": 15.0,
+          "retargetTime": 90.0,
+          "variancePercent": 30.0
         }
-      },
-      "paymentProcessing": {
-        "enabled": true,
-        "minimumPayment": 0.001,
-        "payoutScheme": "PPLNS",
-        "payoutSchemeConfig": {
-          "factor": 2.0
-        }
-      },
-      "shareBasedBanning": {
-        "enabled": true,
-        "checkThreshold": 50,
-        "invalidPercent": 50.0,
-        "time": 600
-      },
-      "clientConnectionTimeout": 600,
-      "jobRebroadcastTimeout": 10,
-      "blockRefreshInterval": 500,
-      "poolFeePercent": 1.0,
-      "address": "bc1q...",
-      "addressInfoLink": "https://www.blockchain.com/btc/address/bc1q...",
-      "poolStats": {
-        "connectedMiners": 12,
-        "poolHashrate": 450000000000000.0,
-        "sharesPerSecond": 4.2
-      },
-      "networkStats": {
-        "networkType": "Main",
-        "networkHashrate": 750000000000000000000.0,
-        "networkDifficulty": 100000000000000.0,
-        "lastNetworkBlockTime": "2026-12-14T10:35:55Z",
-        "blockHeight": 900000,
-        "connectedPeers": 16
-      },
-      "topMiners": [
-        {
-          "miner": "bc1q...",
-          "hashrate": 125000000000000.0,
-          "sharesPerSecond": 1.2
-        }
-      ],
-      "totalPaid": 12.5,
-      "totalBlocks": 18,
-      "lastPoolBlockTime": "2026-12-14T09:12:00Z",
-      "poolEffort": 0.82
-    }
-  ]
+      }
+    },
+    "paymentProcessing": {
+      "enabled": true,
+      "minimumPayment": 0.001,
+      "payoutScheme": "PPLNS",
+      "payoutSchemeConfig": {
+        "factor": 2.0
+      }
+    },
+    "shareBasedBanning": {
+      "enabled": true,
+      "checkThreshold": 50,
+      "invalidPercent": 50.0,
+      "time": 600
+    },
+    "clientConnectionTimeout": 600,
+    "jobRebroadcastTimeout": 10,
+    "blockRefreshInterval": 500,
+    "poolFeePercent": 1.0,
+    "address": "bc1q...",
+    "addressInfoLink": "https://www.blockchain.com/btc/address/bc1q...",
+    "poolStats": {
+      "connectedMiners": 12,
+      "poolHashrate": 450000000000000.0,
+      "sharesPerSecond": 4.2
+    },
+    "networkStats": {
+      "networkType": "Main",
+      "networkHashrate": 750000000000000000000.0,
+      "networkDifficulty": 100000000000000.0,
+      "lastNetworkBlockTime": "2026-12-14T10:35:55Z",
+      "blockHeight": 900000,
+      "connectedPeers": 16
+    },
+    "topMiners": [
+      {
+        "miner": "bc1q...",
+        "hashrate": 125000000000000.0,
+        "sharesPerSecond": 1.2
+      }
+    ],
+    "totalPaid": 12.5,
+    "totalBlocks": 18,
+    "lastPoolBlockTime": "2026-12-14T09:12:00Z",
+    "poolEffort": 0.82
+  }
 }
 ```
 
 > **Note:** Sensitive fields (`ports.*.tlsPfxFile`, `ports.*.tlsPfxPassword`, and `paymentProcessing.walletPassword`) are automatically stripped from API responses.
 
-### `GET /api/pools/<pool-id>`
-
-Returns `{ "pool": { ... } }` with the same `PoolInfo` structure for a single pool. Accepts `?topMinersRange=24`.
-
-### `GET /api/pools/<pool-id>/performance`
+### `GET /api/pool/performance`
 
 Returns aggregated pool and network stats samples.
 
@@ -189,7 +170,7 @@ Returns aggregated pool and network stats samples.
 }
 ```
 
-### `GET /api/pools/<pool-id>/miners`
+### `GET /api/miners`
 
 Returns top miners by hashrate.
 
@@ -199,7 +180,7 @@ Returns top miners by hashrate.
 - `pageSize` (int, default `15`)
 - `topMinersRange` (uint, default `24`) — Lookback window in hours
 
-### `GET /api/pools/<pool-id>/blocks` and `/api/v2/pools/<pool-id>/blocks`
+### `GET /api/blocks` and `GET /api/v2/blocks`
 
 Returns blocks found by the pool.
 
@@ -214,7 +195,6 @@ Returns blocks found by the pool.
 ```json
 [
   {
-    "poolId": "btc-1",
     "blockHeight": 900000,
     "networkDifficulty": 100000000000000.0,
     "status": "confirmed",
@@ -242,7 +222,7 @@ Returns blocks found by the pool.
 }
 ```
 
-### `GET /api/pools/<pool-id>/payments` and `/api/v2/pools/<pool-id>/payments`
+### `GET /api/payments` and `GET /api/v2/payments`
 
 Returns payments issued by the pool. Accepts `page` (default `0`) and `pageSize` (default `15`). V2 wraps the array in `{ "result": [...], "pageCount": <uint>, "success": true }`.
 
@@ -250,7 +230,7 @@ Returns payments issued by the pool. Accepts `page` (default `0`) and `pageSize`
 
 ## Miners
 
-### `GET /api/pools/<pool-id>/miners/<address>`
+### `GET /api/miners/<address>`
 
 Returns current miner stats and worker performance samples directly (no outer wrapper object).
 
@@ -293,19 +273,19 @@ Returns current miner stats and worker performance samples directly (no outer wr
 
 > **Note:** `workers` is a dictionary keyed by worker name (or `""` for the unnamed default worker). Sum all entries to get total miner hashrate.
 
-### `GET /api/pools/<pool-id>/miners/<address>/payments` and `/api/v2/.../payments`
+### `GET /api/miners/<address>/payments` and `GET /api/v2/miners/<address>/payments`
 
 Returns payments sent to the miner (`page`, `pageSize`).
 
-### `GET /api/pools/<pool-id>/miners/<address>/balancechanges` and `/api/v2/.../balancechanges`
+### `GET /api/miners/<address>/balancechanges` and `GET /api/v2/miners/<address>/balancechanges`
 
-Returns balance change records (`poolId`, `address`, `amount`, `usage`, `created`). Accepts `page` and `pageSize`.
+Returns balance change records (`address`, `amount`, `usage`, `created`). Accepts `page` and `pageSize`.
 
-### `GET /api/pools/<pool-id>/miners/<address>/earnings/daily` and `/api/v2/.../earnings/daily`
+### `GET /api/miners/<address>/earnings/daily` and `GET /api/v2/miners/<address>/earnings/daily`
 
 Returns daily earnings entries (`amount`, `date`). Accepts `page` and `pageSize`.
 
-### `GET /api/pools/<pool-id>/miners/<address>/performance`
+### `GET /api/miners/<address>/performance`
 
 Returns `WorkerPerformanceStatsContainer[]` for the miner.
 
@@ -313,11 +293,11 @@ Returns `WorkerPerformanceStatsContainer[]` for the miner.
 
 - `mode` — `Hour`, `Day` (default), or `Month`
 
-### `GET /api/pools/<pool-id>/miners/<address>/settings`
+### `GET /api/miners/<address>/settings`
 
 Returns `{ "paymentThreshold": <decimal> }` (or `404` if the miner has no custom settings stored).
 
-### `POST /api/pools/<pool-id>/miners/<address>/settings`
+### `POST /api/miners/<address>/settings`
 
 Allows a miner to update their minimum payout threshold by proving ownership with an IP address that recently submitted shares for that wallet. Clamped to at least the pool's `paymentProcessing.minimumPayment`.
 
@@ -340,9 +320,9 @@ All `/api/admin/*` routes are protected by `IPAccessWhitelistMiddleware` (`api.a
 
 - `GET /api/admin/stats/gc` — Returns `.NET` GC counts (`gcGen0`, `gcGen1`, `gcGen2`) and `memAllocated`.
 - `POST /api/admin/forcegc` — Triggers a full Gen 2 garbage collection (`Ok`).
-- `GET /api/admin/pools/<pool-id>/miners/<address>/getbalance` — Returns the current database balance (`decimal`).
-- `GET /api/admin/pools/<pool-id>/miners/<address>/settings` — Reads miner settings without IP verification.
-- `POST /api/admin/pools/<pool-id>/miners/<address>/settings` — Updates miner settings (`{ "paymentThreshold": 0.005 }`) without miner IP verification.
+- `GET /api/admin/miners/<address>/getbalance` — Returns the current database balance (`decimal`).
+- `GET /api/admin/miners/<address>/settings` — Reads miner settings without IP verification.
+- `POST /api/admin/miners/<address>/settings` — Updates miner settings (`{ "paymentThreshold": 0.005 }`) without miner IP verification.
 
 ---
 
@@ -350,9 +330,9 @@ All `/api/admin/*` routes are protected by `IPAccessWhitelistMiddleware` (`api.a
 
 Miningcore emits metrics via `System.Diagnostics.Metrics` (`Meter` name: `"Miningcore"`) and serves Prometheus text exposition (`GET /metrics`), restricted by `api.metricsIpWhitelist` (localhost only by default):
 
-- `miningcore_pool_connections` (gauge, label `pool`)
-- `miningcore_pool_hashrate` (gauge, label `pool`)
-- `miningcore_shares_total` / `miningcore_valid_shares_total` / `miningcore_invalid_shares_total` (counters, label `pool`)
-- `miningcore_rpcrequest_execution_time` (`_sum` / `_count`, labels `pool`, `method`)
-- `miningcore_stratum_request_execution_time` (`_sum` / `_count`, labels `pool`, `method`)
+- `miningcore_pool_connections` (gauge)
+- `miningcore_pool_hashrate` (gauge)
+- `miningcore_shares_total` / `miningcore_valid_shares_total` / `miningcore_invalid_shares_total` (counters)
+- `miningcore_rpcrequest_execution_time` (`_sum` / `_count`, label `method`)
+- `miningcore_stratum_request_execution_time` (`_sum` / `_count`, label `method`)
 - `miningcore_api_request_execution_time` (`_sum` / `_count`, label `request`)

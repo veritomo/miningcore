@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin;
@@ -21,7 +20,7 @@ public class StatsRecorder : BackgroundService
         NpgsqlDataSource cf,
         MetricsPublisher metrics,
         ClusterConfig clusterConfig,
-        ConcurrentDictionary<string, BitcoinPool> pools,
+        BitcoinPool pool,
         ShareRepository shareRepo,
         StatsRepository statsRepo,
         ILogger<StatsRecorder> logger)
@@ -29,7 +28,7 @@ public class StatsRecorder : BackgroundService
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(metrics);
-        Contract.RequiresNonNull(pools);
+        Contract.RequiresNonNull(pool);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(statsRepo);
         Contract.RequiresNonNull(logger);
@@ -37,7 +36,7 @@ public class StatsRecorder : BackgroundService
         this.clock = clock;
         this.cf = cf;
         this.metrics = metrics;
-        this.pools = pools;
+        this.pool = pool;
         this.shareRepo = shareRepo;
         this.statsRepo = statsRepo;
         this.clusterConfig = clusterConfig;
@@ -56,7 +55,7 @@ public class StatsRecorder : BackgroundService
     private readonly MetricsPublisher metrics;
     private readonly ShareRepository shareRepo;
     private readonly ClusterConfig clusterConfig;
-    private readonly ConcurrentDictionary<string, BitcoinPool> pools;
+    private readonly BitcoinPool pool;
     private readonly TimeSpan updateInterval;
     private readonly TimeSpan cleanupDays;
     private readonly TimeSpan gcInterval;
@@ -73,164 +72,156 @@ public class StatsRecorder : BackgroundService
             Created = now
         };
 
-        foreach(var poolId in pools.Keys)
+        if(ct.IsCancellationRequested)
+            return;
+
+        logger.LogInformation("Updating statistics for pool");
+
+        var result = await RetryHelper.ExecuteWithRetryAsync(
+            () => cf.Run(con => shareRepo.GetHashAccumulationBetweenAsync(con, timeFrom, now, ct)),
+            RetryCount,
+            _ => TimeSpan.Zero,
+            RetryHelper.IsTransientDbException,
+            OnPolicyRetry,
+            ct);
+
+        var byMiner = result.GroupBy(x => x.Miner).ToArray();
+
+        if(result.Length > 0)
+        {
+            pool.PoolStats.ConnectedMiners = byMiner.Length;
+
+            var poolHashTimeFrame = hashrateCalculationWindow.TotalSeconds;
+
+            var poolHashesAccumulated = result.Sum(x => x.Sum);
+            var poolHashrate = pool.HashrateFromShares(poolHashesAccumulated, poolHashTimeFrame);
+            poolHashrate = Math.Floor(poolHashrate);
+            pool.PoolStats.PoolHashrate = (ulong) poolHashrate;
+
+            var poolHashesCountAccumulated = result.Sum(x => x.Count);
+            pool.PoolStats.SharesPerSecond = (int) (poolHashesCountAccumulated / poolHashTimeFrame);
+
+            metrics.RecordPoolHashrate(poolHashrate);
+        }
+
+        else
+        {
+            pool.PoolStats.ConnectedMiners = 0;
+            pool.PoolStats.PoolHashrate = 0;
+            pool.PoolStats.SharesPerSecond = 0;
+
+            metrics.RecordPoolHashrate(0);
+
+            logger.LogInformation("Reset performance stats for pool");
+        }
+
+        await cf.RunTx(async (con, tx) =>
+        {
+            var mapped = ModelMapper.ToPersistencePoolStats(now, pool.PoolStats, pool.NetworkStats);
+
+            await statsRepo.InsertPoolStatsAsync(con, tx, mapped, ct);
+        });
+
+        var previousMinerWorkerHashrates = await cf.Run(con =>
+            statsRepo.GetPoolMinerWorkerHashratesAsync(con, ct));
+
+        const char keySeparator = '.';
+
+        static string BuildKey(string miner, string? worker = null)
+        {
+            return !string.IsNullOrEmpty(worker) ? $"{miner}{keySeparator}{worker}" : miner;
+        }
+
+        var previousNonZeroMinerWorkers = new HashSet<string>(
+            previousMinerWorkerHashrates.Select(x => BuildKey(x.Miner, x.Worker)));
+
+        var currentNonZeroMinerWorkers = new HashSet<string>();
+
+        foreach(var minerHashes in byMiner)
         {
             if(ct.IsCancellationRequested)
                 return;
 
-            stats.PoolId = poolId;
-
-            logger.LogInformation("[{PoolId}] Updating Statistics for pool", poolId);
-
-            var pool = pools[poolId];
-
-            var result = await RetryHelper.ExecuteWithRetryAsync(
-                () => cf.Run(con => shareRepo.GetHashAccumulationBetweenAsync(con, poolId, timeFrom, now, ct)),
-                RetryCount,
-                _ => TimeSpan.Zero,
-                RetryHelper.IsTransientDbException,
-                OnPolicyRetry,
-                ct);
-
-            var byMiner = result.GroupBy(x => x.Miner).ToArray();
-
-            if(result.Length > 0)
-            {
-                pool.PoolStats.ConnectedMiners = byMiner.Length;
-
-                var poolHashTimeFrame = hashrateCalculationWindow.TotalSeconds;
-
-                var poolHashesAccumulated = result.Sum(x => x.Sum);
-                var poolHashrate = pool.HashrateFromShares(poolHashesAccumulated, poolHashTimeFrame);
-                poolHashrate = Math.Floor(poolHashrate);
-                pool.PoolStats.PoolHashrate = (ulong) poolHashrate;
-
-                var poolHashesCountAccumulated = result.Sum(x => x.Count);
-                pool.PoolStats.SharesPerSecond = (int) (poolHashesCountAccumulated / poolHashTimeFrame);
-
-                metrics.RecordPoolHashrate(pool.Config.Id, poolHashrate);
-            }
-
-            else
-            {
-                pool.PoolStats.ConnectedMiners = 0;
-                pool.PoolStats.PoolHashrate = 0;
-                pool.PoolStats.SharesPerSecond = 0;
-
-                metrics.RecordPoolHashrate(pool.Config.Id, 0);
-
-                logger.LogInformation("[{PoolId}] Reset performance stats for pool", poolId);
-            }
+            double minerTotalHashrate = 0;
 
             await cf.RunTx(async (con, tx) =>
             {
-                var mapped = ModelMapper.ToPersistencePoolStats(poolId, now, pool.PoolStats, pool.NetworkStats);
+                stats.Miner = minerHashes.Key;
 
-                await statsRepo.InsertPoolStatsAsync(con, tx, mapped, ct);
-            });
+                currentNonZeroMinerWorkers.Add(BuildKey(stats.Miner));
 
-            var previousMinerWorkerHashrates = await cf.Run(con =>
-                statsRepo.GetPoolMinerWorkerHashratesAsync(con, poolId, ct));
-
-            const char keySeparator = '.';
-
-            static string BuildKey(string miner, string? worker = null)
-            {
-                return !string.IsNullOrEmpty(worker) ? $"{miner}{keySeparator}{worker}" : miner;
-            }
-
-            var previousNonZeroMinerWorkers = new HashSet<string>(
-                previousMinerWorkerHashrates.Select(x => BuildKey(x.Miner, x.Worker)));
-
-            var currentNonZeroMinerWorkers = new HashSet<string>();
-
-            foreach(var minerHashes in byMiner)
-            {
-                if(ct.IsCancellationRequested)
-                    return;
-
-                double minerTotalHashrate = 0;
-
-                await cf.RunTx(async (con, tx) =>
-                {
-                    stats.Miner = minerHashes.Key;
-
-                    currentNonZeroMinerWorkers.Add(BuildKey(stats.Miner));
-
-                    foreach(var item in minerHashes)
-                    {
-                        stats.Hashrate = 0;
-                        stats.SharesPerSecond = 0;
-
-                        var timeFrameBeforeFirstShare = ((minerHashes.Min(x => x.FirstShare) - timeFrom).TotalSeconds);
-                        var timeFrameAfterLastShare = ((now - minerHashes.Max(x => x.LastShare)).TotalSeconds);
-
-                        var minerHashTimeFrame = hashrateCalculationWindow.TotalSeconds;
-
-                        if(timeFrameBeforeFirstShare >= (hashrateCalculationWindow.TotalSeconds * 0.1))
-                            minerHashTimeFrame = Math.Floor(hashrateCalculationWindow.TotalSeconds - timeFrameBeforeFirstShare);
-
-                        if(timeFrameAfterLastShare >= (hashrateCalculationWindow.TotalSeconds * 0.1))
-                            minerHashTimeFrame = Math.Floor(hashrateCalculationWindow.TotalSeconds + timeFrameAfterLastShare);
-
-                        if((timeFrameBeforeFirstShare >= (hashrateCalculationWindow.TotalSeconds * 0.1)) && (timeFrameAfterLastShare >= (hashrateCalculationWindow.TotalSeconds * 0.1)))
-                            minerHashTimeFrame = (hashrateCalculationWindow.TotalSeconds - timeFrameBeforeFirstShare + timeFrameAfterLastShare);
-
-                        if(minerHashTimeFrame < 1)
-                            minerHashTimeFrame = 1;
-
-                        var minerHashrate = pool.HashrateFromShares(item.Sum, minerHashTimeFrame);
-                        minerHashrate = Math.Floor(minerHashrate);
-                        minerTotalHashrate += minerHashrate;
-                        stats.Hashrate = minerHashrate;
-                        stats.Worker = item.Worker;
-
-                        stats.SharesPerSecond = Math.Round(item.Count / minerHashTimeFrame, 3);
-
-                        await statsRepo.InsertMinerWorkerPerformanceStatsAsync(con, tx, stats, ct);
-
-                        logger.LogInformation("[{PoolId}] Worker {WorkerKey}: {Hashrate}, {SharesPerSec} shares/sec",
-                            poolId,
-                            !string.IsNullOrEmpty(stats.Worker) ? $"{stats.Miner}.{stats.Worker}" : stats.Miner,
-                            FormatUtil.FormatHashrate(minerHashrate),
-                            stats.SharesPerSecond);
-
-                        currentNonZeroMinerWorkers.Add(BuildKey(stats.Miner, stats.Worker));
-                    }
-                });
-
-                logger.LogInformation("[{PoolId}] Miner {Miner}: {Hashrate}", poolId, stats.Miner, FormatUtil.FormatHashrate(minerTotalHashrate));
-            }
-
-            var orphanedHashrateForMinerWorker = previousNonZeroMinerWorkers.Except(currentNonZeroMinerWorkers).ToArray();
-
-            if(orphanedHashrateForMinerWorker.Any())
-            {
-                async Task Action(NpgsqlConnection con, NpgsqlTransaction tx)
+                foreach(var item in minerHashes)
                 {
                     stats.Hashrate = 0;
                     stats.SharesPerSecond = 0;
 
-                    foreach(var item in orphanedHashrateForMinerWorker)
-                    {
-                        var parts = item.Split(keySeparator);
-                        var miner = parts[0];
-                        var worker = parts.Length > 1 ? parts[1] : null;
+                    var timeFrameBeforeFirstShare = ((minerHashes.Min(x => x.FirstShare) - timeFrom).TotalSeconds);
+                    var timeFrameAfterLastShare = ((now - minerHashes.Max(x => x.LastShare)).TotalSeconds);
 
-                        stats.Miner = miner;
-                        stats.Worker = worker ?? string.Empty;
+                    var minerHashTimeFrame = hashrateCalculationWindow.TotalSeconds;
 
-                        await statsRepo.InsertMinerWorkerPerformanceStatsAsync(con, tx, stats, ct);
+                    if(timeFrameBeforeFirstShare >= (hashrateCalculationWindow.TotalSeconds * 0.1))
+                        minerHashTimeFrame = Math.Floor(hashrateCalculationWindow.TotalSeconds - timeFrameBeforeFirstShare);
 
-                        if(string.IsNullOrEmpty(stats.Worker))
-                            logger.LogInformation("[{PoolId}] Reset performance stats for miner {Miner}", poolId, stats.Miner);
-                        else
-                            logger.LogInformation("[{PoolId}] Reset performance stats for miner {Miner}.{Worker}", poolId, stats.Miner, stats.Worker);
-                    }
+                    if(timeFrameAfterLastShare >= (hashrateCalculationWindow.TotalSeconds * 0.1))
+                        minerHashTimeFrame = Math.Floor(hashrateCalculationWindow.TotalSeconds + timeFrameAfterLastShare);
+
+                    if((timeFrameBeforeFirstShare >= (hashrateCalculationWindow.TotalSeconds * 0.1)) && (timeFrameAfterLastShare >= (hashrateCalculationWindow.TotalSeconds * 0.1)))
+                        minerHashTimeFrame = (hashrateCalculationWindow.TotalSeconds - timeFrameBeforeFirstShare + timeFrameAfterLastShare);
+
+                    if(minerHashTimeFrame < 1)
+                        minerHashTimeFrame = 1;
+
+                    var minerHashrate = pool.HashrateFromShares(item.Sum, minerHashTimeFrame);
+                    minerHashrate = Math.Floor(minerHashrate);
+                    minerTotalHashrate += minerHashrate;
+                    stats.Hashrate = minerHashrate;
+                    stats.Worker = item.Worker;
+
+                    stats.SharesPerSecond = Math.Round(item.Count / minerHashTimeFrame, 3);
+
+                    await statsRepo.InsertMinerWorkerPerformanceStatsAsync(con, tx, stats, ct);
+
+                    logger.LogInformation("Worker {WorkerKey}: {Hashrate}, {SharesPerSec} shares/sec",
+                        !string.IsNullOrEmpty(stats.Worker) ? $"{stats.Miner}.{stats.Worker}" : stats.Miner,
+                        FormatUtil.FormatHashrate(minerHashrate),
+                        stats.SharesPerSecond);
+
+                    currentNonZeroMinerWorkers.Add(BuildKey(stats.Miner, stats.Worker));
                 }
+            });
 
-                await cf.RunTx(Action);
+            logger.LogInformation("Miner {Miner}: {Hashrate}", stats.Miner, FormatUtil.FormatHashrate(minerTotalHashrate));
+        }
+
+        var orphanedHashrateForMinerWorker = previousNonZeroMinerWorkers.Except(currentNonZeroMinerWorkers).ToArray();
+
+        if(orphanedHashrateForMinerWorker.Any())
+        {
+            async Task Action(NpgsqlConnection con, NpgsqlTransaction tx)
+            {
+                stats.Hashrate = 0;
+                stats.SharesPerSecond = 0;
+
+                foreach(var item in orphanedHashrateForMinerWorker)
+                {
+                    var parts = item.Split(keySeparator);
+                    var miner = parts[0];
+                    var worker = parts.Length > 1 ? parts[1] : null;
+
+                    stats.Miner = miner;
+                    stats.Worker = worker ?? string.Empty;
+
+                    await statsRepo.InsertMinerWorkerPerformanceStatsAsync(con, tx, stats, ct);
+
+                    if(string.IsNullOrEmpty(stats.Worker))
+                        logger.LogInformation("Reset performance stats for miner {Miner}", stats.Miner);
+                    else
+                        logger.LogInformation("Reset performance stats for miner {Miner}.{Worker}", stats.Miner, stats.Worker);
+                }
             }
+
+            await cf.RunTx(Action);
         }
     }
 

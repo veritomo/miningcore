@@ -427,19 +427,11 @@ public class Program : BackgroundService
     private static string GetVersion()
     {
         var assembly = Assembly.GetEntryAssembly();
-        var gitVersionInformationType = assembly.GetType("GitVersionInformation");
+        var infoVersion = assembly?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 
-        if(gitVersionInformationType != null)
-        {
-            var assemblySemVer = gitVersionInformationType.GetField("AssemblySemVer").GetValue(null);
-            var branchName = gitVersionInformationType.GetField("BranchName").GetValue(null);
-            var sha = gitVersionInformationType.GetField("Sha").GetValue(null);
-
-            return $"{assemblySemVer}-{branchName} [{sha}]";
-        }
-
-        else
-            return "unknown";
+        return !string.IsNullOrEmpty(infoVersion)
+            ? infoVersion
+            : assembly?.GetName().Version?.ToString() ?? "unknown";
     }
 
     private static void ValidateConfig()
@@ -621,17 +613,7 @@ public class Program : BackgroundService
  ██║╚██╔╝██║██║██║╚██╗██║██║██║╚██╗██║██║   ██║██║     ██║   ██║██╔══██╗██╔══╝
  ██║ ╚═╝ ██║██║██║ ╚████║██║██║ ╚████║╚██████╔╝╚██████╗╚██████╔╝██║  ██║███████╗
 ");
-        Console.WriteLine(" https://github.com/oliverw/miningcore\n");
-        Console.WriteLine(" Donate to one of these addresses to support the project:\n");
-        Console.WriteLine(" ETH  - miningcore.eth (ENS Address)");
-        Console.WriteLine(" BTC  - miningcore.eth (ENS Address)");
-        Console.WriteLine(" LTC  - miningcore.eth (ENS Address)");
-        Console.WriteLine(" DASH - XqpBAV9QCaoLnz42uF5frSSfrJTrqHoxjp");
-        Console.WriteLine(" ZEC  - t1YHZHz2DGVMJiggD2P4fBQ2TAPgtLSUwZ7");
-        Console.WriteLine(" ZCL  - t1MFU1vD3YKgsK6Uh8hW7UTY8mKAV2xVqBr");
-        Console.WriteLine(" ETC  - 0xF8cCE9CE143C68d3d4A7e6bf47006f21Cfcf93c0");
-        Console.WriteLine(" XMR  - 475YVJbPHPedudkhrcNp1wDcLMTGYusGPF5fqE7XjnragVLPdqbCHBdZg3dF4dN9hXMjjvGbykS6a77dTAQvGrpiQqHp2eH");
-        Console.WriteLine();
+        Console.WriteLine(" https://github.com/veritomo/miningcore\n");
     }
 
     private static void ConfigureLogging()

@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a reproducible bug in Miningcore
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues before opening a new one, and **redact all RPC credentials, private keys, and wallet secrets** before submitting.
+        Miningcore only supports Linux (Windows is not supported for production or development; use WSL or a Linux dev box).
+  - type: input
+    id: commit
+    attributes:
+      label: Version / Commit SHA
+      description: Output of `Miningcore --version` or the `git rev-parse --short HEAD` commit you built from.
+      placeholder: e.g. a553f623
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS/Linux distribution, architecture, .NET SDK/runtime version, and PostgreSQL version.
+      placeholder: |
+        - OS: Ubuntu 22.04 x86_64
+        - .NET: 6.0.x
+        - PostgreSQL: 14
+    validations:
+      required: true
+  - type: input
+    id: coin
+    attributes:
+      label: Coin / Daemon (if applicable)
+      description: Coin ID from coins.json and coin daemon version.
+      placeholder: e.g. bitcoin (bitcoind v25.0)
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug description & expected behavior
+      description: Describe what happened and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal configuration or steps required to trigger the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / redacted config snippet
+      description: Relevant log output or sanitized `config.json` excerpt.
+      render: text

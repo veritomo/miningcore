@@ -1,30 +1,47 @@
-using System.Data;
-using Dapper;
-using Miningcore.Mapping;
 using Miningcore.Persistence.Model;
-using Miningcore.Persistence.Repositories;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace Miningcore.Persistence.Postgres.Repositories;
 
-public class MinerRepository : IMinerRepository
+public class MinerRepository
 {
-    public async Task<MinerSettings> GetSettingsAsync(IDbConnection con, IDbTransaction tx, string poolId, string address)
+    public async Task<MinerSettings?> GetSettingsAsync(NpgsqlConnection con, NpgsqlTransaction? tx, string poolId, string address)
     {
-        const string query = @"SELECT * FROM miner_settings WHERE poolid = @poolId AND address = @address";
+        const string query = @"SELECT poolid, address, paymentthreshold, created, updated FROM miner_settings
+            WHERE poolid = @poolId AND address = @address";
 
-        var entity = await con.QuerySingleOrDefaultAsync<Entities.MinerSettings>(query, new {poolId, address}, tx);
+        await using var cmd = new NpgsqlCommand(query, con, tx);
+        cmd.Parameters.AddWithValue("poolId", poolId);
+        cmd.Parameters.AddWithValue("address", address);
 
-        return ModelMapper.ToModel(entity);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        if(!await reader.ReadAsync())
+            return null;
+
+        return new MinerSettings
+        {
+            PoolId = reader.GetString(0),
+            Address = reader.GetString(1),
+            PaymentThreshold = reader.GetDecimal(2),
+            Created = reader.GetDateTime(3),
+            Updated = reader.GetDateTime(4)
+        };
     }
 
-    public Task UpdateSettingsAsync(IDbConnection con, IDbTransaction tx, MinerSettings settings)
+    public async Task UpdateSettingsAsync(NpgsqlConnection con, NpgsqlTransaction? tx, MinerSettings settings)
     {
         const string query = @"INSERT INTO miner_settings(poolid, address, paymentthreshold, created, updated)
-            VALUES(@poolid, @address, @paymentthreshold, now(), now())
+            VALUES(@poolId, @address, @paymentThreshold, now(), now())
             ON CONFLICT ON CONSTRAINT miner_settings_pkey DO UPDATE
-            SET paymentthreshold = @paymentthreshold, updated = now()
-            WHERE miner_settings.poolid = @poolid AND miner_settings.address = @address";
+            SET paymentthreshold = @paymentThreshold, updated = now()
+            WHERE miner_settings.poolid = @poolId AND miner_settings.address = @address";
 
-        return con.ExecuteAsync(query, settings, tx);
+        await using var cmd = new NpgsqlCommand(query, con, tx);
+        cmd.Parameters.AddWithValue("poolId", settings.PoolId);
+        cmd.Parameters.AddWithValue("address", settings.Address);
+        cmd.Parameters.Add(new NpgsqlParameter("paymentThreshold", NpgsqlDbType.Numeric) { Value = settings.PaymentThreshold });
+
+        await cmd.ExecuteNonQueryAsync();
     }
 }

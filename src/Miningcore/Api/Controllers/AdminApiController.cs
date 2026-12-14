@@ -7,9 +7,9 @@ using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Mapping;
 using Miningcore.Mining;
-using Miningcore.Persistence;
-using Miningcore.Persistence.Repositories;
+using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Util;
+using Npgsql;
 
 namespace Miningcore.Api.Controllers;
 
@@ -19,12 +19,12 @@ public class AdminApiController : ApiControllerBase
 {
     public AdminApiController(
         ClusterConfig clusterConfig,
-        IConnectionFactory cf,
+        NpgsqlDataSource cf,
         Responses.AdminGcStats gcStats,
-        IMinerRepository minerRepo,
+        MinerRepository minerRepo,
         ConcurrentDictionary<string, BitcoinPool> pools,
-        IPaymentRepository paymentsRepo,
-        IBalanceRepository balanceRepo,
+        PaymentRepository paymentsRepo,
+        BalanceRepository balanceRepo,
         ILogger<AdminApiController> logger) : base(clusterConfig, cf)
     {
         this.gcStats = gcStats;
@@ -35,9 +35,9 @@ public class AdminApiController : ApiControllerBase
         this.logger = logger;
     }
 
-    private readonly IPaymentRepository paymentsRepo;
-    private readonly IBalanceRepository balanceRepo;
-    private readonly IMinerRepository minerRepo;
+    private readonly PaymentRepository paymentsRepo;
+    private readonly BalanceRepository balanceRepo;
+    private readonly MinerRepository minerRepo;
     private readonly ConcurrentDictionary<string, BitcoinPool> pools;
 
     private readonly Responses.AdminGcStats gcStats;

@@ -1,112 +1,127 @@
-using System.Data;
-using Dapper;
-using Miningcore.Mapping;
 using Miningcore.Persistence.Model;
-using Miningcore.Persistence.Repositories;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace Miningcore.Persistence.Postgres.Repositories;
 
-public class BalanceRepository : IBalanceRepository
+public class BalanceRepository
 {
-
-    public async Task<int> AddAmountAsync(IDbConnection con, IDbTransaction tx, string poolId, string address, decimal amount, string usage, params string[] tags)
+    public async Task<int> AddAmountAsync(NpgsqlConnection con, NpgsqlTransaction tx,
+        string poolId, string address, decimal amount, string usage, params string[] tags)
     {
         var now = DateTime.UtcNow;
 
-        // record balance change
-        var query = @"INSERT INTO balance_changes(poolid, address, amount, usage, tags, created)
-            VALUES(@poolid, @address, @amount, @usage, @tags, @created)";
+        const string changeQuery = @"INSERT INTO balance_changes(poolid, address, amount, usage, tags, created)
+            VALUES(@poolId, @address, @amount, @usage, @tags, @created)";
 
-        var balanceChange = new Entities.BalanceChange
+        await using(var changeCmd = new NpgsqlCommand(changeQuery, con, tx))
         {
-            PoolId = poolId,
-            Created = now,
-            Address = address,
-            Amount = amount,
-            Usage = usage,
-            Tags = tags
-        };
+            changeCmd.Parameters.AddWithValue("poolId", poolId);
+            changeCmd.Parameters.AddWithValue("address", address);
+            changeCmd.Parameters.Add(new NpgsqlParameter("amount", NpgsqlDbType.Numeric) { Value = amount });
+            changeCmd.Parameters.AddWithValue("usage", (object?) usage ?? DBNull.Value);
+            changeCmd.Parameters.Add(new NpgsqlParameter("tags", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = (object?) tags ?? DBNull.Value });
+            changeCmd.Parameters.Add(new NpgsqlParameter("created", NpgsqlDbType.TimestampTz) { Value = now });
 
-        await con.ExecuteAsync(query, balanceChange, tx);
-
-        // update balance
-        query = "SELECT * FROM balances WHERE poolid = @poolId AND address = @address";
-
-        var balance = (await con.QueryAsync<Entities.Balance>(query, new { poolId, address }, tx))
-            .FirstOrDefault();
-
-        if(balance == null)
-        {
-            balance = new Entities.Balance
-            {
-                PoolId = poolId,
-                Created = now,
-                Address = address,
-                Amount = amount,
-                Updated = now
-            };
-
-            query = @"INSERT INTO balances(poolid, address, amount, created, updated)
-                VALUES(@poolid, @address, @amount, @created, @updated)";
-
-            return await con.ExecuteAsync(query, balance, tx);
+            await changeCmd.ExecuteNonQueryAsync();
         }
 
-        else
-        {
-            query = @"UPDATE balances SET amount = amount + @amount, updated = now() at time zone 'utc'
-                WHERE poolid = @poolId AND address = @address";
+        const string balanceQuery = @"INSERT INTO balances(poolid, address, amount, created, updated)
+            VALUES(@poolId, @address, @amount, @now, @now)
+            ON CONFLICT (poolid, address) DO UPDATE
+            SET amount = balances.amount + EXCLUDED.amount, updated = EXCLUDED.updated";
 
-            return await con.ExecuteAsync(query, new
-            {
-                poolId,
-                address,
-                amount
-            }, tx);
-        }
+        await using var balanceCmd = new NpgsqlCommand(balanceQuery, con, tx);
+        balanceCmd.Parameters.AddWithValue("poolId", poolId);
+        balanceCmd.Parameters.AddWithValue("address", address);
+        balanceCmd.Parameters.Add(new NpgsqlParameter("amount", NpgsqlDbType.Numeric) { Value = amount });
+        balanceCmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = now });
+
+        return await balanceCmd.ExecuteNonQueryAsync();
     }
 
-    public async Task<decimal> GetBalanceAsync(IDbConnection con, IDbTransaction tx, string poolId, string address)
+    public async Task<decimal> GetBalanceAsync(NpgsqlConnection con, NpgsqlTransaction? tx, string poolId, string address)
     {
         const string query = @"SELECT amount FROM balances WHERE poolid = @poolId AND address = @address";
 
-        return await con.QuerySingleOrDefaultAsync<decimal>(query, new { poolId, address }, tx);
+        await using var cmd = new NpgsqlCommand(query, con, tx);
+        cmd.Parameters.AddWithValue("poolId", poolId);
+        cmd.Parameters.AddWithValue("address", address);
+
+        var result = await cmd.ExecuteScalarAsync();
+        return result is null or DBNull ? 0m : Convert.ToDecimal(result);
     }
 
-    public async Task<decimal> GetBalanceAsync(IDbConnection con, string poolId, string address)
+    public Task<decimal> GetBalanceAsync(NpgsqlConnection con, string poolId, string address)
     {
-        const string query = @"SELECT amount FROM balances WHERE poolid = @poolId AND address = @address";
-
-        return await con.QuerySingleOrDefaultAsync<decimal>(query, new { poolId, address });
+        return GetBalanceAsync(con, null, poolId, address);
     }
 
-    public async Task<Balance[]> GetPoolBalancesOverThresholdAsync(IDbConnection con, string poolId, decimal minimum)
+    public async Task<Balance[]> GetPoolBalancesOverThresholdAsync(NpgsqlConnection con, string poolId, decimal minimum)
     {
-        const string query = @"SELECT b.*
+        const string query = @"SELECT b.poolid, b.address, b.amount, b.created, b.updated
             FROM balances b
             LEFT JOIN miner_settings ms ON ms.poolid = b.poolid AND ms.address = b.address
             WHERE b.poolid = @poolId AND b.amount >= COALESCE(ms.paymentthreshold, @minimum)";
 
-        return (await con.QueryAsync<Entities.Balance>(query, new { poolId, minimum }))
-            .Select(ModelMapper.ToModel)
-            .ToArray();
+        await using var cmd = new NpgsqlCommand(query, con);
+        cmd.Parameters.AddWithValue("poolId", poolId);
+        cmd.Parameters.Add(new NpgsqlParameter("minimum", NpgsqlDbType.Numeric) { Value = minimum });
+
+        var list = new List<Balance>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while(await reader.ReadAsync())
+        {
+            list.Add(new Balance
+            {
+                PoolId = reader.GetString(0),
+                Address = reader.GetString(1),
+                Amount = reader.GetDecimal(2),
+                Created = reader.GetDateTime(3),
+                Updated = reader.GetDateTime(4)
+            });
+        }
+
+        return list.ToArray();
     }
 
-    public Task<int> GetBalanceChangeCountByTagAsync(IDbConnection con, IDbTransaction tx, string poolId, string tag)
+    public async Task<int> GetBalanceChangeCountByTagAsync(NpgsqlConnection con, NpgsqlTransaction tx, string poolId, string tag)
     {
-        const string query = @"SELECT COUNT(*) FROM balance_changes WHERE poolid = @poolid AND @tag <@ tags";
+        const string query = @"SELECT COUNT(*) FROM balance_changes WHERE poolid = @poolId AND @tag <@ tags";
 
-        return con.ExecuteScalarAsync<int>(query, new { poolId, tag = new[] { tag } }, tx);
+        await using var cmd = new NpgsqlCommand(query, con, tx);
+        cmd.Parameters.AddWithValue("poolId", poolId);
+        cmd.Parameters.Add(new NpgsqlParameter("tag", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = new[] { tag } });
+
+        var result = await cmd.ExecuteScalarAsync();
+        return Convert.ToInt32(result);
     }
 
-    public async Task<BalanceChange[]> GetBalanceChangesByTagAsync(IDbConnection con, IDbTransaction tx, string poolId, string tag)
+    public async Task<BalanceChange[]> GetBalanceChangesByTagAsync(NpgsqlConnection con, NpgsqlTransaction tx, string poolId, string tag)
     {
-        const string query = @"SELECT * FROM balance_changes WHERE poolid = @poolid
+        const string query = @"SELECT id, poolid, address, amount, usage, created FROM balance_changes WHERE poolid = @poolId
             AND @tag <@ tags
             ORDER BY created DESC";
 
-        return (await con.QueryAsync<Entities.BalanceChange>(query, new { poolId, tag = new[] { tag } }, tx))
-            .Select(ModelMapper.ToModel)
-            .ToArray();
+        await using var cmd = new NpgsqlCommand(query, con, tx);
+        cmd.Parameters.AddWithValue("poolId", poolId);
+        cmd.Parameters.Add(new NpgsqlParameter("tag", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = new[] { tag } });
+
+        var list = new List<BalanceChange>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while(await reader.ReadAsync())
+        {
+            list.Add(new BalanceChange
+            {
+                Id = reader.GetInt64(0),
+                PoolId = reader.GetString(1),
+                Address = reader.GetString(2),
+                Amount = reader.GetDecimal(3),
+                Usage = reader.IsDBNull(4) ? null : reader.GetString(4),
+                Created = reader.GetDateTime(5)
+            });
+        }
+
+        return list.ToArray();
     }
 }

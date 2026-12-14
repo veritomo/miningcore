@@ -7,10 +7,10 @@ using Miningcore.Configuration;
 using Miningcore.Contracts;
 using Miningcore.Extensions;
 using Miningcore.Mapping;
-using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
-using Miningcore.Persistence.Repositories;
+using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Util;
+using Npgsql;
 using Share = Miningcore.Blockchain.Share;
 
 namespace Miningcore.Mining;
@@ -21,10 +21,10 @@ namespace Miningcore.Mining;
 public class ShareRecorder : BackgroundService
 {
     public ShareRecorder(
-        IConnectionFactory cf,
+        NpgsqlDataSource cf,
         JsonSerializerOptions jsonSerializerOptions,
-        IShareRepository shareRepo,
-        IBlockRepository blockRepo,
+        ShareRepository shareRepo,
+        BlockRepository blockRepo,
         ClusterConfig clusterConfig,
         TimeProvider clock,
         ILogger<ShareRecorder> logger)
@@ -57,9 +57,9 @@ public class ShareRecorder : BackgroundService
     }
 
     private readonly ILogger<ShareRecorder> logger;
-    private readonly IShareRepository shareRepo;
-    private readonly IBlockRepository blockRepo;
-    private readonly IConnectionFactory cf;
+    private readonly ShareRepository shareRepo;
+    private readonly BlockRepository blockRepo;
+    private readonly NpgsqlDataSource cf;
     private readonly JsonSerializerOptions jsonSerializerOptions;
     private readonly ClusterConfig clusterConfig;
     private readonly TimeProvider clock;

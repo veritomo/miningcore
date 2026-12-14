@@ -21,7 +21,6 @@
 
     <ItemGroup>
         <PackageReference Include="CircularBuffer" />
-        <PackageReference Include="Dapper" />
         <PackageReference Include="JetBrains.Annotations" />
         <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
         <PackageReference Include="NBitcoin" />

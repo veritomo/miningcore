@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Data;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin;
@@ -8,10 +7,10 @@ using Miningcore.Contracts;
 using Miningcore.Extensions;
 using Miningcore.Mapping;
 using Miningcore.Notifications;
-using Miningcore.Persistence;
 using Miningcore.Persistence.Model;
-using Miningcore.Persistence.Repositories;
+using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Util;
+using Npgsql;
 
 namespace Miningcore.Mining;
 
@@ -19,12 +18,12 @@ public class StatsRecorder : BackgroundService
 {
     public StatsRecorder(
         TimeProvider clock,
-        IConnectionFactory cf,
+        NpgsqlDataSource cf,
         MetricsPublisher metrics,
         ClusterConfig clusterConfig,
         ConcurrentDictionary<string, BitcoinPool> pools,
-        IShareRepository shareRepo,
-        IStatsRepository statsRepo,
+        ShareRepository shareRepo,
+        StatsRepository statsRepo,
         ILogger<StatsRecorder> logger)
     {
         Contract.RequiresNonNull(clock);
@@ -52,10 +51,10 @@ public class StatsRecorder : BackgroundService
 
     private readonly ILogger<StatsRecorder> logger;
     private readonly TimeProvider clock;
-    private readonly IStatsRepository statsRepo;
-    private readonly IConnectionFactory cf;
+    private readonly StatsRepository statsRepo;
+    private readonly NpgsqlDataSource cf;
     private readonly MetricsPublisher metrics;
-    private readonly IShareRepository shareRepo;
+    private readonly ShareRepository shareRepo;
     private readonly ClusterConfig clusterConfig;
     private readonly ConcurrentDictionary<string, BitcoinPool> pools;
     private readonly TimeSpan updateInterval;
@@ -207,7 +206,7 @@ public class StatsRecorder : BackgroundService
 
             if(orphanedHashrateForMinerWorker.Any())
             {
-                async Task Action(IDbConnection con, IDbTransaction tx)
+                async Task Action(NpgsqlConnection con, NpgsqlTransaction tx)
                 {
                     stats.Hashrate = 0;
                     stats.SharesPerSecond = 0;

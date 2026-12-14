@@ -12,11 +12,11 @@ using Miningcore.JsonRpc;
 using Miningcore.Mapping;
 using Miningcore.Mining;
 using Miningcore.Notifications;
-using Miningcore.Persistence;
-using Miningcore.Persistence.Repositories;
+using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Stratum;
 using Miningcore.Util;
 using Miningcore.VarDiff;
+using Npgsql;
 using Contract = Miningcore.Contracts.Contract;
 using static Miningcore.Util.ActionUtils;
 
@@ -29,8 +29,8 @@ public class BitcoinPool : StratumServer
     public BitcoinPool(
         IServiceProvider serviceProvider,
         JsonSerializerOptions serializerOptions,
-        IConnectionFactory cf,
-        IStatsRepository statsRepo,
+        NpgsqlDataSource cf,
+        StatsRepository statsRepo,
         TimeProvider clock,
         MetricsPublisher metrics,
         ShareRecorder shareRecorder,
@@ -52,8 +52,8 @@ public class BitcoinPool : StratumServer
     }
 
     private readonly JsonSerializerOptions serializerOptions;
-    private readonly IConnectionFactory cf;
-    private readonly IStatsRepository statsRepo;
+    private readonly NpgsqlDataSource cf;
+    private readonly StatsRepository statsRepo;
     private readonly ShareRecorder shareRecorder;
     private readonly ILoggerFactory loggerFactory;
 

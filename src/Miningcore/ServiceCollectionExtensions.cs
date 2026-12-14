@@ -9,11 +9,9 @@ using Miningcore.Mining;
 using Miningcore.Notifications;
 using Miningcore.Payments;
 using Miningcore.Payments.PaymentSchemes;
-using Miningcore.Persistence;
-using Miningcore.Persistence.Postgres;
 using Miningcore.Persistence.Postgres.Repositories;
-using Miningcore.Persistence.Repositories;
 using Miningcore.Serialization;
+using Npgsql;
 
 namespace Miningcore;
 
@@ -65,13 +63,13 @@ public static class ServiceCollectionExtensions
 
     public static IServiceCollection AddPostgresPersistence(this IServiceCollection services, string connectionString)
     {
-        services.AddSingleton<IConnectionFactory>(new PgConnectionFactory(connectionString));
-        services.AddSingleton<IShareRepository, ShareRepository>();
-        services.AddSingleton<IBlockRepository, BlockRepository>();
-        services.AddSingleton<IBalanceRepository, BalanceRepository>();
-        services.AddSingleton<IPaymentRepository, PaymentRepository>();
-        services.AddSingleton<IMinerRepository, MinerRepository>();
-        services.AddSingleton<IStatsRepository, StatsRepository>();
+        services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
+        services.AddSingleton<ShareRepository>();
+        services.AddSingleton<BlockRepository>();
+        services.AddSingleton<BalanceRepository>();
+        services.AddSingleton<PaymentRepository>();
+        services.AddSingleton<MinerRepository>();
+        services.AddSingleton<StatsRepository>();
 
         return services;
     }

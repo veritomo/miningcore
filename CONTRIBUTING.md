@@ -26,7 +26,7 @@ All commits **must** follow [Conventional Commits](https://www.conventionalcommi
 
 - `feat` — new feature or coin/pool capability
 - `fix` — bug fix
-- `docs` — documentation (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, Wiki)
+- `docs` — documentation (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/`)
 - `refactor` — code change that neither fixes a bug nor adds a feature
 - `perf` — performance improvement
 - `test` — adding or fixing tests
@@ -61,6 +61,7 @@ Much of this project's day-to-day development uses AI coding agents (see [`AGENT
 | `src/Miningcore/Persistence/Postgres/Scripts/` | PostgreSQL schema and migration scripts |
 | `src/Miningcore/coins.json` | Coin templates (must align with `ClusterConfig` models) |
 | `src/Miningcore/config.schema.json` | JSON Schema generated from `ClusterConfig` |
+| `docs/` | Configuration, REST API, and daemon setup documentation |
 | `examples/` | Reference pool configurations |
 
 ### Build, Test & Schema Commands

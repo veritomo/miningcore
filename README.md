@@ -12,7 +12,7 @@
 - Session management for purging DDoS/flood-initiated zombie workers
 - Payment processing
 - Banning system
-- Live stats [API](https://github.com/veritomo/miningcore/wiki/API) on port 4000
+- Live stats [API](docs/api.md) on port 4000
 - WebSocket streaming of notable events (blocks found, blocks unlocked, payments, etc.)
 - PoW (proof-of-work) and PoS (proof-of-stake) support
 - Detailed per-pool logging to console and filesystem
@@ -144,7 +144,7 @@ Once you have done this for all of your existing pools, restore your shares from
 
 ### Configuration
 
-Create a configuration file `config.json` as described in the [Configuration wiki](https://github.com/veritomo/miningcore/wiki/Configuration).
+Create a configuration file `config.json` as described in the [Configuration guide](docs/configuration.md) (see also the [documentation index](docs/README.md)).
 
 ### Start the Pool
 
@@ -179,7 +179,7 @@ Refer to [`coins.json`](https://github.com/veritomo/miningcore/blob/master/src/M
 
 ## API
 
-Miningcore includes an integrated REST API, WebSocket notification stream, and Prometheus metrics endpoint. See the [API wiki](https://github.com/veritomo/miningcore/wiki/API) for details.
+Miningcore includes an integrated REST API, WebSocket notification stream, and Prometheus metrics endpoint. See the [API documentation](docs/api.md) for details.
 
 ## Running a Production Pool
 

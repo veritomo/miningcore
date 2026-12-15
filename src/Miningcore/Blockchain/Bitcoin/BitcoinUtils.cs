@@ -531,4 +531,10 @@ public static class BitcoinUtils
 
         return true;
     }
+
+    public static long BtcToSatoshis(decimal btc) =>
+        decimal.ToInt64(decimal.Round(btc * BitcoinConstants.SatoshisPerBitcoin, 0, MidpointRounding.ToEven));
+
+    public static decimal SatoshisToBtc(long satoshis) =>
+        satoshis / (decimal) BitcoinConstants.SatoshisPerBitcoin;
 }

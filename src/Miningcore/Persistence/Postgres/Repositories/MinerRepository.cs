@@ -21,7 +21,7 @@ public class MinerRepository
         return new MinerSettings
         {
             Address = reader.GetString(0),
-            PaymentThreshold = reader.GetDecimal(1),
+            PaymentThreshold = reader.GetInt64(1),
             Created = reader.GetDateTime(2),
             Updated = reader.GetDateTime(3)
         };
@@ -36,7 +36,7 @@ public class MinerRepository
 
         await using var cmd = new NpgsqlCommand(query, con, tx);
         cmd.Parameters.AddWithValue("address", settings.Address);
-        cmd.Parameters.Add(new NpgsqlParameter("paymentThreshold", NpgsqlDbType.Numeric) { Value = settings.PaymentThreshold });
+        cmd.Parameters.Add(new NpgsqlParameter("paymentThreshold", NpgsqlDbType.Bigint) { Value = settings.PaymentThreshold });
 
         await cmd.ExecuteNonQueryAsync();
     }

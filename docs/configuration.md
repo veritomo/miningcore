@@ -160,7 +160,7 @@ See [`examples/bitcoin_pool.json`](../examples/bitcoin_pool.json) for a ready-to
 
     "paymentProcessing": {
       "enabled": true,
-      "minimumPayment": 0.001, // In BTC (not Satoshis)
+      "minimumPayment": 100000, // In satoshis
       "payoutScheme": "PPLNS", // Planned: "PPS+" alongside "PPLNS"
       "payoutSchemeConfig": {
         "factor": 2.0 // PPLNS window multiplier

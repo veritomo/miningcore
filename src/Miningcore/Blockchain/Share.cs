@@ -39,14 +39,9 @@ public class Share
     public long BlockHeight { get; set; }
 
     /// <summary>
-    /// Block reward after deducting pool fee and donations
+    /// Block reward in satoshis after deducting pool fee and donations
     /// </summary>
-    public decimal BlockReward { get; set; }
-
-    /// <summary>
-    /// Block reward after deducting pool fee and donations
-    /// </summary>
-    public double BlockRewardDouble { get; set; }
+    public long BlockReward { get; set; }
 
     /// <summary>
     /// Block hash

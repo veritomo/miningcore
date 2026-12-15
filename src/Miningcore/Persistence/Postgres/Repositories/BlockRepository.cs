@@ -23,7 +23,7 @@ public class BlockRepository
         Effort = reader.IsDBNull(6) ? null : reader.GetDouble(6),
         TransactionConfirmationData = reader.GetString(7),
         Miner = reader.IsDBNull(8) ? null : reader.GetString(8),
-        Reward = reader.IsDBNull(9) ? 0m : reader.GetDecimal(9),
+        Reward = reader.IsDBNull(9) ? 0L : reader.GetInt64(9),
         Source = reader.IsDBNull(10) ? null : reader.GetString(10),
         Hash = reader.IsDBNull(11) ? null : reader.GetString(11),
         Created = reader.GetDateTime(12)
@@ -44,7 +44,7 @@ public class BlockRepository
         cmd.Parameters.AddWithValue("type", (object?) block.Type ?? DBNull.Value);
         cmd.Parameters.AddWithValue("transactionConfirmationData", block.TransactionConfirmationData);
         cmd.Parameters.AddWithValue("miner", (object?) block.Miner ?? DBNull.Value);
-        cmd.Parameters.Add(new NpgsqlParameter("reward", NpgsqlDbType.Numeric) { Value = block.Reward });
+        cmd.Parameters.Add(new NpgsqlParameter("reward", NpgsqlDbType.Bigint) { Value = block.Reward });
         cmd.Parameters.Add(new NpgsqlParameter("effort", NpgsqlDbType.Double) { Value = (object?) block.Effort ?? DBNull.Value });
         cmd.Parameters.Add(new NpgsqlParameter("confirmationProgress", NpgsqlDbType.Double) { Value = block.ConfirmationProgress });
         cmd.Parameters.AddWithValue("source", (object?) block.Source ?? DBNull.Value);
@@ -73,7 +73,7 @@ public class BlockRepository
         cmd.Parameters.Add(new NpgsqlParameter("blockHeight", NpgsqlDbType.Bigint) { Value = (long) block.BlockHeight });
         cmd.Parameters.AddWithValue("status", block.Status.ToString().ToLowerInvariant());
         cmd.Parameters.AddWithValue("type", (object?) block.Type ?? DBNull.Value);
-        cmd.Parameters.Add(new NpgsqlParameter("reward", NpgsqlDbType.Numeric) { Value = block.Reward });
+        cmd.Parameters.Add(new NpgsqlParameter("reward", NpgsqlDbType.Bigint) { Value = block.Reward });
         cmd.Parameters.Add(new NpgsqlParameter("effort", NpgsqlDbType.Double) { Value = (object?) block.Effort ?? DBNull.Value });
         cmd.Parameters.Add(new NpgsqlParameter("confirmationProgress", NpgsqlDbType.Double) { Value = block.ConfirmationProgress });
         cmd.Parameters.AddWithValue("hash", (object?) block.Hash ?? DBNull.Value);

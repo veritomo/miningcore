@@ -5,9 +5,9 @@ public record Balance
     public string Address { get; init; } = string.Empty;
 
     /// <summary>
-    /// Amount owed in pool-base-currency (ie. Bitcoin, not Satoshis)
+    /// Amount owed in satoshis
     /// </summary>
-    public decimal Amount { get; init; }
+    public long Amount { get; init; }
 
     public DateTime Created { get; init; }
     public DateTime Updated { get; init; }

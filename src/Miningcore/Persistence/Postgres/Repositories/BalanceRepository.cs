@@ -7,7 +7,7 @@ namespace Miningcore.Persistence.Postgres.Repositories;
 public class BalanceRepository
 {
     public async Task<int> AddAmountAsync(NpgsqlConnection con, NpgsqlTransaction tx,
-        string address, decimal amount, string usage, params string[] tags)
+        string address, long amount, string usage, params string[] tags)
     {
         var now = DateTime.UtcNow;
 
@@ -17,7 +17,7 @@ public class BalanceRepository
         await using(var changeCmd = new NpgsqlCommand(changeQuery, con, tx))
         {
             changeCmd.Parameters.AddWithValue("address", address);
-            changeCmd.Parameters.Add(new NpgsqlParameter("amount", NpgsqlDbType.Numeric) { Value = amount });
+            changeCmd.Parameters.Add(new NpgsqlParameter("amount", NpgsqlDbType.Bigint) { Value = amount });
             changeCmd.Parameters.AddWithValue("usage", (object?) usage ?? DBNull.Value);
             changeCmd.Parameters.Add(new NpgsqlParameter("tags", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = (object?) tags ?? DBNull.Value });
             changeCmd.Parameters.Add(new NpgsqlParameter("created", NpgsqlDbType.TimestampTz) { Value = now });
@@ -32,13 +32,13 @@ public class BalanceRepository
 
         await using var balanceCmd = new NpgsqlCommand(balanceQuery, con, tx);
         balanceCmd.Parameters.AddWithValue("address", address);
-        balanceCmd.Parameters.Add(new NpgsqlParameter("amount", NpgsqlDbType.Numeric) { Value = amount });
+        balanceCmd.Parameters.Add(new NpgsqlParameter("amount", NpgsqlDbType.Bigint) { Value = amount });
         balanceCmd.Parameters.Add(new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = now });
 
         return await balanceCmd.ExecuteNonQueryAsync();
     }
 
-    public async Task<decimal> GetBalanceAsync(NpgsqlConnection con, NpgsqlTransaction? tx, string address)
+    public async Task<long> GetBalanceAsync(NpgsqlConnection con, NpgsqlTransaction? tx, string address)
     {
         const string query = @"SELECT amount FROM balances WHERE address = @address";
 
@@ -46,15 +46,15 @@ public class BalanceRepository
         cmd.Parameters.AddWithValue("address", address);
 
         var result = await cmd.ExecuteScalarAsync();
-        return result is null or DBNull ? 0m : Convert.ToDecimal(result);
+        return result is null or DBNull ? 0L : Convert.ToInt64(result);
     }
 
-    public Task<decimal> GetBalanceAsync(NpgsqlConnection con, string address)
+    public Task<long> GetBalanceAsync(NpgsqlConnection con, string address)
     {
         return GetBalanceAsync(con, null, address);
     }
 
-    public async Task<Balance[]> GetPoolBalancesOverThresholdAsync(NpgsqlConnection con, decimal minimum)
+    public async Task<Balance[]> GetPoolBalancesOverThresholdAsync(NpgsqlConnection con, long minimum)
     {
         const string query = @"SELECT b.address, b.amount, b.created, b.updated
             FROM balances b
@@ -62,7 +62,7 @@ public class BalanceRepository
             WHERE b.amount >= COALESCE(ms.paymentthreshold, @minimum)";
 
         await using var cmd = new NpgsqlCommand(query, con);
-        cmd.Parameters.Add(new NpgsqlParameter("minimum", NpgsqlDbType.Numeric) { Value = minimum });
+        cmd.Parameters.Add(new NpgsqlParameter("minimum", NpgsqlDbType.Bigint) { Value = minimum });
 
         var list = new List<Balance>();
         await using var reader = await cmd.ExecuteReaderAsync();
@@ -71,7 +71,7 @@ public class BalanceRepository
             list.Add(new Balance
             {
                 Address = reader.GetString(0),
-                Amount = reader.GetDecimal(1),
+                Amount = reader.GetInt64(1),
                 Created = reader.GetDateTime(2),
                 Updated = reader.GetDateTime(3)
             });
@@ -108,7 +108,7 @@ public class BalanceRepository
             {
                 Id = reader.GetInt64(0),
                 Address = reader.GetString(1),
-                Amount = reader.GetDecimal(2),
+                Amount = reader.GetInt64(2),
                 Usage = reader.IsDBNull(3) ? null : reader.GetString(3),
                 Created = reader.GetDateTime(4)
             });

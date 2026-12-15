@@ -111,7 +111,7 @@ public class BitcoinPayoutHandler
         {
             logger.LogError(ex, "[{Category}] Failed to persist payments: {Payments}", LogCategory,
                 JsonSerializer.Serialize(balances.Where(x => x.Amount > 0).ToDictionary(x => x.Address, x => x.Amount),
-                    MiningcoreJsonContext.Default.DictionaryStringDecimal));
+                    MiningcoreJsonContext.Default.DictionaryStringInt64));
             throw;
         }
     }
@@ -192,14 +192,14 @@ public class BitcoinPayoutHandler
                     {
                         case "immature":
                             block.ConfirmationProgress = Math.Min(1.0d, (double) transactionInfo.Confirmations / minConfirmations);
-                            block.Reward = transactionInfo.Amount;
+                            block.Reward = BitcoinUtils.BtcToSatoshis(transactionInfo.Amount);
                             result.Add(block);
                             break;
 
                         case "generate":
                             block.Status = BlockStatus.Confirmed;
                             block.ConfirmationProgress = 1;
-                            block.Reward = transactionInfo.Amount;
+                            block.Reward = BitcoinUtils.BtcToSatoshis(transactionInfo.Amount);
                             result.Add(block);
 
                             logger.LogInformation("[{Category}] Unlocked block {Height} worth {Reward}",
@@ -222,18 +222,18 @@ public class BitcoinPayoutHandler
         return result.ToArray();
     }
 
-    public async Task<decimal> UpdateBlockRewardBalancesAsync(NpgsqlConnection con, NpgsqlTransaction tx, BitcoinPool pool, Block block, CancellationToken ct)
+    public async Task<long> UpdateBlockRewardBalancesAsync(NpgsqlConnection con, NpgsqlTransaction tx, BitcoinPool pool, Block block, CancellationToken ct)
     {
         var blockRewardRemaining = block.Reward;
 
         foreach(var recipient in poolConfig.RewardRecipients?.Where(x => x.Percentage > 0) ?? [])
         {
-            var amount = block.Reward * (recipient.Percentage / 100.0m);
+            var amount = (long) Math.Floor(block.Reward * (recipient.Percentage / 100.0m));
             var address = recipient.Address;
 
             blockRewardRemaining -= amount;
 
-            if(address != poolConfig.Address)
+            if(address != poolConfig.Address && amount > 0)
             {
                 logger.LogInformation("Crediting {Address} with {Amount}", address, FormatAmount(amount));
                 await balanceRepo.AddAmountAsync(con, tx, address, amount, $"Reward for block {block.BlockHeight}");
@@ -249,7 +249,7 @@ public class BitcoinPayoutHandler
 
         var amounts = balances
             .Where(x => x.Amount > 0)
-            .ToDictionary(x => x.Address, x => Math.Round(x.Amount, 4));
+            .ToDictionary(x => x.Address, x => BitcoinUtils.SatoshisToBtc(x.Amount));
 
         if(amounts.Count == 0)
             return;
@@ -349,5 +349,6 @@ public class BitcoinPayoutHandler
 
     public double AdjustBlockEffort(double effort) => effort;
 
-    public string FormatAmount(decimal amount) => $"{amount:0.#####} {BitcoinConstants.CoinSymbol}";
+    public string FormatAmount(long amount) =>
+        $"{amount:N0} sats ({BitcoinUtils.SatoshisToBtc(amount):0.########} {BitcoinConstants.CoinSymbol})";
 }

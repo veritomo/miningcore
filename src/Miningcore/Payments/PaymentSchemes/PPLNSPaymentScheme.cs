@@ -53,7 +53,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
     #region IPayoutScheme
 
     public async Task UpdateBalancesAsync(NpgsqlConnection con, NpgsqlTransaction tx, BitcoinPool pool, BitcoinPayoutHandler payoutHandler,
-        Block block, decimal blockReward, CancellationToken ct)
+        Block block, long blockReward, CancellationToken ct)
     {
         var poolConfig = pool.Config;
         var payoutConfig = poolConfig.PaymentProcessing?.PayoutSchemeConfig;
@@ -67,12 +67,15 @@ public class PPLNSPaymentScheme : IPayoutScheme
         var shareCutOffDate = await CalculateRewardsAsync(pool, payoutHandler, window, block, blockReward, shares, rewards, ct);
 
         // update balances
+        long totalRewards = 0;
+
         foreach(var address in rewards.Keys)
         {
-            var amount = rewards[address];
+            var amount = (long) Math.Floor(rewards[address]);
 
             if(amount > 0)
             {
+                totalRewards += amount;
                 logger.LogInformation("Crediting {Address} with {Amount} for {ShareQty} ({Shares}) shares for block {BlockHeight}",
                     address, payoutHandler.FormatAmount(amount), FormatUtil.FormatQuantity(shares[address]), shares[address], block.BlockHeight);
                 await balanceRepo.AddAmountAsync(con, tx, address, amount, $"Reward for {FormatUtil.FormatQuantity(shares[address])} shares for block {block.BlockHeight}");
@@ -95,11 +98,10 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
         // diagnostics
         var totalShareCount = shares.Values.ToList().Sum(x => new decimal(x));
-        var totalRewards = rewards.Values.ToList().Sum(x => x);
 
         if(totalRewards > 0)
             logger.LogInformation("{ShareQty} ({RoundedShares}) shares contributed to a total payout of {TotalPayout} ({Percent:0.00}% of block reward) to {AddressCount} addresses",
-                FormatUtil.FormatQuantity((double) totalShareCount), Math.Round(totalShareCount, 2), payoutHandler.FormatAmount(totalRewards), totalRewards / blockReward * 100, rewards.Keys.Count);
+                FormatUtil.FormatQuantity((double) totalShareCount), Math.Round(totalShareCount, 2), payoutHandler.FormatAmount(totalRewards), (decimal) totalRewards / blockReward * 100, rewards.Keys.Count);
     }
 
     private async Task LogDiscardedSharesAsync(CancellationToken ct, Block block, DateTime value)
@@ -157,7 +159,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
     #endregion // IPayoutScheme
 
-    private async Task<DateTime?> CalculateRewardsAsync(BitcoinPool pool, BitcoinPayoutHandler payoutHandler, decimal window, Block block, decimal blockReward,
+    private async Task<DateTime?> CalculateRewardsAsync(BitcoinPool pool, BitcoinPayoutHandler payoutHandler, decimal window, Block block, long blockReward,
         Dictionary<string, double> shares, Dictionary<string, decimal> rewards, CancellationToken ct)
     {
         var done = false;
@@ -166,7 +168,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
         var pageSize = 50000;
         var currentPage = 0;
         var accumulatedScore = 0.0m;
-        var blockRewardRemaining = blockReward;
+        var blockRewardRemaining = (decimal) blockReward;
         DateTime? shareCutOffDate = null;
 
         while(!done && !ct.IsCancellationRequested)

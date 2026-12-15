@@ -96,7 +96,7 @@ Returns summary configuration and current stats for the pool.
     },
     "paymentProcessing": {
       "enabled": true,
-      "minimumPayment": 0.001,
+      "minimumPayment": 100000,
       "payoutScheme": "PPLNS",
       "payoutSchemeConfig": {
         "factor": 2.0
@@ -134,7 +134,7 @@ Returns summary configuration and current stats for the pool.
         "sharesPerSecond": 1.2
       }
     ],
-    "totalPaid": 12.5,
+    "totalPaid": 1250000000,
     "totalBlocks": 18,
     "lastPoolBlockTime": "2026-12-14T09:12:00Z",
     "poolEffort": 0.82
@@ -202,7 +202,7 @@ Returns blocks found by the pool.
     "confirmationProgress": 1.0,
     "effort": 0.85,
     "transactionConfirmationData": "bb0b42b4936cfa210da7308938ad6d2d34c5339d45b61c750c1e0be2475ec039",
-    "reward": 3.125,
+    "reward": 312500000,
     "infoLink": "https://www.blockchain.com/btc/block/00000000...",
     "hash": "00000000...",
     "miner": "bc1q...",
@@ -243,9 +243,9 @@ Returns current miner stats and worker performance samples directly (no outer wr
 ```json
 {
   "pendingShares": 16000,
-  "pendingBalance": 0.0123,
-  "totalPaid": 0.105,
-  "todayPaid": 0.005,
+  "pendingBalance": 1230000,
+  "totalPaid": 10500000,
+  "todayPaid": 500000,
   "lastPayment": "2026-12-14T06:00:00Z",
   "lastPaymentLink": "https://www.blockchain.com/btc/tx/...",
   "performance": {
@@ -295,7 +295,7 @@ Returns `WorkerPerformanceStatsContainer[]` for the miner.
 
 ### `GET /api/miners/<address>/settings`
 
-Returns `{ "paymentThreshold": <decimal> }` (or `404` if the miner has no custom settings stored).
+Returns `{ "paymentThreshold": <int64> }` (in satoshis, or `404` if the miner has no custom settings stored).
 
 ### `POST /api/miners/<address>/settings`
 
@@ -307,7 +307,7 @@ Allows a miner to update their minimum payout threshold by proving ownership wit
 {
   "ipAddress": "203.0.113.10",
   "settings": {
-    "paymentThreshold": 0.005
+    "paymentThreshold": 500000
   }
 }
 ```
@@ -320,9 +320,9 @@ All `/api/admin/*` routes are protected by `IPAccessWhitelistMiddleware` (`api.a
 
 - `GET /api/admin/stats/gc` — Returns `.NET` GC counts (`gcGen0`, `gcGen1`, `gcGen2`) and `memAllocated`.
 - `POST /api/admin/forcegc` — Triggers a full Gen 2 garbage collection (`Ok`).
-- `GET /api/admin/miners/<address>/getbalance` — Returns the current database balance (`decimal`).
+- `GET /api/admin/miners/<address>/getbalance` — Returns the current database balance in satoshis (`long`).
 - `GET /api/admin/miners/<address>/settings` — Reads miner settings without IP verification.
-- `POST /api/admin/miners/<address>/settings` — Updates miner settings (`{ "paymentThreshold": 0.005 }`) without miner IP verification.
+- `POST /api/admin/miners/<address>/settings` — Updates miner settings (`{ "paymentThreshold": 500000 }`) without miner IP verification.
 
 ---
 

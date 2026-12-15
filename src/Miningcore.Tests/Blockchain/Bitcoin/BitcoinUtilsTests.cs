@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Globalization;
 using System.Numerics;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
@@ -118,5 +119,19 @@ public class BitcoinUtilsTests : TestBase
             CurTime = valid.CurTime
         };
         Assert.Throws<InvalidOperationException>(() => BitcoinUtils.ValidateBlockTemplate(badPrevHash));
+    }
+
+    [Theory]
+    [InlineData("0", 0L)]
+    [InlineData("0.00000001", 1L)]
+    [InlineData("0.001", 100_000L)]
+    [InlineData("3.125", 312_500_000L)]
+    [InlineData("21000000", 2_100_000_000_000_000L)]
+    public void Btc_Satoshi_Conversions_Are_Exact(string btcString, long expectedSatoshis)
+    {
+        var btc = decimal.Parse(btcString, CultureInfo.InvariantCulture);
+        var satoshis = BitcoinUtils.BtcToSatoshis(btc);
+        Assert.Equal(expectedSatoshis, satoshis);
+        Assert.Equal(btc, BitcoinUtils.SatoshisToBtc(satoshis));
     }
 }

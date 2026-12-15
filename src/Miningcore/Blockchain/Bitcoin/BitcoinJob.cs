@@ -9,7 +9,6 @@ using Miningcore.Crypto;
 using Miningcore.Crypto.Hashing.Algorithms;
 using Miningcore.Extensions;
 using Miningcore.Stratum;
-using Miningcore.Util;
 using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Blockchain.Bitcoin;
@@ -20,7 +19,9 @@ public class BitcoinJob
     protected int extraNoncePlaceHolderLength;
 
     protected byte[] poolScriptPubKey = null!;
-    protected readonly ConcurrentDictionary<string, bool> submissions = new(StringComparer.OrdinalIgnoreCase);
+    protected readonly record struct SubmissionKey(uint ExtraNonce1, uint ExtraNonce2, uint NTime, uint Nonce, uint VersionBits);
+
+    protected readonly ConcurrentDictionary<SubmissionKey, byte> submissions = new();
     protected byte[] blockTargetBytes = null!;
     protected byte[] previousBlockHashInternal = null!;
     protected uint bitsCompact;
@@ -148,17 +149,9 @@ public class BitcoinJob
         return writer.WrittenSpan.ToArray();
     }
 
-    protected bool RegisterSubmit(string extraNonce1, string extraNonce2, string nTime, string nonce, uint versionBits)
+    protected bool RegisterSubmit(uint extraNonce1, uint extraNonce2, uint nTime, uint nonce, uint versionBits)
     {
-        var key = new StringBuilder()
-            .Append(extraNonce1)
-            .Append(extraNonce2)
-            .Append(nTime)
-            .Append(nonce)
-            .Append(versionBits.ToString("x8", CultureInfo.InvariantCulture))
-            .ToString();
-
-        return submissions.TryAdd(key, true);
+        return submissions.TryAdd(new SubmissionKey(extraNonce1, extraNonce2, nTime, nonce, versionBits), 0);
     }
 
     protected void SerializeHeader(ReadOnlySpan<byte> coinbaseHash, uint nTime, uint nonce, uint? versionMask, uint? versionBits, Span<byte> destination)
@@ -186,85 +179,114 @@ public class BitcoinJob
         var context = worker.Context;
         var extraNonce1 = context.ExtraNonce1;
 
-        // build coinbase
-        var coinbase = SerializeCoinbase(extraNonce1, extraNonce2);
-        Span<byte> coinbaseHash = stackalloc byte[32];
-        Sha256D.Digest(coinbase, coinbaseHash);
+        // build coinbase without heap allocation for standard coinbase sizes
+        var totalCoinbaseLength = coinbaseInitial.Length + (extraNonce1.Length / 2) + (extraNonce2.Length / 2) + coinbaseFinal.Length;
+        byte[]? pooledCoinbase = totalCoinbaseLength <= 512 ? null : ArrayPool<byte>.Shared.Rent(totalCoinbaseLength);
+        Span<byte> coinbase = pooledCoinbase is null
+            ? stackalloc byte[512]
+            : pooledCoinbase;
+        coinbase = coinbase[..totalCoinbaseLength];
 
-        // hash block-header
-        Span<byte> headerBytes = stackalloc byte[80];
-        SerializeHeader(coinbaseHash, nTime, nonce, context.VersionRollingMask, versionBits, headerBytes);
-        Span<byte> headerHash = stackalloc byte[32];
-        Sha256D.Digest(headerBytes, headerHash);
-
-        // calc share-diff
-        var shareDiff = (double) new BigRational(BitcoinConstants.Diff1, headerHash.ToBigInteger()) * BitcoinConstants.ShareMultiplier;
-        var stratumDifficulty = context.Difficulty;
-        var ratio = shareDiff / stratumDifficulty;
-
-        // check if the share meets the much harder block difficulty (block candidate)
-        var isBlockCandidate = BitcoinUtils.IsLessThanOrEqual256(headerHash, blockTargetBytes);
-
-        // test if share meets at least workers current difficulty
-        if(!isBlockCandidate && ratio < 0.99)
+        try
         {
-            // check if share matched the previous difficulty from before a vardiff retarget
-            if(context.VarDiff?.LastUpdate != null && context.PreviousDifficulty.HasValue)
+            SerializeCoinbase(extraNonce1, extraNonce2, coinbase);
+            Span<byte> coinbaseHash = stackalloc byte[32];
+            Sha256D.Digest(coinbase, coinbaseHash);
+
+            // hash block-header
+            Span<byte> headerBytes = stackalloc byte[80];
+            SerializeHeader(coinbaseHash, nTime, nonce, context.VersionRollingMask, versionBits, headerBytes);
+            Span<byte> headerHash = stackalloc byte[32];
+            Sha256D.Digest(headerBytes, headerHash);
+
+            // calc share-diff without BigInteger/BigRational heap allocations
+            var headerHashDouble = BitcoinUtils.LittleEndianBytes32ToDouble(headerHash);
+            var shareDiff = headerHashDouble > 0d
+                ? (BitcoinConstants.Diff1Double / headerHashDouble) * BitcoinConstants.ShareMultiplier
+                : double.PositiveInfinity;
+
+            var stratumDifficulty = context.Difficulty;
+            var ratio = shareDiff / stratumDifficulty;
+
+            // check if the share meets the much harder block difficulty (block candidate)
+            var isBlockCandidate = BitcoinUtils.IsLessThanOrEqual256(headerHash, blockTargetBytes);
+
+            // test if share meets at least workers current difficulty
+            if(!isBlockCandidate && ratio < 0.99)
             {
-                ratio = shareDiff / context.PreviousDifficulty.Value;
+                // check if share matched the previous difficulty from before a vardiff retarget
+                if(context.VarDiff?.LastUpdate != null && context.PreviousDifficulty.HasValue)
+                {
+                    ratio = shareDiff / context.PreviousDifficulty.Value;
 
-                if(ratio < 0.99)
+                    if(ratio < 0.99)
+                        throw new StratumException(StratumError.LowDifficultyShare, $"low difficulty share ({shareDiff})");
+
+                    // use previous difficulty
+                    stratumDifficulty = context.PreviousDifficulty.Value;
+                }
+
+                else
                     throw new StratumException(StratumError.LowDifficultyShare, $"low difficulty share ({shareDiff})");
-
-                // use previous difficulty
-                stratumDifficulty = context.PreviousDifficulty.Value;
             }
 
-            else
-                throw new StratumException(StratumError.LowDifficultyShare, $"low difficulty share ({shareDiff})");
+            var result = new Share
+            {
+                BlockHeight = BlockTemplate.Height,
+                NetworkDifficulty = Difficulty,
+                Difficulty = stratumDifficulty / BitcoinConstants.ShareMultiplier,
+            };
+
+            if(isBlockCandidate)
+            {
+                result.IsBlockCandidate = true;
+
+                Span<byte> blockHash = stackalloc byte[32];
+                Sha256D.DigestReversed(headerBytes, blockHash);
+                result.BlockHash = blockHash.ToHexString();
+
+                var blockBytes = SerializeBlock(headerBytes, coinbase);
+                var blockHex = blockBytes.ToHexString();
+
+                return (result, blockHex);
+            }
+
+            return (result, null);
         }
-
-        var result = new Share
+        finally
         {
-            BlockHeight = BlockTemplate.Height,
-            NetworkDifficulty = Difficulty,
-            Difficulty = stratumDifficulty / BitcoinConstants.ShareMultiplier,
-        };
-
-        if(isBlockCandidate)
-        {
-            result.IsBlockCandidate = true;
-
-            Span<byte> blockHash = stackalloc byte[32];
-            Sha256D.DigestReversed(headerBytes, blockHash);
-            result.BlockHash = blockHash.ToHexString();
-
-            var blockBytes = SerializeBlock(headerBytes, coinbase);
-            var blockHex = blockBytes.ToHexString();
-
-            return (result, blockHex);
+            if(pooledCoinbase != null)
+                ArrayPool<byte>.Shared.Return(pooledCoinbase);
         }
+    }
 
-        return (result, null);
+    protected int SerializeCoinbase(ReadOnlySpan<char> extraNonce1, ReadOnlySpan<char> extraNonce2, Span<byte> destination)
+    {
+        var en1Len = extraNonce1.Length / 2;
+        var en2Len = extraNonce2.Length / 2;
+        var totalLength = coinbaseInitial.Length + en1Len + en2Len + coinbaseFinal.Length;
+
+        var span = destination;
+        coinbaseInitial.CopyTo(span);
+        span = span[coinbaseInitial.Length..];
+
+        if(Convert.FromHexString(extraNonce1, span[..en1Len], out _, out var written1) != OperationStatus.Done || written1 != en1Len)
+            throw new FormatException("Invalid extraNonce1 hex");
+        span = span[en1Len..];
+
+        if(Convert.FromHexString(extraNonce2, span[..en2Len], out _, out var written2) != OperationStatus.Done || written2 != en2Len)
+            throw new FormatException("Invalid extraNonce2 hex");
+        span = span[en2Len..];
+
+        coinbaseFinal.CopyTo(span);
+        return totalLength;
     }
 
     protected virtual byte[] SerializeCoinbase(string extraNonce1, string extraNonce2)
     {
-        var extraNonce1Bytes = extraNonce1.HexToByteArray();
-        var extraNonce2Bytes = extraNonce2.HexToByteArray();
-
-        var totalLength = coinbaseInitial.Length + extraNonce1Bytes.Length + extraNonce2Bytes.Length + coinbaseFinal.Length;
+        var totalLength = coinbaseInitial.Length + (extraNonce1.Length / 2) + (extraNonce2.Length / 2) + coinbaseFinal.Length;
         var result = new byte[totalLength];
-        var span = result.AsSpan();
-
-        coinbaseInitial.CopyTo(span);
-        span = span[coinbaseInitial.Length..];
-        extraNonce1Bytes.CopyTo(span);
-        span = span[extraNonce1Bytes.Length..];
-        extraNonce2Bytes.CopyTo(span);
-        span = span[extraNonce2Bytes.Length..];
-        coinbaseFinal.CopyTo(span);
-
+        SerializeCoinbase(extraNonce1, extraNonce2, result);
         return result;
     }
 
@@ -385,7 +407,11 @@ public class BitcoinJob
     {
         var dummyExtraNonce1 = new string('0', BitcoinExtraNonceProvider.ByteSize * 2);
         var dummyExtraNonce2 = new string('0', (extraNoncePlaceHolderLength - BitcoinExtraNonceProvider.ByteSize) * 2);
-        return SerializeCoinbase(dummyExtraNonce1, dummyExtraNonce2).ToHexString();
+        var totalLength = coinbaseInitial.Length + (dummyExtraNonce1.Length / 2) + (dummyExtraNonce2.Length / 2) + coinbaseFinal.Length;
+        Span<byte> buffer = totalLength <= 512 ? stackalloc byte[512] : new byte[totalLength];
+        buffer = buffer[..totalLength];
+        SerializeCoinbase(dummyExtraNonce1, dummyExtraNonce2, buffer);
+        return buffer.ToHexString();
     }
 
     public object GetJobParams(bool isNew)
@@ -406,7 +432,9 @@ public class BitcoinJob
 
         // validate extraNonce2
         var expectedExtraNonce2HexLength = (extraNoncePlaceHolderLength - BitcoinExtraNonceProvider.ByteSize) * 2;
-        if(extraNonce2.Length != expectedExtraNonce2HexLength || !BitcoinUtils.IsHexString(extraNonce2))
+        if(extraNonce2.Length != expectedExtraNonce2HexLength ||
+           !BitcoinUtils.IsHexString(extraNonce2) ||
+           !uint.TryParse(extraNonce2, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var extraNonce2Int))
             throw new StratumException(StratumError.Other, "incorrect size or format of extranonce2");
 
         // validate nTime against consensus mintime (or curtime if mintime unavailable) and +2h future bound
@@ -435,7 +463,8 @@ public class BitcoinJob
         }
 
         // dupe check
-        if(!RegisterSubmit(context.ExtraNonce1, extraNonce2, nTime, nonce, versionBitsInt))
+        var extraNonce1Int = uint.Parse(context.ExtraNonce1, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+        if(!RegisterSubmit(extraNonce1Int, extraNonce2Int, nTimeInt, nonceInt, versionBitsInt))
             throw new StratumException(StratumError.DuplicateShare, "duplicate share");
 
         return ProcessShareInternal(worker, extraNonce2, nTimeInt, nonceInt, versionBitsInt);

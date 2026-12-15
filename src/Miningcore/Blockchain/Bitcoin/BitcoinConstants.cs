@@ -18,6 +18,7 @@ public class BitcoinConstants
     public const long SatoshisPerBitcoin = 100_000_000L;
     public static readonly double Pow2x32 = Math.Pow(2, 32);
     public static readonly BigInteger Diff1 = BigInteger.Parse("00ffff0000000000000000000000000000000000000000000000000000", NumberStyles.HexNumber);
+    public static readonly double Diff1Double = (double) Diff1;
     public const int CoinbaseMinConfimations = 102;
 
     /// <summary>

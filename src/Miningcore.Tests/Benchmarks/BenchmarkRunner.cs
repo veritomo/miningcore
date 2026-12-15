@@ -1,6 +1,7 @@
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Loggers;
 using BenchmarkDotNet.Running;
+using Miningcore.Tests.Benchmarks.Blockchain;
 using Miningcore.Tests.Benchmarks.Stratum;
 using Xunit;
 using Xunit.Abstractions;
@@ -26,6 +27,7 @@ public class Benchmarks
             .WithOptions(ConfigOptions.DisableOptimizationsValidator);
 
         BenchmarkRunner.Run<StratumConnectionBenchmarks>(config);
+        BenchmarkRunner.Run<BitcoinHotPathBenchmarks>(config);
 
         // write benchmark summary
         output.WriteLine(logger.GetLog());

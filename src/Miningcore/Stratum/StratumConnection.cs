@@ -1,4 +1,6 @@
 using System.Buffers;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Security;
@@ -18,15 +20,48 @@ using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Stratum;
 
+internal readonly struct OutboundFrame
+{
+    public ReadOnlyMemory<byte> SharedPayload { get; }
+    public byte[]? PooledBuffer { get; }
+    public int Length { get; }
+
+    private OutboundFrame(ReadOnlyMemory<byte> sharedPayload, byte[]? pooledBuffer, int length)
+    {
+        SharedPayload = sharedPayload;
+        PooledBuffer = pooledBuffer;
+        Length = length;
+    }
+
+    public static OutboundFrame FromShared(ReadOnlyMemory<byte> payload) =>
+        new(payload, null, payload.Length);
+
+    public static OutboundFrame FromPooled(byte[] buffer, int length) =>
+        new(default, buffer, length);
+
+    public ReadOnlyMemory<byte> Memory =>
+        PooledBuffer != null ? PooledBuffer.AsMemory(0, Length) : SharedPayload;
+
+    public void ReturnBuffer()
+    {
+        if(PooledBuffer != null)
+            ArrayPool<byte>.Shared.Return(PooledBuffer);
+    }
+}
+
 public sealed class StratumConnection : IDisposable
 {
-    public StratumConnection(ILogger logger, TimeProvider clock, string connectionId, bool gpdrCompliantLogging)
+    public StratumConnection(ILogger logger, TimeProvider clock, string connectionId, bool gpdrCompliantLogging, long numericId = 0)
     {
         this.logger = logger;
 
-        receivePipe = new Pipe(PipeOptions.Default);
+        receivePipe = new Pipe(new PipeOptions(
+            pauseWriterThreshold: MaxInboundRequestLength,
+            resumeWriterThreshold: MaxInboundRequestLength / 2,
+            minimumSegmentSize: ReceiveReadChunkSize,
+            useSynchronizationContext: false));
 
-        sendQueue = Channel.CreateBounded<object>(new BoundedChannelOptions(SendQueueCapacity)
+        sendQueue = Channel.CreateBounded<OutboundFrame>(new BoundedChannelOptions(SendQueueCapacity)
         {
             SingleReader = true,
             FullMode = BoundedChannelFullMode.Wait
@@ -34,32 +69,41 @@ public sealed class StratumConnection : IDisposable
 
         this.clock = clock;
         ConnectionId = connectionId;
+        NumericId = numericId;
         IsAlive = true;
         this.gpdrCompliantLogging = gpdrCompliantLogging;
     }
 
     private readonly ILogger logger;
     private readonly TimeProvider clock;
-    private readonly ArrayBufferWriter<byte> sendBuffer = new(512);
-    private Utf8JsonWriter? sendJsonWriter;
 
+    [ThreadStatic]
+    private static ArrayBufferWriter<byte>? tlsSendBuffer;
+
+    [ThreadStatic]
+    private static Utf8JsonWriter? tlsJsonWriter;
+
+    private const int ReceiveReadChunkSize = 1024;
     private const int MaxInboundRequestLength = 0x8000;
     public static readonly Encoding Encoding = new UTF8Encoding(false);
+    private static readonly IPAddress[] DefaultTrustedProxyAddresses =
+        [IPAddress.Loopback, IPUtils.IPv4LoopBackOnIPv6, IPAddress.IPv6Loopback];
 
-    private Stream networkStream = null!;
+    private volatile Stream? networkStream;
     private readonly Pipe receivePipe;
-    private readonly Channel<object> sendQueue;
+    private readonly Channel<OutboundFrame> sendQueue;
     private BitcoinWorkerContext context = null!;
     private readonly CancellationTokenSource terminatedCts = new();
     private bool expectingProxyHeader;
     private readonly bool gpdrCompliantLogging;
+    private long sendStartedTimestamp;
 
-    private const int SendQueueCapacity = 16;
-    private static readonly TimeSpan sendTimeout = TimeSpan.FromMilliseconds(5000);
+    private const int SendQueueCapacity = 32;
+    internal static readonly TimeSpan SendTimeout = TimeSpan.FromMilliseconds(5000);
 
     #region API-Surface
 
-    public async void DispatchAsync(Socket socket,
+    public async Task DispatchAsync(Socket socket,
         StratumEndpoint endpoint, IPEndPoint remoteEndpoint, X509Certificate2? cert,
         Func<StratumConnection, JsonRpcRequest, CancellationToken, Task> onRequestAsync,
         Action<StratumConnection> onCompleted,
@@ -93,7 +137,7 @@ public sealed class StratumConnection : IDisposable
 
                 if(tls)
                 {
-                    sslStream = new SslStream(networkStream, false);
+                    sslStream = new SslStream(baseStream, false);
 
                     await sslStream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
                     {
@@ -122,17 +166,22 @@ public sealed class StratumConnection : IDisposable
                 var tasks = new[]
                 {
                     FillReceivePipeAsync(cts.Token),
-                    ProcessReceivePipeAsync(endpoint.PoolEndpoint.TcpProxyProtocol, onRequestAsync, cts.Token),
+                    ProcessReceivePipeAsync(endpoint, onRequestAsync, cts.Token),
                     ProcessSendQueueAsync(cts.Token)
                 };
 
                 await Task.WhenAny(tasks);
 
+                cts.Cancel();
+                receivePipe.Reader.CancelPendingRead();
+                receivePipe.Writer.CancelPendingFlush();
+                sendQueue.Writer.TryComplete();
+                Disconnect();
+
+                await Task.WhenAll(tasks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
                 await receivePipe.Reader.CompleteAsync();
                 await receivePipe.Writer.CompleteAsync();
-                sendQueue.Writer.TryComplete();
-
-                cts.Cancel();
 
                 var error = tasks.FirstOrDefault(t => t.IsFaulted)?.Exception;
 
@@ -143,6 +192,8 @@ public sealed class StratumConnection : IDisposable
             }
             finally
             {
+                networkStream = null;
+
                 if(sslStream != null)
                     await sslStream.DisposeAsync();
             }
@@ -156,22 +207,31 @@ public sealed class StratumConnection : IDisposable
         finally
         {
             IsAlive = false;
+            sendQueue.Writer.TryComplete();
+            while(sendQueue.Reader.TryRead(out var remaining))
+                remaining.ReturnBuffer();
+
             terminatedCts.Cancel();
             terminatedCts.Dispose();
-            sendJsonWriter?.Dispose();
-            sendJsonWriter = null;
 
             PoolLog.ConnectionClosed(logger, ConnectionId);
         }
     }
 
     public string ConnectionId { get; }
+    internal long NumericId { get; }
     public IPEndPoint LocalEndpoint { get; private set; } = null!;
     public IPEndPoint RemoteEndpoint { get; private set; } = null!;
     public DateTime? LastReceive { get; set; }
     public bool IsAlive { get; set; }
     public CancellationToken ConnectionAborted => terminatedCts.Token;
     public BitcoinWorkerContext Context => context;
+
+    internal bool IsSendStalled(long nowTimestamp, long timeoutTicks)
+    {
+        var started = Volatile.Read(ref sendStartedTimestamp);
+        return started != 0 && (nowTimestamp - started) > timeoutTicks;
+    }
 
     public void SetContext(BitcoinWorkerContext value)
     {
@@ -181,6 +241,12 @@ public sealed class StratumConnection : IDisposable
     public Task RespondAsync<T>(T payload, object? id)
     {
         return RespondAsync(new JsonRpcResponse<T>(payload, id));
+    }
+
+    public Task RespondTrueAsync(object? id)
+    {
+        var frame = BuildRespondTrueFrame(id);
+        return SendFrame(frame);
     }
 
     public Task RespondErrorAsync(StratumError code, string message, object? id, object? result = null)
@@ -203,16 +269,45 @@ public sealed class StratumConnection : IDisposable
         return SendAsync(request);
     }
 
+    public bool TrySendPreEncoded(ReadOnlyMemory<byte> utf8JsonLine)
+    {
+        return sendQueue.Writer.TryWrite(OutboundFrame.FromShared(utf8JsonLine));
+    }
+
+    public bool TrySendSetDifficulty(double difficulty)
+    {
+        var frame = BuildSetDifficultyFrame(difficulty);
+        if(sendQueue.Writer.TryWrite(frame))
+            return true;
+
+        frame.ReturnBuffer();
+        return false;
+    }
+
+    public Task SendSetDifficultyAsync(double difficulty)
+    {
+        return SendFrame(BuildSetDifficultyFrame(difficulty));
+    }
+
     public void Disconnect()
     {
-        networkStream?.Close();
+        try
+        {
+            networkStream?.Close();
+        }
+        catch
+        {
+            // Ignore concurrent socket close races
+        }
     }
 
     public void Dispose()
     {
+        sendQueue.Writer.TryComplete();
+        while(sendQueue.Reader.TryRead(out var remaining))
+            remaining.ReturnBuffer();
+
         terminatedCts.Dispose();
-        sendJsonWriter?.Dispose();
-        sendJsonWriter = null;
     }
 
     #endregion // API-Surface
@@ -221,21 +316,130 @@ public sealed class StratumConnection : IDisposable
     {
         Contract.RequiresNonNull(payload);
 
-        if(!sendQueue.Writer.TryWrite(payload))
+        var frame = SerializeToPooledFrame(payload);
+        return SendFrame(frame);
+    }
+
+    private Task SendFrame(OutboundFrame frame)
+    {
+        if(!sendQueue.Writer.TryWrite(frame))
+        {
+            frame.ReturnBuffer();
             throw new IOException("Sendqueue stalled");
+        }
 
         return Task.CompletedTask;
+    }
+
+    private static (ArrayBufferWriter<byte> Buffer, Utf8JsonWriter Writer) GetThreadLocalWriter()
+    {
+        var buffer = tlsSendBuffer;
+        if(buffer == null)
+        {
+            buffer = new ArrayBufferWriter<byte>(512);
+            tlsSendBuffer = buffer;
+        }
+        else
+        {
+            buffer.ResetWrittenCount();
+        }
+
+        var writer = tlsJsonWriter;
+        if(writer == null)
+        {
+            writer = new Utf8JsonWriter(buffer);
+            tlsJsonWriter = writer;
+        }
+        else
+        {
+            writer.Reset(buffer);
+        }
+
+        return (buffer, writer);
+    }
+
+    private static OutboundFrame FinalizeThreadLocalFrame(ArrayBufferWriter<byte> buffer)
+    {
+        var newlineSpan = buffer.GetSpan(1);
+        newlineSpan[0] = (byte) '\n';
+        buffer.Advance(1);
+
+        var length = buffer.WrittenCount;
+        var rented = ArrayPool<byte>.Shared.Rent(length);
+        buffer.WrittenSpan.CopyTo(rented);
+        return OutboundFrame.FromPooled(rented, length);
+    }
+
+    private static OutboundFrame SerializeToPooledFrame<T>(T payload)
+    {
+        var (buffer, writer) = GetThreadLocalWriter();
+        JsonSerializer.Serialize(writer, payload!, MiningcoreJson.GetTypeInfo(payload!.GetType()));
+        writer.Flush();
+        return FinalizeThreadLocalFrame(buffer);
+    }
+
+    private static OutboundFrame BuildSetDifficultyFrame(double difficulty)
+    {
+        var (buffer, writer) = GetThreadLocalWriter();
+        writer.WriteStartObject();
+        writer.WriteString("jsonrpc", "2.0");
+        writer.WriteString("method", BitcoinStratumMethods.SetDifficulty);
+        writer.WriteStartArray("params");
+        writer.WriteNumberValue(difficulty);
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.Flush();
+        return FinalizeThreadLocalFrame(buffer);
+    }
+
+    private static OutboundFrame BuildRespondTrueFrame(object? id)
+    {
+        var (buffer, writer) = GetThreadLocalWriter();
+        writer.WriteStartObject();
+        writer.WriteBoolean("result", true);
+
+        if(id is JsonElement je)
+        {
+            writer.WritePropertyName("id");
+            je.WriteTo(writer);
+        }
+        else if(id is string s)
+        {
+            writer.WriteString("id", s);
+        }
+        else if(id is long l)
+        {
+            writer.WriteNumber("id", l);
+        }
+        else if(id is int i)
+        {
+            writer.WriteNumber("id", i);
+        }
+        else if(id != null)
+        {
+            writer.WritePropertyName("id");
+            JsonSerializer.Serialize(writer, id, MiningcoreJson.GetTypeInfo(id.GetType()));
+        }
+
+        writer.WriteEndObject();
+        writer.Flush();
+        return FinalizeThreadLocalFrame(buffer);
     }
 
     private async Task FillReceivePipeAsync(CancellationToken ct)
     {
         while(!ct.IsCancellationRequested)
         {
-            logger.LogDebug("[{ConnectionId}] [NET] Waiting for data ...", ConnectionId);
+            if(logger.IsEnabled(LogLevel.Debug))
+                logger.LogDebug("[{ConnectionId}] [NET] Waiting for data ...", ConnectionId);
 
-            var memory = receivePipe.Writer.GetMemory(MaxInboundRequestLength + 1);
+            var stream = networkStream;
+            if(stream == null)
+                break;
 
-            var cb = await networkStream.ReadAsync(memory, ct);
+            var memory = receivePipe.Writer.GetMemory(ReceiveReadChunkSize);
+
+            var cb = await stream.ReadAsync(memory, ct);
             if(cb == 0)
                 break;
 
@@ -253,13 +457,16 @@ public sealed class StratumConnection : IDisposable
     }
 
     private async Task ProcessReceivePipeAsync(
-        TcpProxyProtocolConfig? proxyProtocol,
+        StratumEndpoint endpoint,
         Func<StratumConnection, JsonRpcRequest, CancellationToken, Task> onRequestAsync,
         CancellationToken ct)
     {
+        var proxyProtocol = endpoint.PoolEndpoint.TcpProxyProtocol;
+
         while(!ct.IsCancellationRequested)
         {
-            logger.LogDebug("[{ConnectionId}] [PIPE] Waiting for data ...", ConnectionId);
+            if(logger.IsEnabled(LogLevel.Debug))
+                logger.LogDebug("[{ConnectionId}] [PIPE] Waiting for data ...", ConnectionId);
 
             var result = await receivePipe.Reader.ReadAsync(ct);
 
@@ -280,7 +487,7 @@ public sealed class StratumConnection : IDisposable
                 {
                     var slice = buffer.Slice(0, position.Value);
 
-                    if(!expectingProxyHeader || proxyProtocol == null || !ProcessProxyHeader(slice, proxyProtocol))
+                    if(!expectingProxyHeader || proxyProtocol == null || !ProcessProxyHeader(slice, endpoint, proxyProtocol))
                         await ProcessRequestAsync(onRequestAsync, slice, ct);
 
                     buffer = buffer.Slice(buffer.GetPosition(1, position.Value));
@@ -323,33 +530,37 @@ public sealed class StratumConnection : IDisposable
 
     private async Task ProcessSendQueueAsync(CancellationToken ct)
     {
-        await foreach(var msg in sendQueue.Reader.ReadAllAsync(ct))
+        await foreach(var frame in sendQueue.Reader.ReadAllAsync(ct))
         {
-            await SendMessage(msg, ct);
+            try
+            {
+                await SendFrameAsync(frame, ct);
+            }
+            finally
+            {
+                frame.ReturnBuffer();
+            }
         }
     }
 
-    private async Task SendMessage(object msg, CancellationToken ct)
+    private async Task SendFrameAsync(OutboundFrame frame, CancellationToken ct)
     {
-        sendBuffer.ResetWrittenCount();
-
-        sendJsonWriter ??= new Utf8JsonWriter(sendBuffer);
-        sendJsonWriter.Reset(sendBuffer);
-        JsonSerializer.Serialize(sendJsonWriter, msg, MiningcoreJson.GetTypeInfo(msg.GetType()));
-        sendJsonWriter.Flush();
+        var stream = networkStream ?? throw new IOException("Connection closed");
+        var memory = frame.Memory;
 
         if(logger.IsEnabled(LogLevel.Debug))
-            logger.LogDebug("[{ConnectionId}] Sending: {Data}", ConnectionId, Encoding.GetString(sendBuffer.WrittenSpan));
+            logger.LogDebug("[{ConnectionId}] Sending: {Data}", ConnectionId, Encoding.GetString(memory.Span));
 
-        var newlineSpan = sendBuffer.GetSpan(1);
-        newlineSpan[0] = (byte) '\n';
-        sendBuffer.Advance(1);
-
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(sendTimeout);
-
-        await networkStream.WriteAsync(sendBuffer.WrittenMemory, cts.Token);
-        await networkStream.FlushAsync(cts.Token);
+        Volatile.Write(ref sendStartedTimestamp, Stopwatch.GetTimestamp());
+        try
+        {
+            await stream.WriteAsync(memory, ct);
+            await stream.FlushAsync(ct);
+        }
+        finally
+        {
+            Volatile.Write(ref sendStartedTimestamp, 0);
+        }
     }
 
     internal async Task ProcessRequestAsync(
@@ -374,31 +585,36 @@ public sealed class StratumConnection : IDisposable
     /// <summary>
     /// Returns true if the line was consumed
     /// </summary>
-    private bool ProcessProxyHeader(ReadOnlySequence<byte> seq, TcpProxyProtocolConfig proxyProtocol)
+    internal bool ProcessProxyHeader(ReadOnlySequence<byte> seq, StratumEndpoint endpoint, TcpProxyProtocolConfig proxyProtocol)
     {
         expectingProxyHeader = false;
 
-        var line = seq.AsString(Encoding);
+        var line = seq.AsString(Encoding).TrimEnd('\r');
         var peerAddress = RemoteEndpoint.Address;
 
-        if(line.StartsWith("PROXY "))
+        if(line.StartsWith("PROXY ", StringComparison.Ordinal))
         {
-            var proxyAddresses = proxyProtocol.ProxyAddresses?.Select(IPAddress.Parse).ToArray();
-            if(proxyAddresses == null || proxyAddresses.Length == 0)
-                proxyAddresses = [IPAddress.Loopback, IPUtils.IPv4LoopBackOnIPv6, IPAddress.IPv6Loopback];
+            var proxyAddresses = endpoint.TrustedProxyAddresses is { Length: > 0 } configured
+                ? configured
+                : DefaultTrustedProxyAddresses;
 
-            if(proxyAddresses.Any(x => x.Equals(peerAddress)))
+            if(proxyAddresses.Any(x => x.IsEqual(peerAddress)))
             {
-                logger.LogDebug("[{ConnectionId}] Received Proxy-Protocol header: {Line}", ConnectionId, line);
+                if(logger.IsEnabled(LogLevel.Debug))
+                    logger.LogDebug("[{ConnectionId}] Received Proxy-Protocol header: {Line}", ConnectionId, line);
 
-                var parts = line.Split(" ");
-                var remoteAddress = parts[2];
-                var remotePort = parts[4];
+                var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if(parts.Length < 5 ||
+                   !IPAddress.TryParse(parts[2], out var remoteAddress) ||
+                   !int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out var remotePort) ||
+                   remotePort is < 0 or > 65535)
+                {
+                    throw new InvalidDataException($"Malformed Proxy-Protocol header from {peerAddress}");
+                }
 
-                RemoteEndpoint = new IPEndPoint(IPAddress.Parse(remoteAddress), int.Parse(remotePort));
+                RemoteEndpoint = new IPEndPoint(remoteAddress, remotePort);
                 logger.LogInformation("Real-IP via Proxy-Protocol: {RemoteAddress}", RemoteEndpoint.Address.CensorOrReturn(gpdrCompliantLogging));
             }
-
             else
             {
                 throw new InvalidDataException($"Received spoofed Proxy-Protocol header from {peerAddress}");

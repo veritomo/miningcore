@@ -20,6 +20,12 @@ internal static partial class PoolLog
     [LoggerMessage(Level = LogLevel.Information, Message = "Broadcasting job {JobId}")]
     public static partial void BroadcastingJob(ILogger logger, object? jobId);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Broadcasted job {JobId} to {ConnectionCount} connection(s) in {ElapsedMs:0.00}ms")]
+    public static partial void JobBroadcastCompleted(ILogger logger, string jobId, int connectionCount, double elapsedMs);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Submitted block {BlockHeight} [{BlockHash}] in {ElapsedMs:0.00}ms (accepted={Accepted})")]
+    public static partial void BlockSubmitted(ILogger logger, long blockHeight, string blockHash, double elapsedMs, bool accepted);
+
     [LoggerMessage(Level = LogLevel.Trace, Message = "Sending RPC request to {Url}: {Payload}")]
     public static partial void RpcRequest(ILogger logger, string url, string payload);
 

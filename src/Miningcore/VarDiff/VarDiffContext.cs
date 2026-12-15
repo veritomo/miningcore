@@ -4,6 +4,7 @@ namespace Miningcore.VarDiff;
 
 public class VarDiffContext
 {
+    internal Lock SyncRoot { get; } = new();
     public double? LastTs { get; set; }
     public double LastRetarget { get; set; }
     public DoubleRingBuffer? TimeBuffer { get; set; }

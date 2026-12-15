@@ -11,7 +11,7 @@ public class Block
     public double? Effort { get; set; }
     public string TransactionConfirmationData { get; set; } = string.Empty;
     public string? Miner { get; set; }
-    public decimal Reward { get; set; }
+    public long Reward { get; set; }
     public string? Source { get; set; }
     public string? Hash { get; set; }
     public DateTime Created { get; set; }

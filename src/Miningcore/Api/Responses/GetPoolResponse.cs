@@ -16,7 +16,7 @@ public class ApiCoinConfig
 public class ApiPoolPaymentProcessingConfig
 {
     public bool Enabled { get; set; }
-    public decimal MinimumPayment { get; set; } // in pool-base-currency (ie. Bitcoin, not Satoshis)
+    public long MinimumPayment { get; set; } // in satoshis
     public string? PayoutScheme { get; set; }
     public JsonElement? PayoutSchemeConfig { get; set; }
 }
@@ -40,7 +40,7 @@ public partial class PoolInfo
 
     public BlockchainStats? NetworkStats { get; set; }
     public MinerPerformanceStats[]? TopMiners { get; set; }
-    public decimal TotalPaid { get; set; }
+    public long TotalPaid { get; set; }
     public uint TotalBlocks { get; set; }
     public DateTime? LastPoolBlockTime { get; set; }
     public double PoolEffort { get; set; }

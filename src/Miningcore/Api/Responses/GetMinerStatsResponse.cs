@@ -22,9 +22,9 @@ public class WorkerPerformanceStatsContainer
 public class MinerStats
 {
     public double PendingShares { get; set; }
-    public decimal PendingBalance { get; set; }
-    public decimal TotalPaid { get; set; }
-    public decimal TodayPaid { get; set; }
+    public long PendingBalance { get; set; }
+    public long TotalPaid { get; set; }
+    public long TodayPaid { get; set; }
     public DateTime? LastPayment { get; set; }
     public string? LastPaymentLink { get; set; }
     public WorkerPerformanceStatsContainer? Performance { get; set; }

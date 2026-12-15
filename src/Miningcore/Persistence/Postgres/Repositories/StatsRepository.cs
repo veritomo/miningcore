@@ -85,14 +85,14 @@ public class StatsRepository
         };
     }
 
-    public async Task<decimal> GetTotalPoolPaymentsAsync(NpgsqlConnection con, CancellationToken ct)
+    public async Task<long> GetTotalPoolPaymentsAsync(NpgsqlConnection con, CancellationToken ct)
     {
         const string query = "SELECT sum(amount) FROM payments";
 
         await using var cmd = new NpgsqlCommand(query, con);
 
         var result = await cmd.ExecuteScalarAsync(ct);
-        return result is null or DBNull ? 0m : Convert.ToDecimal(result);
+        return result is null or DBNull ? 0L : Convert.ToInt64(result);
     }
 
     public async Task<PoolStats[]> GetPoolPerformanceBetweenAsync(NpgsqlConnection con,
@@ -172,9 +172,9 @@ public class StatsRepository
                 result = new MinerStats
                 {
                     PendingShares = reader.IsDBNull(0) ? 0d : reader.GetDouble(0),
-                    PendingBalance = reader.IsDBNull(1) ? 0m : reader.GetDecimal(1),
-                    TotalPaid = reader.IsDBNull(2) ? 0m : reader.GetDecimal(2),
-                    TodayPaid = reader.IsDBNull(3) ? 0m : reader.GetDecimal(3)
+                    PendingBalance = reader.IsDBNull(1) ? 0L : reader.GetInt64(1),
+                    TotalPaid = reader.IsDBNull(2) ? 0L : Convert.ToInt64(reader.GetDecimal(2)),
+                    TodayPaid = reader.IsDBNull(3) ? 0L : Convert.ToInt64(reader.GetDecimal(3))
                 };
             }
 

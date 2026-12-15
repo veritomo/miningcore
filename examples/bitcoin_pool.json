@@ -61,7 +61,7 @@
         ],
         "paymentProcessing": {
             "enabled": true,
-            "minimumPayment": 0.001,
+            "minimumPayment": 100000,
             "payoutScheme": "PPLNS",
             "payoutSchemeConfig": {
                 "factor": 2.0

@@ -17,7 +17,7 @@ public class PaymentRepository
     {
         Id = reader.GetInt64(0),
         Address = reader.GetString(1),
-        Amount = reader.GetDecimal(2),
+        Amount = reader.GetInt64(2),
         TransactionConfirmationData = reader.GetString(3),
         Created = reader.GetDateTime(4)
     };
@@ -29,7 +29,7 @@ public class PaymentRepository
 
         await using var cmd = new NpgsqlCommand(query, con, tx);
         cmd.Parameters.AddWithValue("address", payment.Address);
-        cmd.Parameters.Add(new NpgsqlParameter("amount", NpgsqlDbType.Numeric) { Value = payment.Amount });
+        cmd.Parameters.Add(new NpgsqlParameter("amount", NpgsqlDbType.Bigint) { Value = payment.Amount });
         cmd.Parameters.AddWithValue("transactionConfirmationData", (object?) payment.TransactionConfirmationData ?? DBNull.Value);
         cmd.Parameters.Add(new NpgsqlParameter("created", NpgsqlDbType.TimestampTz) { Value = AsUtc(payment.Created) });
 
@@ -46,7 +46,7 @@ public class PaymentRepository
             await writer.StartRowAsync();
 
             await writer.WriteAsync(payment.Address);
-            await writer.WriteAsync(payment.Amount, NpgsqlDbType.Numeric);
+            await writer.WriteAsync(payment.Amount, NpgsqlDbType.Bigint);
             await writer.WriteAsync(payment.TransactionConfirmationData);
             await writer.WriteAsync(AsUtc(payment.Created), NpgsqlDbType.TimestampTz);
         }
@@ -96,7 +96,7 @@ public class PaymentRepository
             {
                 Id = reader.GetInt64(0),
                 Address = reader.GetString(1),
-                Amount = reader.GetDecimal(2),
+                Amount = reader.GetInt64(2),
                 Usage = reader.IsDBNull(3) ? null : reader.GetString(3),
                 Created = reader.GetDateTime(4)
             });
@@ -123,7 +123,7 @@ public class PaymentRepository
         {
             list.Add(new AmountByDate
             {
-                Amount = reader.GetDecimal(0),
+                Amount = Convert.ToInt64(reader.GetDecimal(0)),
                 Date = reader.GetDateTime(1)
             });
         }

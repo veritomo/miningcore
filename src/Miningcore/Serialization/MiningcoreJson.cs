@@ -72,6 +72,7 @@ public static class MiningcoreJson
 [JsonSerializable(typeof(JsonElement[]), TypeInfoPropertyName = "JsonElementArray")]
 [JsonSerializable(typeof(Dictionary<string, object>))]
 [JsonSerializable(typeof(Dictionary<string, decimal>), TypeInfoPropertyName = "DictionaryStringDecimal")]
+[JsonSerializable(typeof(Dictionary<string, long>), TypeInfoPropertyName = "DictionaryStringInt64")]
 [JsonSerializable(typeof(Dictionary<string, JsonElement>), TypeInfoPropertyName = "DictionaryStringJsonElement")]
 [JsonSerializable(typeof(UpdateMinerSettingsRequest))]
 [JsonSerializable(typeof(AdminGcStats))]

@@ -28,7 +28,7 @@ CREATE TABLE blocks
 	effort FLOAT NULL,
 	transactionconfirmationdata TEXT NOT NULL,
 	miner TEXT NULL,
-	reward decimal(28,12) NULL,
+	reward BIGINT NULL,
 	source TEXT NULL,
 	hash TEXT NULL,
 	created TIMESTAMPTZ NOT NULL,
@@ -41,7 +41,7 @@ CREATE INDEX IDX_BLOCKS_BLOCK_STATUS on blocks(blockheight, status);
 CREATE TABLE balances
 (
 	address TEXT NOT NULL PRIMARY KEY,
-	amount decimal(28,12) NOT NULL DEFAULT 0,
+	amount BIGINT NOT NULL DEFAULT 0,
 	created TIMESTAMPTZ NOT NULL,
 	updated TIMESTAMPTZ NOT NULL
 );
@@ -50,7 +50,7 @@ CREATE TABLE balance_changes
 (
 	id BIGSERIAL NOT NULL PRIMARY KEY,
 	address TEXT NOT NULL,
-	amount decimal(28,12) NOT NULL DEFAULT 0,
+	amount BIGINT NOT NULL DEFAULT 0,
 	usage TEXT NULL,
 	tags text[] NULL,
 	created TIMESTAMPTZ NOT NULL
@@ -62,7 +62,7 @@ CREATE INDEX IDX_BALANCE_CHANGES_TAGS on balance_changes USING gin (tags);
 CREATE TABLE miner_settings
 (
 	address TEXT NOT NULL PRIMARY KEY,
-	paymentthreshold decimal(28,12) NOT NULL,
+	paymentthreshold BIGINT NOT NULL,
 	created TIMESTAMPTZ NOT NULL,
 	updated TIMESTAMPTZ NOT NULL
 );
@@ -71,7 +71,7 @@ CREATE TABLE payments
 (
 	id BIGSERIAL NOT NULL PRIMARY KEY,
 	address TEXT NOT NULL,
-	amount decimal(28,12) NOT NULL,
+	amount BIGINT NOT NULL,
 	transactionconfirmationdata TEXT NOT NULL,
 	created TIMESTAMPTZ NOT NULL
 );

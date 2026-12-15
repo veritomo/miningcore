@@ -15,9 +15,9 @@ public record WorkerPerformanceStatsContainer
 public class MinerStats
 {
     public double PendingShares { get; init; }
-    public decimal PendingBalance { get; init; }
-    public decimal TotalPaid { get; init; }
-    public decimal TodayPaid { get; init; }
+    public long PendingBalance { get; init; }
+    public long TotalPaid { get; init; }
+    public long TodayPaid { get; init; }
     public Payment? LastPayment { get; set; }
     public WorkerPerformanceStatsContainer? Performance { get; set; }
     public MinerWorkerPerformanceStats[]? PerformanceStats { get; init; }

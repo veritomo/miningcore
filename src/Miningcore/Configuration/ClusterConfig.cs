@@ -201,7 +201,7 @@ public partial class PoolShareBasedBanningConfig
 public partial class PoolPaymentProcessingConfig
 {
     public bool Enabled { get; set; }
-    public decimal MinimumPayment { get; set; } // in pool-base-currency (ie. Bitcoin, not Satoshis)
+    public long MinimumPayment { get; set; } // in satoshis
     public PayoutScheme PayoutScheme { get; set; }
     public JsonElement? PayoutSchemeConfig { get; set; }
 

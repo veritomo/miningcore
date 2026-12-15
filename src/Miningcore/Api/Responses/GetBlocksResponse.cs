@@ -9,7 +9,7 @@ public class Block
     public double ConfirmationProgress { get; set; }
     public double? Effort { get; set; }
     public string TransactionConfirmationData { get; set; } = string.Empty;
-    public decimal Reward { get; set; }
+    public long Reward { get; set; }
     public string? InfoLink { get; set; }
     public string? Hash { get; set; }
     public string? Miner { get; set; }

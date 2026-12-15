@@ -1,11 +1,8 @@
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0-noble AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute-aot AS build
 ARG TARGETARCH
 WORKDIR /src
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends clang zlib1g-dev && \
-    rm -rf /var/lib/apt/lists/*
-
+COPY .editorconfig ./
 COPY src/Directory.Build.props src/
 COPY src/Directory.Packages.props src/
 COPY src/Miningcore/Miningcore.csproj src/Miningcore/
@@ -24,7 +21,7 @@ RUN case "${TARGETARCH}" in \
     esac && \
     dotnet publish src/Miningcore/Miningcore.csproj -c Release -r "${RID}" --no-restore -p:StripSymbols=true -o /app/publish
 
-FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-noble-chiseled AS runtime
+FROM mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled AS runtime
 WORKDIR /app
 
 COPY --from=build /app/publish/Miningcore /app/Miningcore

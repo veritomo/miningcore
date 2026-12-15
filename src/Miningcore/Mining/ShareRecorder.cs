@@ -1,8 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using Miningcore.Configuration;
 using Miningcore.Contracts;
 using Miningcore.Extensions;

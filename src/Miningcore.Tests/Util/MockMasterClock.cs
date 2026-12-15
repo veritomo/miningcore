@@ -1,5 +1,3 @@
-using System;
-
 namespace Miningcore.Tests.Util;
 
 public class MockMasterClock : TimeProvider

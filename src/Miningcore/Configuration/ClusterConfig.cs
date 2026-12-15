@@ -1,7 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
-using System.Text.Json.Serialization;
-using Miningcore.Blockchain.Bitcoin;
 
 namespace Miningcore.Configuration;
 

@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
 using Miningcore.Banning;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;

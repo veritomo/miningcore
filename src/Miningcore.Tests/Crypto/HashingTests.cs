@@ -1,7 +1,5 @@
-using System.Linq;
 using Miningcore.Crypto.Hashing.Algorithms;
 using Miningcore.Extensions;
-using Miningcore.Tests.Util;
 using Xunit;
 
 namespace Miningcore.Tests.Crypto;

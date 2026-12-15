@@ -1,12 +1,8 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Threading.Channels;
-using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
-using Miningcore.Contracts;
 using Miningcore.Extensions;
-using Miningcore.JsonRpc;
 using Miningcore.Mining;
 using Miningcore.Notifications;
 using Miningcore.Rpc;

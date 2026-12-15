@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using Microsoft.Extensions.Logging;
 using Miningcore.Contracts;
 using Miningcore.Mining;
 

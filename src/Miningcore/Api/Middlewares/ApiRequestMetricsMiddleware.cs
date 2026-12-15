@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Microsoft.AspNetCore.Http;
 using Miningcore.Notifications;
 
 namespace Miningcore.Api.Middlewares;

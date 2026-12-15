@@ -1,7 +1,5 @@
 using Miningcore.Crypto;
 using Miningcore.Extensions;
-using System.Collections.Generic;
-using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Xunit;

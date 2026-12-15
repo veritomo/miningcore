@@ -1,6 +1,4 @@
 using System.Net;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Logging;
 using Miningcore.Extensions;
 
 namespace Miningcore.Api.Middlewares;

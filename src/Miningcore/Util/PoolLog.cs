@@ -1,5 +1,3 @@
-using Microsoft.Extensions.Logging;
-
 namespace Miningcore.Util;
 
 internal static partial class PoolLog

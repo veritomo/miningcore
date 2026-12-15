@@ -1,4 +1,3 @@
-using System;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Miningcore.Blockchain.Bitcoin;

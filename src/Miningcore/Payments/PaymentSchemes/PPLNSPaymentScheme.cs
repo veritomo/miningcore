@@ -1,7 +1,5 @@
 using System.Text.Json;
-using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin;
-using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Postgres.Repositories;

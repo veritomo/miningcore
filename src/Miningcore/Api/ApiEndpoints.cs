@@ -1,11 +1,6 @@
 using System.Data;
 using System.Net;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Miningcore.Api.Contracts;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;

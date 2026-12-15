@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Microsoft.Extensions.Logging.Abstractions;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Mining;

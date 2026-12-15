@@ -1,6 +1,5 @@
 using Miningcore.Blockchain;
 using Miningcore.Configuration;
-using Miningcore.Mining;
 
 namespace Miningcore.Api.Contracts;
 

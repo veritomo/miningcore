@@ -1,8 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
+using Miningcore.Api.Contracts;
 using Miningcore.Blockchain;
 using Miningcore.Configuration;
 using Miningcore.Persistence.Model;
-using ApiResponses = Miningcore.Api.Responses;
 using Projections = Miningcore.Persistence.Model.Projections;
 
 namespace Miningcore.Mapping;
@@ -68,116 +68,77 @@ public static class ModelMapper
             ConnectedPeers = src.ConnectedPeers
         };
 
-    // Persistence Model / Config -> API Responses
+    public static StratumPortInfo ToStratumPortInfo(PoolEndpoint src) => new(
+        src.ListenAddress,
+        src.Name,
+        src.Difficulty,
+        src.Tls,
+        src.VarDiff);
 
-    public static ApiResponses.ApiCoinConfig ToApiCoinConfig() => new()
-    {
-        Type = Miningcore.Blockchain.Bitcoin.BitcoinConstants.CoinSymbol,
-        Name = Miningcore.Blockchain.Bitcoin.BitcoinConstants.CoinName,
-        Symbol = Miningcore.Blockchain.Bitcoin.BitcoinConstants.CoinSymbol,
-        Algorithm = Miningcore.Blockchain.Bitcoin.BitcoinConstants.CoinAlgorithm
-    };
+    public static PoolHashratePoint ToPoolHashratePoint(PoolStats src) => new(
+        src.Created,
+        src.PoolHashrate,
+        src.NetworkHashrate,
+        src.NetworkDifficulty,
+        src.ConnectedMiners);
 
-    public static ApiResponses.ApiPoolPaymentProcessingConfig? ToApiPaymentProcessingConfig(PoolPaymentProcessingConfig? src) => src == null
-        ? null
-        : new ApiResponses.ApiPoolPaymentProcessingConfig
-        {
-            Enabled = src.Enabled,
-            MinimumPayment = src.MinimumPayment,
-            PayoutScheme = src.PayoutScheme.ToString(),
-            PayoutSchemeConfig = src.PayoutSchemeConfig
-        };
+    public static BlockSummary ToBlockSummary(Block src) => new(
+        src.BlockHeight,
+        src.Hash,
+        src.Status.ToString().ToLowerInvariant(),
+        src.Type,
+        src.NetworkDifficulty,
+        src.ConfirmationProgress,
+        src.Effort,
+        src.Reward,
+        src.TransactionConfirmationData,
+        src.Miner,
+        src.Source,
+        src.Created);
 
-    public static ApiResponses.PoolInfo ToApiPoolInfo(PoolConfig src) => new()
-    {
-        Coin = ToApiCoinConfig(),
-        Ports = src.Ports,
-        PaymentProcessing = ToApiPaymentProcessingConfig(src.PaymentProcessing),
-        ClientConnectionTimeout = src.ClientConnectionTimeout,
-        JobRebroadcastTimeout = src.JobRebroadcastTimeout,
-        BlockRefreshInterval = src.BlockRefreshInterval,
-        Address = src.Address
-    };
+    public static PayoutSummary ToPayoutSummary(Payment src) => new(
+        src.Address,
+        src.Amount,
+        src.TransactionConfirmationData,
+        src.Created);
 
-    public static ApiResponses.AggregatedPoolStats ToApiAggregatedPoolStats(PoolStats src) => new()
-    {
-        PoolHashrate = src.PoolHashrate,
-        ConnectedMiners = src.ConnectedMiners,
-        NetworkHashrate = src.NetworkHashrate,
-        NetworkDifficulty = src.NetworkDifficulty,
-        Created = src.Created
-    };
-
-    public static ApiResponses.Block ToApiBlock(Block src) => new()
-    {
-        BlockHeight = src.BlockHeight,
-        NetworkDifficulty = src.NetworkDifficulty,
-        Status = src.Status.ToString().ToLowerInvariant(),
-        Type = src.Type,
-        ConfirmationProgress = src.ConfirmationProgress,
-        Effort = src.Effort,
-        TransactionConfirmationData = src.TransactionConfirmationData,
-        Reward = src.Reward,
-        Hash = src.Hash,
-        Miner = src.Miner,
-        Source = src.Source,
-        Created = src.Created
-    };
-
-    public static ApiResponses.MinerSettings ToApiMinerSettings(MinerSettings src) => new()
-    {
-        PaymentThreshold = src.PaymentThreshold
-    };
-
-    public static MinerSettings ToModel(ApiResponses.MinerSettings src) => new()
-    {
-        PaymentThreshold = src.PaymentThreshold
-    };
-
-    public static ApiResponses.Payment ToApiPayment(Payment src) => new()
-    {
-        Address = src.Address,
-        Amount = src.Amount,
-        TransactionConfirmationData = src.TransactionConfirmationData,
-        Created = src.Created
-    };
-
-    public static ApiResponses.BalanceChange ToApiBalanceChange(BalanceChange src) => new()
-    {
-        Address = src.Address,
-        Amount = src.Amount,
-        Usage = src.Usage,
-        Created = src.Created
-    };
-
-    public static ApiResponses.WorkerPerformanceStats ToApiWorkerPerformanceStats(Projections.WorkerPerformanceStats src) => new()
-    {
-        Hashrate = src.Hashrate,
-        SharesPerSecond = src.SharesPerSecond
-    };
+    public static AddressHashrateSummary ToAddressHashrateSummary(MinerWorkerPerformanceStats src) => new(
+        src.Miner,
+        src.Hashrate,
+        src.SharesPerSecond);
 
     [return: NotNullIfNotNull(nameof(src))]
-    public static ApiResponses.WorkerPerformanceStatsContainer? ToApiWorkerPerformanceStatsContainer(Projections.WorkerPerformanceStatsContainer? src) => src == null
+    public static WorkerSnapshot? ToWorkerSnapshot(Projections.WorkerPerformanceStatsContainer? src) => src == null
         ? null
-        : new ApiResponses.WorkerPerformanceStatsContainer
-        {
-            Created = src.Created,
-            Workers = src.Workers.ToDictionary(kvp => kvp.Key, kvp => ToApiWorkerPerformanceStats(kvp.Value))
-        };
+        : new WorkerSnapshot(
+            src.Created,
+            src.Workers.ToDictionary(
+                static kvp => kvp.Key,
+                static kvp => new WorkerStats(kvp.Value.Hashrate, kvp.Value.SharesPerSecond)));
 
-    public static ApiResponses.MinerPerformanceStats ToApiMinerPerformanceStats(MinerWorkerPerformanceStats src) => new()
-    {
-        Miner = src.Miner,
-        Hashrate = src.Hashrate,
-        SharesPerSecond = src.SharesPerSecond
-    };
+    public static AddressOverviewResponse ToAddressOverviewResponse(
+        string address,
+        Projections.MinerStats src,
+        WorkerSnapshot[] hashrateSamples) => new(
+            address,
+            src.PendingShares,
+            src.PendingBalance,
+            src.TotalPaid,
+            src.TodayPaid,
+            src.LastPayment != null ? ToPayoutSummary(src.LastPayment) : null,
+            ToWorkerSnapshot(src.Performance),
+            hashrateSamples);
 
-    public static ApiResponses.MinerStats ToApiMinerStats(Projections.MinerStats src) => new()
-    {
-        PendingShares = src.PendingShares,
-        PendingBalance = src.PendingBalance,
-        TotalPaid = src.TotalPaid,
-        TodayPaid = src.TodayPaid,
-        Performance = ToApiWorkerPerformanceStatsContainer(src.Performance)
-    };
+    public static DailyEarningsEntry ToDailyEarningsEntry(Projections.AmountByDate src) => new(
+        src.Date,
+        src.Amount);
+
+    public static LedgerEntry ToLedgerEntry(BalanceChange src) => new(
+        src.Address,
+        src.Amount,
+        src.Usage,
+        src.Created);
+
+    public static AddressSettingsResponse ToAddressSettingsResponse(MinerSettings src) => new(
+        src.PaymentThreshold);
 }

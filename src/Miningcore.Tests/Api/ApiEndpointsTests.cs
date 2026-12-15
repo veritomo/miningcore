@@ -49,7 +49,7 @@ public class ApiEndpointsTests : TestBase
     }
 
     [Fact]
-    public async Task MinimalApi_Endpoints_And_Json_Serialization_Work_EndToEnd()
+    public async Task MinimalApi_OpenApi_HealthProbes_And_ProblemDetails_Work_EndToEnd()
     {
         var config = CreateTestConfig();
         await using var app = await StartTestServerAsync(config);
@@ -61,17 +61,24 @@ public class ApiEndpointsTests : TestBase
 
             using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
 
-            // Health check
-            var healthResp = await client.GetAsync("/api/health-check");
-            Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
-            Assert.Equal("👍", await healthResp.Content.ReadAsStringAsync());
+            // Container liveness probe
+            var liveResp = await client.GetAsync("/health/live");
+            Assert.Equal(HttpStatusCode.OK, liveResp.StatusCode);
+            Assert.Equal("Healthy", await liveResp.Content.ReadAsStringAsync());
 
-            // Help route introspection via EndpointDataSource
-            var helpResp = await client.GetAsync("/api/help");
-            Assert.Equal(HttpStatusCode.OK, helpResp.StatusCode);
-            var helpText = await helpResp.Content.ReadAsStringAsync();
-            Assert.Contains("GET   -> api/pool\n", helpText);
-            Assert.Contains("POST  -> api/admin/forcegc", helpText);
+            // Container readiness probe (Unhealthy -> 503 when pool/DB is not ready)
+            var readyResp = await client.GetAsync("/health/ready");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, readyResp.StatusCode);
+
+            // Native ASP.NET Core OpenAPI document
+            var openApiResp = await client.GetAsync("/openapi/v1.json");
+            Assert.Equal(HttpStatusCode.OK, openApiResp.StatusCode);
+            using var openApiDoc = JsonDocument.Parse(await openApiResp.Content.ReadAsStringAsync());
+            Assert.True(openApiDoc.RootElement.TryGetProperty("paths", out var paths));
+            Assert.True(paths.TryGetProperty("/api/v1/pool", out _));
+            Assert.True(paths.TryGetProperty("/api/v1/blocks", out _));
+            Assert.True(paths.TryGetProperty("/api/v1/payouts", out _));
+            Assert.True(paths.TryGetProperty("/api/v1/addresses/{address}", out _));
 
             // Prometheus metrics endpoint
             var metricsResp = await client.GetAsync("/metrics");
@@ -80,23 +87,14 @@ public class ApiEndpointsTests : TestBase
             var metricsText = await metricsResp.Content.ReadAsStringAsync();
             Assert.Contains("miningcore_pool_connections 7\n", metricsText);
 
-            // Admin GC stats (source-generated JSON via MiningcoreJsonContext)
-            var gcResp = await client.GetAsync("/api/admin/stats/gc");
-            Assert.Equal(HttpStatusCode.OK, gcResp.StatusCode);
-            using var gcDoc = JsonDocument.Parse(await gcResp.Content.ReadAsStringAsync());
-            Assert.True(gcDoc.RootElement.TryGetProperty("gcGen0", out _));
-            Assert.True(gcDoc.RootElement.TryGetProperty("memAllocated", out _));
-
-            // Admin force GC
-            var forceGcResp = await client.PostAsync("/api/admin/forcegc", content: null);
-            Assert.Equal(HttpStatusCode.OK, forceGcResp.StatusCode);
-            Assert.Equal("Ok", await forceGcResp.Content.ReadAsStringAsync());
-
-            // Exception handling middleware on invalid miner settings request
-            using var content = new StringContent("{}", Encoding.UTF8, "application/json");
-            var invalidSettingsResp = await client.PostAsync("/api/miners/bc1qexample/settings", content);
+            // RFC 9457 ProblemDetails validation error on invalid IP address
+            using var content = new StringContent("""{"ipAddress":"not-an-ip","paymentThresholdSats":100000}""", Encoding.UTF8, "application/json");
+            var invalidSettingsResp = await client.PutAsync("/api/v1/addresses/bc1qexample/settings", content);
             Assert.Equal(HttpStatusCode.BadRequest, invalidSettingsResp.StatusCode);
-            Assert.Equal("Invalid or missing settings", await invalidSettingsResp.Content.ReadAsStringAsync());
+            Assert.Equal("application/problem+json", invalidSettingsResp.Content.Headers.ContentType?.MediaType);
+            using var problemDoc = JsonDocument.Parse(await invalidSettingsResp.Content.ReadAsStringAsync());
+            Assert.Equal(400, problemDoc.RootElement.GetProperty("status").GetInt32());
+            Assert.Equal("Invalid IP address.", problemDoc.RootElement.GetProperty("detail").GetString());
         }
         finally
         {
@@ -105,7 +103,7 @@ public class ApiEndpointsTests : TestBase
     }
 
     [Fact]
-    public async Task MinimalApi_Enforces_FixedWindow_RateLimiting()
+    public async Task MinimalApi_Enforces_FixedWindow_RateLimiting_While_Exempting_Probes_And_Metrics()
     {
         var config = CreateTestConfig(new ApiRateLimitingConfig
         {
@@ -120,9 +118,13 @@ public class ApiEndpointsTests : TestBase
         {
             using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
 
-            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/health-check")).StatusCode);
-            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/health-check")).StatusCode);
-            Assert.Equal(HttpStatusCode.TooManyRequests, (await client.GetAsync("/api/health-check")).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/blocks?state=bogus")).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/v1/blocks?state=bogus")).StatusCode);
+            Assert.Equal(HttpStatusCode.TooManyRequests, (await client.GetAsync("/api/v1/blocks?state=bogus")).StatusCode);
+
+            // Container health probes and /metrics remain exempt from API rate limiting
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/metrics")).StatusCode);
         }
         finally
         {

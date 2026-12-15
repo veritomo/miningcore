@@ -133,14 +133,28 @@ public class BlockRepository
         return await reader.ReadAsync() ? ReadBlock(reader) : null;
     }
 
-    public async Task<uint> GetPoolBlockCountAsync(NpgsqlConnection con, CancellationToken ct)
+    public async Task<long> GetPoolBlockCountAsync(NpgsqlConnection con, BlockStatus[]? status, CancellationToken ct)
     {
+        if(status is { Length: > 0 })
+        {
+            const string filteredQuery = @"SELECT COUNT(*) FROM blocks WHERE status = ANY(@status)";
+
+            await using var filteredCmd = new NpgsqlCommand(filteredQuery, con);
+            filteredCmd.Parameters.Add(new NpgsqlParameter("status", NpgsqlDbType.Array | NpgsqlDbType.Text)
+            {
+                Value = status.Select(x => x.ToString().ToLowerInvariant()).ToArray()
+            });
+
+            var filteredResult = await filteredCmd.ExecuteScalarAsync(ct);
+            return Convert.ToInt64(filteredResult);
+        }
+
         const string query = @"SELECT COUNT(*) FROM blocks";
 
         await using var cmd = new NpgsqlCommand(query, con);
 
         var result = await cmd.ExecuteScalarAsync(ct);
-        return Convert.ToUInt32(result);
+        return Convert.ToInt64(result);
     }
 
     public async Task<DateTime?> GetLastPoolBlockTimeAsync(NpgsqlConnection con)

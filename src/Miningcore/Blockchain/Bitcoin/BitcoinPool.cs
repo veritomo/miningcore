@@ -694,6 +694,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
     public PoolStats PoolStats => poolStats;
     public BlockchainStats NetworkStats => blockchainStats;
     public double ShareMultiplier => BitcoinConstants.ShareMultiplier;
+    public bool IsReady => Volatile.Read(ref currentJobParams) != null;
 
     public double HashrateFromShares(double shares, double interval)
     {

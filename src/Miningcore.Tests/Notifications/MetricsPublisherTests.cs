@@ -37,7 +37,7 @@ public class MetricsPublisherTests : TestBase
         publisher.RecordShare(valid: false);
         publisher.RecordRpcRequest("getblocktemplate", TimeSpan.FromMilliseconds(12.5));
         publisher.RecordStratumRequest("mining.submit", TimeSpan.FromMilliseconds(2.25));
-        publisher.RecordApiRequest("/api/pool", TimeSpan.FromMilliseconds(5.5));
+        publisher.RecordApiRequest("/api/v1/pool", TimeSpan.FromMilliseconds(5.5));
         publisher.RecordConnections(42);
         publisher.RecordPoolHashrate(123456.5);
 
@@ -62,7 +62,7 @@ public class MetricsPublisherTests : TestBase
         Assert.Contains("miningcore_rpcrequest_execution_time_sum{method=\"getblocktemplate\"} 12.5\n", prometheusText);
         Assert.Contains("miningcore_rpcrequest_execution_time_count{method=\"getblocktemplate\"} 1\n", prometheusText);
         Assert.Contains("miningcore_stratum_request_execution_time_sum{method=\"mining.submit\"} 2.25\n", prometheusText);
-        Assert.Contains("miningcore_api_request_execution_time_sum{request=\"/api/pool\"} 5.5\n", prometheusText);
+        Assert.Contains("miningcore_api_request_execution_time_sum{request=\"/api/v1/pool\"} 5.5\n", prometheusText);
     }
 
     private static Dictionary<string, object?> ToDict(ReadOnlySpan<KeyValuePair<string, object?>> tags)

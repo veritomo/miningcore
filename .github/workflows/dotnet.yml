@@ -17,6 +17,21 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: miningcore
+          POSTGRES_PASSWORD: miningcore_ci_password
+          POSTGRES_DB: miningcore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U miningcore -d miningcore"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,6 +48,8 @@ jobs:
       - name: Build
         run: dotnet build --no-restore src
       - name: Test
+        env:
+          MININGCORE_TEST_POSTGRES_CS: Host=127.0.0.1;Port=5432;Database=miningcore;Username=miningcore;Password=miningcore_ci_password
         run: dotnet test --logger:"console;verbosity=detailed" --no-build --verbosity normal src
       - name: Publish Native AOT
         run: dotnet publish src/Miningcore/Miningcore.csproj -c Release -r linux-x64 -p:StripSymbols=true -o /tmp/aot-publish

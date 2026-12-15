@@ -531,6 +531,20 @@ public static class BitcoinUtils
         return true;
     }
 
+    public const long InitialBlockSubsidySats = 50L * BitcoinConstants.SatoshisPerBitcoin;
+    public const ulong DefaultHalvingInterval = 210_000UL;
+
+    public static long GetBlockSubsidySats(ulong blockHeight, ulong halvingInterval = DefaultHalvingInterval)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(halvingInterval);
+
+        var halvings = blockHeight / halvingInterval;
+        if(halvings >= 64)
+            return 0L;
+
+        return InitialBlockSubsidySats >> (int) halvings;
+    }
+
     public static long BtcToSatoshis(decimal btc) =>
         decimal.ToInt64(decimal.Round(btc * BitcoinConstants.SatoshisPerBitcoin, 0, MidpointRounding.ToEven));
 

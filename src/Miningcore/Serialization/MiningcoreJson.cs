@@ -58,6 +58,7 @@ public static class MiningcoreJson
 [JsonSerializable(typeof(Miningcore.Blockchain.Bitcoin.DaemonResponses.Block), TypeInfoPropertyName = "DaemonBlock")]
 [JsonSerializable(typeof(Transaction))]
 [JsonSerializable(typeof(PPLNSPaymentScheme.Config), TypeInfoPropertyName = "PplnsConfig")]
+[JsonSerializable(typeof(PPSPlusPaymentScheme.Config), TypeInfoPropertyName = "PpsPlusConfig")]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(string[]), TypeInfoPropertyName = "StringArray")]
 [JsonSerializable(typeof(int))]

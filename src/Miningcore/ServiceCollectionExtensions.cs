@@ -34,6 +34,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<BitcoinPool>();
         services.AddTransient<BitcoinPayoutHandler>();
         services.AddKeyedSingleton<IPayoutScheme, PPLNSPaymentScheme>(PayoutScheme.PPLNS);
+        services.AddKeyedSingleton<IPayoutScheme, PPSPlusPaymentScheme>(PayoutScheme.PPSPlus);
 
         // Background services (resolved directly in share recovery mode or hosted)
         services.AddSingleton<ShareRecorder>();
@@ -59,6 +60,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<PaymentRepository>();
         services.AddSingleton<MinerRepository>();
         services.AddSingleton<StatsRepository>();
+        services.AddSingleton<PpsRepository>();
 
         return services;
     }

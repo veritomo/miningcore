@@ -72,6 +72,7 @@ public class PayoutManager : BackgroundService
 
             var scheme = serviceProvider.GetRequiredKeyedService<IPayoutScheme>(poolConfig.PaymentProcessing.PayoutScheme);
 
+            await scheme.SettleSharesAsync(pool, handler, ct);
             await UpdatePoolBalancesAsync(handler, scheme, ct);
             await PayoutPoolBalancesAsync(poolConfig, handler, ct);
         }

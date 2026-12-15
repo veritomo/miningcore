@@ -18,7 +18,7 @@ using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Stratum;
 
-public class StratumConnection
+public sealed class StratumConnection : IDisposable
 {
     public StratumConnection(ILogger logger, TimeProvider clock, string connectionId, bool gpdrCompliantLogging)
     {
@@ -58,11 +58,12 @@ public class StratumConnection
 
     #region API-Surface
 
-    public async void DispatchAsync(Socket socket, CancellationToken ct,
+    public async void DispatchAsync(Socket socket,
         StratumEndpoint endpoint, IPEndPoint remoteEndpoint, X509Certificate2? cert,
         Func<StratumConnection, JsonRpcRequest, CancellationToken, Task> onRequestAsync,
         Action<StratumConnection> onCompleted,
-        Action<StratumConnection, Exception> onError)
+        Action<StratumConnection, Exception> onError,
+        CancellationToken ct)
     {
         LocalEndpoint = endpoint.IPEndPoint;
         RemoteEndpoint = remoteEndpoint;
@@ -120,7 +121,7 @@ public class StratumConnection
                 var tasks = new[]
                 {
                     FillReceivePipeAsync(cts.Token),
-                    ProcessReceivePipeAsync(cts.Token, endpoint.PoolEndpoint.TcpProxyProtocol, onRequestAsync),
+                    ProcessReceivePipeAsync(endpoint.PoolEndpoint.TcpProxyProtocol, onRequestAsync, cts.Token),
                     ProcessSendQueueAsync(cts.Token)
                 };
 
@@ -204,6 +205,11 @@ public class StratumConnection
         networkStream?.Close();
     }
 
+    public void Dispose()
+    {
+        terminatedCts.Dispose();
+    }
+
     #endregion // API-Surface
 
     private Task SendAsync<T>(T payload)
@@ -241,9 +247,10 @@ public class StratumConnection
         }
     }
 
-    private async Task ProcessReceivePipeAsync(CancellationToken ct,
+    private async Task ProcessReceivePipeAsync(
         TcpProxyProtocolConfig? proxyProtocol,
-        Func<StratumConnection, JsonRpcRequest, CancellationToken, Task> onRequestAsync)
+        Func<StratumConnection, JsonRpcRequest, CancellationToken, Task> onRequestAsync,
+        CancellationToken ct)
     {
         while(!ct.IsCancellationRequested)
         {
@@ -269,7 +276,7 @@ public class StratumConnection
                     var slice = buffer.Slice(0, position.Value);
 
                     if(!expectingProxyHeader || proxyProtocol == null || !ProcessProxyHeader(slice, proxyProtocol))
-                        await ProcessRequestAsync(ct, onRequestAsync, slice);
+                        await ProcessRequestAsync(onRequestAsync, slice, ct);
 
                     buffer = buffer.Slice(buffer.GetPosition(1, position.Value));
                 }
@@ -282,7 +289,7 @@ public class StratumConnection
         }
     }
 
-    private async Task<bool> DetectSslHandshake(Socket socket, CancellationToken ct)
+    private static async Task<bool> DetectSslHandshake(Socket socket, CancellationToken ct)
     {
         const int BufSize = 1;
         var buf = ArrayPool<byte>.Shared.Rent(BufSize);
@@ -295,7 +302,7 @@ public class StratumConnection
                 return false;
 
             if(cb < BufSize)
-                throw new Exception($"Failed to peek at connection's first {BufSize} byte(s)");
+                throw new IOException($"Failed to peek at connection's first {BufSize} byte(s)");
 
             if(buf[0] == 0x16) // TLS 1.0 - 1.3
                 return true;
@@ -341,9 +348,9 @@ public class StratumConnection
     }
 
     internal async Task ProcessRequestAsync(
-        CancellationToken ct,
         Func<StratumConnection, JsonRpcRequest, CancellationToken, Task> onRequestAsync,
-        ReadOnlySequence<byte> lineBuffer)
+        ReadOnlySequence<byte> lineBuffer,
+        CancellationToken ct)
     {
         var request = DeserializeRequest(lineBuffer);
 
@@ -372,8 +379,8 @@ public class StratumConnection
         if(line.StartsWith("PROXY "))
         {
             var proxyAddresses = proxyProtocol.ProxyAddresses?.Select(IPAddress.Parse).ToArray();
-            if(proxyAddresses == null || !proxyAddresses.Any())
-                proxyAddresses = new[] { IPAddress.Loopback, IPUtils.IPv4LoopBackOnIPv6, IPAddress.IPv6Loopback };
+            if(proxyAddresses == null || proxyAddresses.Length == 0)
+                proxyAddresses = [IPAddress.Loopback, IPUtils.IPv4LoopBackOnIPv6, IPAddress.IPv6Loopback];
 
             if(proxyAddresses.Any(x => x.Equals(peerAddress)))
             {

@@ -6,7 +6,7 @@ namespace Miningcore.Tests.Crypto;
 
 public class HashingTests : TestBase
 {
-    private static readonly byte[] testValue = Enumerable.Repeat((byte) 0x80, 32).ToArray();
+    private static readonly byte[] testValue = [.. Enumerable.Repeat((byte) 0x80, 32)];
 
     [Fact]
     public void Sha256D_Hash()

@@ -9,7 +9,7 @@ public record WorkerPerformanceStats
 public record WorkerPerformanceStatsContainer
 {
     public DateTime Created { get; init; }
-    public Dictionary<string, WorkerPerformanceStats> Workers { get; init; } = new();
+    public Dictionary<string, WorkerPerformanceStats> Workers { get; init; } = [];
 }
 
 public class MinerStats

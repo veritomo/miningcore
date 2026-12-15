@@ -99,7 +99,7 @@ public class BlockRepository
         while(await reader.ReadAsync(ct))
             list.Add(ReadBlock(reader));
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<Block[]> GetPendingBlocksForPoolAsync(NpgsqlConnection con)
@@ -114,7 +114,7 @@ public class BlockRepository
         while(await reader.ReadAsync())
             list.Add(ReadBlock(reader));
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<Block?> GetBlockBeforeAsync(NpgsqlConnection con, BlockStatus[] status, DateTime before)

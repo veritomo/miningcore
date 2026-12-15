@@ -10,7 +10,7 @@ using Miningcore.Stratum;
 namespace Miningcore.Tests.Benchmarks.Stratum;
 
 [MemoryDiagnoser]
-public class StratumConnectionBenchmarks : TestBase
+public sealed class StratumConnectionBenchmarks : TestBase, IDisposable
 {
     private const string ConnectionId = "foo";
     private const string requestString = "{\"params\": [\"slush.miner1\", \"password\"], \"id\": 42, \"method\": \"mining.authorize\"}\n";
@@ -35,12 +35,18 @@ public class StratumConnectionBenchmarks : TestBase
         return Task.CompletedTask;
     }
 
+    [GlobalCleanup]
+    public void Dispose()
+    {
+        connection?.Dispose();
+    }
+
     [Benchmark]
     public async Task ProcessRequest_Handle_Valid_Request()
     {
         await connection.ProcessRequestAsync(
-            CancellationToken.None,
             OnPlaceholderRequestAsync,
-            new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(requestString)));
+            new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(requestString)),
+            CancellationToken.None);
     }
 }

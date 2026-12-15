@@ -17,30 +17,21 @@ namespace Miningcore.Blockchain.Bitcoin;
 public class BitcoinPayoutHandler
 {
     public BitcoinPayoutHandler(
-        JsonSerializerOptions jsonSerializerOptions,
         NpgsqlDataSource cf,
-        ShareRepository shareRepo,
-        BlockRepository blockRepo,
         BalanceRepository balanceRepo,
         PaymentRepository paymentRepo,
         TimeProvider clock,
         MetricsPublisher metrics,
         ILoggerFactory loggerFactory)
     {
-        Contract.RequiresNonNull(jsonSerializerOptions);
         Contract.RequiresNonNull(cf);
-        Contract.RequiresNonNull(shareRepo);
-        Contract.RequiresNonNull(blockRepo);
         Contract.RequiresNonNull(balanceRepo);
         Contract.RequiresNonNull(paymentRepo);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(metrics);
         Contract.RequiresNonNull(loggerFactory);
 
-        this.jsonSerializerOptions = jsonSerializerOptions;
         this.cf = cf;
-        this.shareRepo = shareRepo;
-        this.blockRepo = blockRepo;
         this.balanceRepo = balanceRepo;
         this.paymentRepo = paymentRepo;
         this.clock = clock;
@@ -48,12 +39,9 @@ public class BitcoinPayoutHandler
         this.loggerFactory = loggerFactory;
     }
 
-    private readonly JsonSerializerOptions jsonSerializerOptions;
     private readonly BalanceRepository balanceRepo;
-    private readonly BlockRepository blockRepo;
     private readonly NpgsqlDataSource cf;
     private readonly PaymentRepository paymentRepo;
-    private readonly ShareRepository shareRepo;
     private readonly TimeProvider clock;
     private readonly MetricsPublisher metrics;
     private readonly ILoggerFactory loggerFactory;
@@ -123,7 +111,7 @@ public class BitcoinPayoutHandler
 
         logger = loggerFactory.CreateLogger<BitcoinPayoutHandler>();
 
-        rpcClient = new RpcClient(pc.Daemons.First(), jsonSerializerOptions, metrics);
+        rpcClient = new RpcClient(pc.Daemons.First(), metrics);
 
         return Task.CompletedTask;
     }
@@ -217,7 +205,7 @@ public class BitcoinPayoutHandler
             }
         }
 
-        return result.ToArray();
+        return [.. result];
     }
 
     public async Task<long> UpdateBlockRewardBalancesAsync(NpgsqlConnection con, NpgsqlTransaction tx, BitcoinPool pool, Block block, CancellationToken ct)
@@ -266,27 +254,27 @@ public class BitcoinPayoutHandler
         {
             var subtractFeesFrom = amounts.Keys.ToArray();
 
-            args = new object[]
-            {
+            args =
+            [
                 string.Empty,
                 amounts,
                 1,
                 comment,
                 subtractFeesFrom,
-            };
+            ];
         }
         else
         {
-            args = new object[]
-            {
+            args =
+            [
                 string.Empty,
                 amounts,
-            };
+            ];
         }
 
         var didUnlockWallet = false;
 
-        tryTransfer:
+    tryTransfer:
         var result = await rpcClient.ExecuteAsync<string>(logger, BitcoinCommands.SendMany, ct, args);
 
         if(result.Error == null)

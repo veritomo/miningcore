@@ -119,7 +119,7 @@ public static class ApiEndpoints
                 .Select(ModelMapper.ToBlockSummary)
                 .ToArray();
 
-            return TypedResults.Ok(PagedResponse<BlockSummary>.Create(blocks, page, pageSize, totalItems));
+            return TypedResults.Ok(PagedResponse.Create(blocks, page, pageSize, totalItems));
         })
         .WithTags("Blocks")
         .WithName("GetBlocks")
@@ -140,7 +140,7 @@ public static class ApiEndpoints
                 .Select(ModelMapper.ToPayoutSummary)
                 .ToArray();
 
-            return TypedResults.Ok(PagedResponse<PayoutSummary>.Create(payouts, page, pageSize, totalItems));
+            return TypedResults.Ok(PagedResponse.Create(payouts, page, pageSize, totalItems));
         })
         .WithTags("Payouts")
         .WithName("GetPoolPayouts")
@@ -237,7 +237,7 @@ public static class ApiEndpoints
                 .Select(ModelMapper.ToPayoutSummary)
                 .ToArray();
 
-            return TypedResults.Ok(PagedResponse<PayoutSummary>.Create(payouts, page, pageSize, totalItems));
+            return TypedResults.Ok(PagedResponse.Create(payouts, page, pageSize, totalItems));
         })
         .WithName("GetAddressPayouts")
         .WithSummary("Get paged payouts sent to an address");
@@ -261,7 +261,7 @@ public static class ApiEndpoints
                 .Select(ModelMapper.ToDailyEarningsEntry)
                 .ToArray();
 
-            return TypedResults.Ok(PagedResponse<DailyEarningsEntry>.Create(earnings, page, pageSize, totalItems));
+            return TypedResults.Ok(PagedResponse.Create(earnings, page, pageSize, totalItems));
         })
         .WithName("GetAddressDailyEarnings")
         .WithSummary("Get paged daily earnings totals for an address");
@@ -285,7 +285,7 @@ public static class ApiEndpoints
                 .Select(ModelMapper.ToLedgerEntry)
                 .ToArray();
 
-            return TypedResults.Ok(PagedResponse<LedgerEntry>.Create(entries, page, pageSize, totalItems));
+            return TypedResults.Ok(PagedResponse.Create(entries, page, pageSize, totalItems));
         })
         .WithName("GetAddressLedger")
         .WithSummary("Get paged balance change ledger for an address");
@@ -324,14 +324,14 @@ public static class ApiEndpoints
             if(!IPAddress.TryParse(request.IpAddress, out var requestIp))
                 return TypedResults.Problem("Invalid IP address.", statusCode: StatusCodes.Status400BadRequest);
 
-            var ips = await cf.Run(con => shareRepo.GetRecentyUsedIpAddressesAsync(con, null, address, ct));
+            var ips = await cf.Run(con => shareRepo.GetRecentyUsedIpAddressesAsync(con, null, address, ct), ct);
             if(ips == null || ips.Length == 0)
                 return TypedResults.Problem("Address not recently used for mining.", statusCode: StatusCodes.Status404NotFound);
 
             if(!ips.Any(x => IPAddress.TryParse(x, out var ipAddress) && ipAddress.IsEqual(requestIp)))
                 return TypedResults.Problem("Request IP address does not match recent mining activity.", statusCode: StatusCodes.Status403Forbidden);
 
-            var updated = await UpdateAddressSettingsAsync(poolConfig, address, request.PaymentThresholdSats, cf, minerRepo, logger);
+            var updated = await UpdateAddressSettingsAsync(poolConfig, address, request.PaymentThresholdSats, cf, minerRepo, logger, ct);
             return TypedResults.Ok(updated);
         })
         .WithName("UpdateAddressSettings")
@@ -344,7 +344,8 @@ public static class ApiEndpoints
             string address,
             AdminUpdateAddressSettingsRequest? request,
             NpgsqlDataSource cf,
-            MinerRepository minerRepo) =>
+            MinerRepository minerRepo,
+            CancellationToken ct) =>
         {
             if(string.IsNullOrWhiteSpace(address))
                 return TypedResults.Problem("Invalid or missing payout address.", statusCode: StatusCodes.Status400BadRequest);
@@ -352,7 +353,7 @@ public static class ApiEndpoints
             if(request == null || request.PaymentThresholdSats <= 0)
                 return TypedResults.Problem("Invalid payment threshold (must be positive satoshis).", statusCode: StatusCodes.Status400BadRequest);
 
-            var updated = await UpdateAddressSettingsAsync(poolConfig, address, request.PaymentThresholdSats, cf, minerRepo, logger);
+            var updated = await UpdateAddressSettingsAsync(poolConfig, address, request.PaymentThresholdSats, cf, minerRepo, logger, ct);
             return TypedResults.Ok(updated);
         })
         .WithName("AdminUpdateAddressSettings")
@@ -394,24 +395,24 @@ public static class ApiEndpoints
         uint windowHours,
         CancellationToken ct)
     {
-        var lastStats = await cf.Run(con => statsRepo.GetLastPoolStatsAsync(con, ct));
+        var lastStats = await cf.Run(con => statsRepo.GetLastPoolStatsAsync(con, ct), ct);
         var poolStats = ModelMapper.ToMiningPoolStats(lastStats);
         var networkStats = pool.IsReady ? pool.NetworkStats : ModelMapper.ToBlockchainStats(lastStats);
 
-        var totalPaid = await cf.Run(con => statsRepo.GetTotalPoolPaymentsAsync(con, ct));
-        var totalBlocks = await cf.Run(con => blocksRepo.GetPoolBlockCountAsync(con, null, ct));
-        var lastBlockTime = await cf.Run(con => blocksRepo.GetLastPoolBlockTimeAsync(con));
+        var totalPaid = await cf.Run(con => statsRepo.GetTotalPoolPaymentsAsync(con, ct), ct);
+        var totalBlocks = await cf.Run(con => blocksRepo.GetPoolBlockCountAsync(con, null, ct), ct);
+        var lastBlockTime = await cf.Run(con => blocksRepo.GetLastPoolBlockTimeAsync(con), ct);
 
         double currentEffort = 0;
         if(lastBlockTime.HasValue)
         {
             var poolEffort = await cf.Run(con =>
-                shareRepo.GetEffortBetweenCreatedAsync(con, pool.ShareMultiplier, lastBlockTime.Value, clock.GetUtcNow().UtcDateTime));
+                shareRepo.GetEffortBetweenCreatedAsync(con, pool.ShareMultiplier, lastBlockTime.Value, clock.GetUtcNow().UtcDateTime), ct);
             currentEffort = poolEffort ?? 0;
         }
 
         var from = clock.GetUtcNow().UtcDateTime.AddHours(-windowHours);
-        var topAddresses = (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, from, 0, topLimit, ct)))
+        var topAddresses = (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, from, 0, topLimit, ct), ct))
             .Select(ModelMapper.ToAddressHashrateSummary)
             .ToArray();
 
@@ -445,7 +446,8 @@ public static class ApiEndpoints
         long paymentThresholdSats,
         NpgsqlDataSource cf,
         MinerRepository minerRepo,
-        ILogger logger)
+        ILogger logger,
+        CancellationToken ct)
     {
         var threshold = paymentThresholdSats;
         if(pool.PaymentProcessing != null)
@@ -461,7 +463,7 @@ public static class ApiEndpoints
         {
             await minerRepo.UpdateSettingsAsync(con, tx, model);
             return await minerRepo.GetSettingsAsync(con, tx, model.Address);
-        });
+        }, ct: ct);
 
         var sanitizedAddress = address.Replace("\r", string.Empty).Replace("\n", string.Empty);
         logger.LogInformation("Updated payout threshold for address {Address} to {ThresholdSats} sats", sanitizedAddress, threshold);
@@ -486,7 +488,7 @@ public static class ApiEndpoints
             case SampleRange.Hour:
                 end = end.AddSeconds(-end.Second);
                 start = end.AddHours(-1);
-                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenThreeMinutelyAsync(con, address, start, end, ct));
+                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenThreeMinutelyAsync(con, address, start, end, ct), ct);
                 break;
 
             case SampleRange.Day:
@@ -496,7 +498,7 @@ public static class ApiEndpoints
                 end = end.AddMinutes(-end.Minute);
                 end = end.AddSeconds(-end.Second);
                 start = end.AddDays(-1);
-                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenHourlyAsync(con, address, start, end, ct));
+                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenHourlyAsync(con, address, start, end, ct), ct);
                 break;
 
             case SampleRange.Month:
@@ -505,13 +507,13 @@ public static class ApiEndpoints
 
                 end = end.Date;
                 start = end.AddMonths(-1);
-                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenDailyAsync(con, address, start, end, ct));
+                stats = await cf.Run(con => statsRepo.GetMinerPerformanceBetweenDailyAsync(con, address, start, end, ct), ct);
                 break;
 
             default:
                 throw new ArgumentOutOfRangeException(nameof(window));
         }
 
-        return stats.Select(static x => ModelMapper.ToWorkerSnapshot(x)!).ToArray();
+        return [.. stats.Select(static x => ModelMapper.ToWorkerSnapshot(x)!)];
     }
 }

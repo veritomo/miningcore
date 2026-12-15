@@ -21,7 +21,6 @@ public class ShareRecorder : BackgroundService
 {
     public ShareRecorder(
         NpgsqlDataSource cf,
-        JsonSerializerOptions jsonSerializerOptions,
         ShareRepository shareRepo,
         BlockRepository blockRepo,
         ClusterConfig clusterConfig,
@@ -31,13 +30,10 @@ public class ShareRecorder : BackgroundService
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(shareRepo);
         Contract.RequiresNonNull(blockRepo);
-        Contract.RequiresNonNull(jsonSerializerOptions);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(logger);
 
         this.cf = cf;
-        this.jsonSerializerOptions = jsonSerializerOptions;
-        this.clusterConfig = clusterConfig;
         this.clock = clock;
         this.logger = logger;
 
@@ -59,8 +55,6 @@ public class ShareRecorder : BackgroundService
     private readonly ShareRepository shareRepo;
     private readonly BlockRepository blockRepo;
     private readonly NpgsqlDataSource cf;
-    private readonly JsonSerializerOptions jsonSerializerOptions;
-    private readonly ClusterConfig clusterConfig;
     private readonly TimeProvider clock;
     private readonly Channel<Share> channel;
     private readonly string recoveryFilename;
@@ -102,7 +96,7 @@ public class ShareRecorder : BackgroundService
 
             consecutiveFailures = 0;
         }
-        catch(Exception ex) when (RetryHelper.IsTransientDbException(ex))
+        catch(Exception ex) when(RetryHelper.IsTransientDbException(ex))
         {
             consecutiveFailures++;
             if(consecutiveFailures >= CircuitBreakerFailureThreshold)
@@ -201,7 +195,7 @@ public class ShareRecorder : BackgroundService
 
                 line = line.Trim();
 
-                if(line.Length == 0 || line.StartsWith("#"))
+                if(line.Length == 0 || line.StartsWith('#'))
                     continue;
 
                 try
@@ -267,7 +261,7 @@ public class ShareRecorder : BackgroundService
         }
     }
 
-    protected override async Task ExecuteAsync(CancellationToken ct)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("Online");
 
@@ -275,9 +269,9 @@ public class ShareRecorder : BackgroundService
 
         try
         {
-            while(!ct.IsCancellationRequested)
+            while(!stoppingToken.IsCancellationRequested)
             {
-                if(!await channel.Reader.WaitToReadAsync(ct))
+                if(!await channel.Reader.WaitToReadAsync(stoppingToken))
                     break;
 
                 while(batch.Count < BatchSize && channel.Reader.TryRead(out var share))
@@ -285,7 +279,7 @@ public class ShareRecorder : BackgroundService
 
                 if(batch.Count < BatchSize)
                 {
-                    using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    using var batchCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                     batchCts.CancelAfter(BatchInterval);
 
                     try
@@ -296,7 +290,7 @@ public class ShareRecorder : BackgroundService
                                 batch.Add(share);
                         }
                     }
-                    catch(OperationCanceledException) when (!ct.IsCancellationRequested)
+                    catch(OperationCanceledException) when(!stoppingToken.IsCancellationRequested)
                     {
                         // Flush interval elapsed
                     }

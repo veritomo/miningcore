@@ -37,7 +37,6 @@ public class StatsRecorder : BackgroundService
         this.pool = pool;
         this.shareRepo = shareRepo;
         this.statsRepo = statsRepo;
-        this.clusterConfig = clusterConfig;
         this.logger = logger;
 
         updateInterval = TimeSpan.FromSeconds(clusterConfig.Statistics?.UpdateInterval ?? 120);
@@ -52,7 +51,6 @@ public class StatsRecorder : BackgroundService
     private readonly NpgsqlDataSource cf;
     private readonly MetricsPublisher metrics;
     private readonly ShareRepository shareRepo;
-    private readonly ClusterConfig clusterConfig;
     private readonly BitcoinPool pool;
     private readonly TimeSpan updateInterval;
     private readonly TimeSpan cleanupDays;
@@ -118,10 +116,10 @@ public class StatsRecorder : BackgroundService
             var mapped = ModelMapper.ToPersistencePoolStats(now, pool.PoolStats, pool.NetworkStats);
 
             await statsRepo.InsertPoolStatsAsync(con, tx, mapped, ct);
-        });
+        }, ct: ct);
 
         var previousMinerWorkerHashrates = await cf.Run(con =>
-            statsRepo.GetPoolMinerWorkerHashratesAsync(con, ct));
+            statsRepo.GetPoolMinerWorkerHashratesAsync(con, ct), ct);
 
         const char keySeparator = '.';
 
@@ -187,14 +185,14 @@ public class StatsRecorder : BackgroundService
 
                     currentNonZeroMinerWorkers.Add(BuildKey(stats.Miner, stats.Worker));
                 }
-            });
+            }, ct: ct);
 
             logger.LogInformation("Miner {Miner}: {Hashrate}", stats.Miner, FormatUtil.FormatHashrate(minerTotalHashrate));
         }
 
         var orphanedHashrateForMinerWorker = previousNonZeroMinerWorkers.Except(currentNonZeroMinerWorkers).ToArray();
 
-        if(orphanedHashrateForMinerWorker.Any())
+        if(orphanedHashrateForMinerWorker.Length > 0)
         {
             async Task Action(NpgsqlConnection con, NpgsqlTransaction tx)
             {
@@ -219,7 +217,7 @@ public class StatsRecorder : BackgroundService
                 }
             }
 
-            await cf.RunTx(Action);
+            await cf.RunTx(Action, ct: ct);
         }
     }
 
@@ -238,7 +236,7 @@ public class StatsRecorder : BackgroundService
             rowCount = await statsRepo.DeleteMinerStatsBeforeAsync(con, cutOff, ct);
             if(rowCount > 0)
                 logger.LogInformation("Deleted {RowCount} old minerstats records", rowCount);
-        });
+        }, ct);
 
         logger.LogInformation("Stats GC complete");
     }
@@ -294,16 +292,16 @@ public class StatsRecorder : BackgroundService
         logger.LogWarning(ex, "Retry {Retry} due to {Source}: {ExceptionType} ({Message})", retry, ex.Source, ex.GetType().Name, ex.Message);
     }
 
-    protected override async Task ExecuteAsync(CancellationToken ct)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("Online");
 
         // warm-up delay
-        await Task.Delay(TimeSpan.FromSeconds(15), ct);
+        await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
 
         await Task.WhenAll(
-            UpdateAsync(ct),
-            GcAsync(ct));
+            UpdateAsync(stoppingToken),
+            GcAsync(stoppingToken));
 
         logger.LogInformation("Offline");
     }

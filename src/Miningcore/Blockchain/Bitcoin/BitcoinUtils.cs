@@ -162,7 +162,7 @@ public static class BitcoinUtils
             leadingZeros++;
 
         var raw = value.IsZero
-            ? Array.Empty<byte>()
+            ? []
             : value.ToByteArray(isUnsigned: true, isBigEndian: true);
 
         var totalLength = leadingZeros + raw.Length;
@@ -306,7 +306,7 @@ public static class BitcoinUtils
             throw new FormatException("Invalid Bech32 padding bits");
         }
 
-        return result.ToArray();
+        return [.. result];
     }
 
     public static void WriteVarInt(IBufferWriter<byte> writer, ulong value)

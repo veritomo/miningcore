@@ -63,7 +63,7 @@ public class ShareRepository
             });
         }
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<long> CountSharesBeforeAsync(NpgsqlConnection con, NpgsqlTransaction tx, DateTime before, CancellationToken ct)
@@ -170,7 +170,7 @@ public class ShareRepository
             });
         }
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<KeyValuePair<string, double>[]> GetAccumulatedUserAgentShareDifficultyBetweenAsync(
@@ -197,7 +197,7 @@ public class ShareRepository
                 reader.GetDouble(0)));
         }
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<string[]> GetRecentyUsedIpAddressesAsync(NpgsqlConnection con, NpgsqlTransaction? tx, string miner, CancellationToken ct)
@@ -213,6 +213,6 @@ public class ShareRepository
         while(await reader.ReadAsync(ct))
             list.Add(reader.GetString(0));
 
-        return list.ToArray();
+        return [.. list];
     }
 }

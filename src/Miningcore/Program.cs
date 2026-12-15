@@ -273,7 +273,7 @@ public class Program : BackgroundService
         this.logger = logger;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken ct)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if(isShareRecoveryMode)
         {
@@ -286,19 +286,19 @@ public class Program : BackgroundService
                 clusterConfig.InstanceId.Value,
                 !string.IsNullOrEmpty(clusterConfig.ClusterName) ? $" [{clusterConfig.ClusterName}]" : string.Empty);
 
-        await Guard(() => RunPool(ct), ex =>
+        await Guard(() => RunPool(stoppingToken), ex =>
         {
             switch(ex)
             {
                 case PoolStartupException pse:
-                {
-                    logger.LogError("{Message}", pse.Message);
+                    {
+                        logger.LogError("{Message}", pse.Message);
 
-                    logger.LogError("Cluster cannot start. Good Bye!");
+                        logger.LogError("Cluster cannot start. Good Bye!");
 
-                    hal.StopApplication();
-                    break;
-                }
+                        hal.StopApplication();
+                        break;
+                    }
 
                 default:
                     throw ex;
@@ -534,10 +534,8 @@ public class Program : BackgroundService
     {
         var ipList = whitelist?.Select(IPAddress.Parse).ToList();
         if(defaultToLoopback && (ipList == null || ipList.Count == 0))
-            ipList = new List<IPAddress>(new[]
-            {
-                IPAddress.Loopback, IPAddress.IPv6Loopback, IPUtils.IPv4LoopBackOnIPv6
-            });
+            ipList = [IPAddress.Loopback, IPAddress.IPv6Loopback, IPUtils.IPv4LoopBackOnIPv6
+];
 
         if(ipList is { Count: > 0 })
         {

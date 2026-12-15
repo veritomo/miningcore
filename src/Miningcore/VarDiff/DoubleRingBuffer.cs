@@ -10,8 +10,7 @@ public sealed class DoubleRingBuffer
 
     public DoubleRingBuffer(int capacity)
     {
-        if(capacity <= 0)
-            throw new ArgumentOutOfRangeException(nameof(capacity));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
 
         buffer = new double[capacity];
     }

@@ -40,14 +40,14 @@ public abstract class StratumServer
         if(RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
             // see: http://www.virtsync.com/c-error-codes-include-errno
-            ignoredSocketErrors = new HashSet<int>
-            {
+            ignoredSocketErrors =
+            [
                 104, // ECONNRESET
                 125, // ECANCELED
                 103, // ECONNABORTED
                 110, // ETIMEDOUT
                 32,  // EPIPE
-            };
+            ];
         }
 
         else
@@ -141,7 +141,7 @@ public abstract class StratumServer
             RegisterConnection(connection);
             OnConnect(connection, port.IPEndPoint);
 
-            connection.DispatchAsync(socket, ct, port, remoteEndpoint, cert, OnRequestAsync, OnConnectionComplete, OnConnectionError);
+            connection.DispatchAsync(socket, port, remoteEndpoint, cert, OnRequestAsync, OnConnectionComplete, OnConnectionError, ct);
         }, ex => logger.LogError(ex, "Error dispatching Stratum connection")), ct);
     }
 
@@ -300,5 +300,5 @@ public abstract class StratumServer
         return false;
     }
 
-    protected abstract Task OnRequestAsync(StratumConnection connection, TimestampedRequest request, CancellationToken ct);
+    protected abstract Task OnRequestAsync(StratumConnection connection, TimestampedRequest tsRequest, CancellationToken ct);
 }

@@ -103,10 +103,10 @@ public class PayoutManager : BackgroundService
 
     private async Task UpdatePoolBalancesAsync(BitcoinPayoutHandler handler, IPayoutScheme scheme, CancellationToken ct)
     {
-        var pendingBlocks = await cf.Run(con => blockRepo.GetPendingBlocksForPoolAsync(con));
+        var pendingBlocks = await cf.Run(con => blockRepo.GetPendingBlocksForPoolAsync(con), ct);
         var updatedBlocks = await handler.ClassifyBlocksAsync(pool, pendingBlocks, ct);
 
-        if(updatedBlocks.Any())
+        if(updatedBlocks.Length > 0)
         {
             foreach(var block in updatedBlocks.OrderBy(x => x.Created))
             {
@@ -131,7 +131,7 @@ public class PayoutManager : BackgroundService
                             await blockRepo.UpdateBlockAsync(con, tx, block);
                             break;
                     }
-                });
+                }, ct: ct);
             }
         }
 
@@ -142,7 +142,7 @@ public class PayoutManager : BackgroundService
     private async Task PayoutPoolBalancesAsync(PoolConfig config, BitcoinPayoutHandler handler, CancellationToken ct)
     {
         var poolBalancesOverMinimum = await cf.Run(con =>
-            balanceRepo.GetPoolBalancesOverThresholdAsync(con, config.PaymentProcessing!.MinimumPayment));
+            balanceRepo.GetPoolBalancesOverThresholdAsync(con, config.PaymentProcessing!.MinimumPayment), ct);
 
         if(poolBalancesOverMinimum.Length > 0)
             await handler.PayoutAsync(pool, poolBalancesOverMinimum, ct);
@@ -155,29 +155,29 @@ public class PayoutManager : BackgroundService
         var from = DateTime.MinValue;
         var to = block.Created;
 
-        var lastBlock = await cf.Run(con => blockRepo.GetBlockBeforeAsync(con, new[]
-        {
+        var lastBlock = await cf.Run(con => blockRepo.GetBlockBeforeAsync(con,
+        [
             BlockStatus.Confirmed,
             BlockStatus.Orphaned,
             BlockStatus.Pending,
-        }, block.Created));
+        ], block.Created), ct);
 
         if(lastBlock != null)
             from = lastBlock.Created;
 
         block.Effort = await cf.Run(con =>
-            shareRepo.GetEffectiveAccumulatedShareDifficultyBetweenAsync(con, from, to, ct));
+            shareRepo.GetEffectiveAccumulatedShareDifficultyBetweenAsync(con, from, to, ct), ct);
 
         if(block.Effort.HasValue)
             block.Effort = handler.AdjustBlockEffort(block.Effort.Value);
     }
 
-    protected override async Task ExecuteAsync(CancellationToken ct)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("Online");
 
         // Allow pool to come up before the first payment processing run
-        await Task.Delay(initialRunDelay, ct);
+        await Task.Delay(initialRunDelay, stoppingToken);
 
         using var timer = new PeriodicTimer(interval);
 
@@ -185,7 +185,7 @@ public class PayoutManager : BackgroundService
         {
             try
             {
-                await ProcessPoolAsync(ct);
+                await ProcessPoolAsync(stoppingToken);
             }
 
             catch(OperationCanceledException)
@@ -197,7 +197,7 @@ public class PayoutManager : BackgroundService
             {
                 logger.LogError(ex, "Unhandled error processing payouts");
             }
-        } while(await timer.WaitForNextTickAsync(ct));
+        } while(await timer.WaitForNextTickAsync(stoppingToken));
 
         logger.LogInformation("Offline");
     }

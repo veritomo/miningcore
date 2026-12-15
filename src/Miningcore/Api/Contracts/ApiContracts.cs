@@ -9,9 +9,11 @@ public sealed record PagedResponse<T>(
     int PageSize,
     long TotalItems,
     int TotalPages,
-    bool HasMore)
+    bool HasMore);
+
+public static class PagedResponse
 {
-    public static PagedResponse<T> Create(T[] items, int page, int pageSize, long totalItems)
+    public static PagedResponse<T> Create<T>(T[] items, int page, int pageSize, long totalItems)
     {
         var totalPages = totalItems == 0 ? 0 : (int) Math.Ceiling(totalItems / (double) pageSize);
         var hasMore = page + 1 < totalPages;

@@ -42,7 +42,7 @@ public class MerkleTree
     /// </summary>
     public List<string> Branches
     {
-        get { return Steps.Select(step => step.ToHexString()).ToList(); }
+        get { return [.. Steps.Select(step => step.ToHexString())]; }
     }
 
     /// <summary>
@@ -53,13 +53,13 @@ public class MerkleTree
     /// </example>
     /// <param name="hashList"></param>
     /// <returns></returns>
-    private IList<byte[]> CalculateSteps(IEnumerable<byte[]> hashList)
+    private static List<byte[]> CalculateSteps(IEnumerable<byte[]> hashList)
     {
         Contract.RequiresNonNull(hashList);
 
         var steps = new List<byte[]>();
 
-        var L = new List<byte[]> { Array.Empty<byte>() };
+        List<byte[]> L = [[]];
         L.AddRange(hashList);
 
         var startL = 2;
@@ -82,7 +82,7 @@ public class MerkleTree
                 for(var i = startL; i < Ll; i += 2)
                     Ld.Add(MerkleJoin(L[i], L[i + 1]));
 
-                L = new List<byte[]> { Array.Empty<byte>() };
+                L = [[]];
                 L.AddRange(Ld);
                 Ll = L.Count;
             }

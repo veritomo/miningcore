@@ -23,11 +23,11 @@ public class MetricsPublisherTests : TestBase
         };
 
         listener.SetMeasurementEventCallback<long>((instrument, measurement, tags, _) =>
-            recordedLongs.GetOrAdd(instrument.Name, _ => new()).Add((measurement, ToDict(tags))));
+            recordedLongs.GetOrAdd(instrument.Name, _ => []).Add((measurement, ToDict(tags))));
         listener.SetMeasurementEventCallback<double>((instrument, measurement, tags, _) =>
-            recordedDoubles.GetOrAdd(instrument.Name, _ => new()).Add((measurement, ToDict(tags))));
+            recordedDoubles.GetOrAdd(instrument.Name, _ => []).Add((measurement, ToDict(tags))));
         listener.SetMeasurementEventCallback<int>((instrument, measurement, tags, _) =>
-            recordedInts.GetOrAdd(instrument.Name, _ => new()).Add((measurement, ToDict(tags))));
+            recordedInts.GetOrAdd(instrument.Name, _ => []).Add((measurement, ToDict(tags))));
 
         listener.Start();
 

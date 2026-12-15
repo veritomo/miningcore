@@ -60,9 +60,7 @@ public class BitcoinJob
 
         mt = new MerkleTree(transactionHashes);
 
-        merkleBranchesHex = mt.Steps
-            .Select(x => x.ToHexString())
-            .ToArray();
+        merkleBranchesHex = [.. mt.Steps.Select(x => x.ToHexString())];
     }
 
     protected virtual void BuildCoinbase()
@@ -369,8 +367,8 @@ public class BitcoinJob
         BuildMerkleBranches();
         BuildCoinbase();
 
-        jobParams = new object[]
-        {
+        jobParams =
+        [
             JobId,
             previousBlockHashReversedHex,
             coinbaseInitialHex,
@@ -380,7 +378,7 @@ public class BitcoinJob
             BlockTemplate.Bits,
             BlockTemplate.CurTime.ToStringHex8(),
             false
-        };
+        ];
     }
 
     public string BuildSampleCoinbaseHex()

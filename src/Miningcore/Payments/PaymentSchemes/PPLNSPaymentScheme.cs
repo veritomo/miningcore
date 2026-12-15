@@ -18,25 +18,21 @@ public class PPLNSPaymentScheme : IPayoutScheme
     public PPLNSPaymentScheme(
         NpgsqlDataSource cf,
         ShareRepository shareRepo,
-        BlockRepository blockRepo,
         BalanceRepository balanceRepo,
         ILogger<PPLNSPaymentScheme> logger)
     {
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(shareRepo);
-        Contract.RequiresNonNull(blockRepo);
         Contract.RequiresNonNull(balanceRepo);
         Contract.RequiresNonNull(logger);
 
         this.cf = cf;
         this.shareRepo = shareRepo;
-        this.blockRepo = blockRepo;
         this.balanceRepo = balanceRepo;
         this.logger = logger;
     }
 
     private readonly BalanceRepository balanceRepo;
-    private readonly BlockRepository blockRepo;
     private readonly NpgsqlDataSource cf;
     private readonly ShareRepository shareRepo;
     private readonly ILogger<PPLNSPaymentScheme> logger;
@@ -87,7 +83,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
 
             if(cutOffCount > 0)
             {
-                await LogDiscardedSharesAsync(ct, block, shareCutOffDate.Value);
+                await LogDiscardedSharesAsync(block, shareCutOffDate.Value, ct);
 
                 logger.LogInformation("Deleting {CutOffCount} discarded shares before {CutOffDate:O}", cutOffCount, shareCutOffDate.Value);
                 await shareRepo.DeleteSharesBeforeAsync(con, tx, shareCutOffDate.Value, ct);
@@ -102,7 +98,7 @@ public class PPLNSPaymentScheme : IPayoutScheme
                 FormatUtil.FormatQuantity((double) totalShareCount), Math.Round(totalShareCount, 2), payoutHandler.FormatAmount(totalRewards), (decimal) totalRewards / blockReward * 100, rewards.Keys.Count);
     }
 
-    private async Task LogDiscardedSharesAsync(CancellationToken ct, Block block, DateTime value)
+    private async Task LogDiscardedSharesAsync(Block block, DateTime value, CancellationToken ct)
     {
         var before = value;
         var pageSize = 50000;

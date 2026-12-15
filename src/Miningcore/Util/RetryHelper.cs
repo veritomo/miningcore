@@ -46,7 +46,7 @@ public static class RetryHelper
             {
                 return await action();
             }
-            catch(Exception ex) when (attempt <= maxRetries && shouldRetry(ex) && !ct.IsCancellationRequested)
+            catch(Exception ex) when(attempt <= maxRetries && shouldRetry(ex) && !ct.IsCancellationRequested)
             {
                 var delay = delayFactory(attempt);
                 onRetry?.Invoke(ex, delay, attempt);

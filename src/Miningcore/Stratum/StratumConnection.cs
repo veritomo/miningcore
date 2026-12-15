@@ -41,6 +41,7 @@ public sealed class StratumConnection : IDisposable
     private readonly ILogger logger;
     private readonly TimeProvider clock;
     private readonly ArrayBufferWriter<byte> sendBuffer = new(512);
+    private Utf8JsonWriter? sendJsonWriter;
 
     private const int MaxInboundRequestLength = 0x8000;
     public static readonly Encoding Encoding = new UTF8Encoding(false);
@@ -157,6 +158,8 @@ public sealed class StratumConnection : IDisposable
             IsAlive = false;
             terminatedCts.Cancel();
             terminatedCts.Dispose();
+            sendJsonWriter?.Dispose();
+            sendJsonWriter = null;
 
             PoolLog.ConnectionClosed(logger, ConnectionId);
         }
@@ -208,6 +211,8 @@ public sealed class StratumConnection : IDisposable
     public void Dispose()
     {
         terminatedCts.Dispose();
+        sendJsonWriter?.Dispose();
+        sendJsonWriter = null;
     }
 
     #endregion // API-Surface
@@ -328,10 +333,10 @@ public sealed class StratumConnection : IDisposable
     {
         sendBuffer.ResetWrittenCount();
 
-        using(var writer = new Utf8JsonWriter(sendBuffer))
-        {
-            JsonSerializer.Serialize(writer, msg, MiningcoreJson.GetTypeInfo(msg.GetType()));
-        }
+        sendJsonWriter ??= new Utf8JsonWriter(sendBuffer);
+        sendJsonWriter.Reset(sendBuffer);
+        JsonSerializer.Serialize(sendJsonWriter, msg, MiningcoreJson.GetTypeInfo(msg.GetType()));
+        sendJsonWriter.Flush();
 
         if(logger.IsEnabled(LogLevel.Debug))
             logger.LogDebug("[{ConnectionId}] Sending: {Data}", ConnectionId, Encoding.GetString(sendBuffer.WrittenSpan));

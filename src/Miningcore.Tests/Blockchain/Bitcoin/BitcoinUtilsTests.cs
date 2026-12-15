@@ -2,7 +2,9 @@ using System.Buffers;
 using System.Globalization;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
+using Miningcore.Crypto.Hashing.Algorithms;
 using Miningcore.Extensions;
+using Miningcore.Util;
 using Xunit;
 
 namespace Miningcore.Tests.Blockchain.Bitcoin;
@@ -131,5 +133,45 @@ public class BitcoinUtilsTests : TestBase
         var satoshis = BitcoinUtils.BtcToSatoshis(btc);
         Assert.Equal(expectedSatoshis, satoshis);
         Assert.Equal(btc, BitcoinUtils.SatoshisToBtc(satoshis));
+    }
+
+    [Theory]
+    [InlineData("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff000000")] // low difficulty
+    [InlineData("00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff")] // diff ~1
+    [InlineData("00000000000000000003a4b5c6d7e8f90123456789abcdef0123456789abcdef")] // high mainnet difficulty
+    public void LittleEndianBytes32ToDouble_MatchesBigRationalPrecision(string littleEndianHex)
+    {
+        var bytes = Convert.FromHexString(littleEndianHex);
+        var actualDouble = BitcoinUtils.LittleEndianBytes32ToDouble(bytes);
+        var actualDiff = BitcoinConstants.Diff1Double / actualDouble;
+
+        var expectedDiff = (double) new BigRational(BitcoinConstants.Diff1, bytes.AsSpan().ToBigInteger());
+        var relativeError = Math.Abs(actualDiff - expectedDiff) / expectedDiff;
+
+        Assert.True(relativeError < 1e-12, $"Relative error {relativeError:E} exceeded 1e-12 (expected {expectedDiff}, actual {actualDiff})");
+    }
+
+    [Fact]
+    public void HotPathCryptoAndDifficultyHelpers_AllocateZeroBytes()
+    {
+        Span<byte> header = stackalloc byte[80];
+        header.Fill(0x42);
+        Span<byte> digest = stackalloc byte[32];
+
+        // Warm up JIT tiers
+        Sha256D.Digest(header, digest);
+        _ = BitcoinUtils.LittleEndianBytes32ToDouble(digest);
+        _ = BitcoinUtils.LittleEndianBytes32ToDouble(stackalloc byte[32]);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for(var i = 0; i < 100; i++)
+        {
+            Sha256D.Digest(header, digest);
+            _ = BitcoinUtils.LittleEndianBytes32ToDouble(digest);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0L, allocated);
+        Assert.Equal(0d, BitcoinUtils.LittleEndianBytes32ToDouble(stackalloc byte[32]));
     }
 }

@@ -516,6 +516,19 @@ public static class BitcoinUtils
         return (double) new BigRational(BitcoinConstants.Diff1, target);
     }
 
+    public static double LittleEndianBytes32ToDouble(ReadOnlySpan<byte> bytes32)
+    {
+        var w0 = BinaryPrimitives.ReadUInt64LittleEndian(bytes32[0..8]);
+        var w1 = BinaryPrimitives.ReadUInt64LittleEndian(bytes32[8..16]);
+        var w2 = BinaryPrimitives.ReadUInt64LittleEndian(bytes32[16..24]);
+        var w3 = BinaryPrimitives.ReadUInt64LittleEndian(bytes32[24..32]);
+
+        return w0
+            + (w1 * 18446744073709551616.0)
+            + (w2 * 340282366920938463463374607431768211456.0)
+            + (w3 * 6277101735386680763835789423207666416102355444464034512896.0);
+    }
+
     public static bool IsLessThanOrEqual256(ReadOnlySpan<byte> aLittleEndian, ReadOnlySpan<byte> bLittleEndian)
     {
         for(var offset = 24; offset >= 0; offset -= 8)

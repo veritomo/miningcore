@@ -63,7 +63,6 @@ public sealed record BlockSummary(
     long RewardSats,
     string TransactionId,
     string? MinerAddress,
-    string? Source,
     DateTime Created);
 
 public sealed record PayoutSummary(

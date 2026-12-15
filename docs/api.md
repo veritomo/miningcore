@@ -27,7 +27,7 @@ Miningcore exposes a versioned HTTP Minimal API (`/api/v1`, source-generated `Sy
 - `GET /api/v1/pool/hashrate` (`?range=Hour|Day|Month&interval=Hour|Day`) — Time-series pool and network hashrate/difficulty points.
 
 ### Blocks & Payouts
-- `GET /api/v1/blocks` (`?page=0&pageSize=20&state=confirmed|pending|orphaned`) — Paged `BlockSummary` items (`blockHeight`, `hash`, `status`, `networkDifficulty`, `confirmationProgress`, `effort`, `rewardSats`, `transactionId`, `minerAddress`, `source`, `created`).
+- `GET /api/v1/blocks` (`?page=0&pageSize=20&state=confirmed|pending|orphaned`) — Paged `BlockSummary` items (`blockHeight`, `hash`, `status`, `networkDifficulty`, `confirmationProgress`, `effort`, `rewardSats`, `transactionId`, `minerAddress`, `created`).
 - `GET /api/v1/payouts` (`?page=0&pageSize=20`) — Paged `PayoutSummary` items (`address`, `amountSats`, `transactionId`, `created`).
 
 ### Addresses & Workers

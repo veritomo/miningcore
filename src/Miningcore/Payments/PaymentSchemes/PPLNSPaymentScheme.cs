@@ -2,6 +2,7 @@ using System.Text.Json;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Extensions;
 using Miningcore.Persistence.Model;
+using Miningcore.Persistence.Model.Projections;
 using Miningcore.Persistence.Postgres.Repositories;
 using Miningcore.Serialization;
 using Miningcore.Util;
@@ -44,9 +45,15 @@ public class PPLNSPaymentScheme : IPayoutScheme
         public decimal Factor { get; set; }
     }
 
+    internal readonly record struct PplnsCalculationResult(
+        DateTime? ShareCutOffDate,
+        decimal AccumulatedScore,
+        Dictionary<string, double> Shares,
+        Dictionary<string, decimal> Rewards);
+
     #region IPayoutScheme
 
-    public async Task UpdateBalancesAsync(NpgsqlConnection con, NpgsqlTransaction tx, BitcoinPool pool, BitcoinPayoutHandler payoutHandler,
+    public async Task<DateTime?> UpdateBalancesAsync(NpgsqlConnection con, NpgsqlTransaction tx, BitcoinPool pool, BitcoinPayoutHandler payoutHandler,
         Block block, long blockReward, CancellationToken ct)
     {
         var poolConfig = pool.Config;
@@ -55,183 +62,107 @@ public class PPLNSPaymentScheme : IPayoutScheme
         // PPLNS window (see https://bitcointalk.org/index.php?topic=39832)
         var window = payoutConfig?.Deserialize(MiningcoreJsonContext.Default.PplnsConfig)?.Factor ?? 2.0m;
 
-        // calculate rewards
-        var shares = new Dictionary<string, double>();
-        var rewards = new Dictionary<string, decimal>();
-        var shareCutOffDate = await CalculateRewardsAsync(pool, payoutHandler, window, block, blockReward, shares, rewards, ct);
+        // stream shares and calculate rewards
+        var calcResult = await RetryHelper.ExecuteWithRetryAsync(
+            () => cf.Run(readCon =>
+                CalculateRewardsFromStreamAsync(
+                    shareRepo.StreamSharesBeforeAsync(readCon, block.Created, inclusive: true, ct),
+                    payoutHandler.AdjustShareDifficulty,
+                    window,
+                    blockReward,
+                    ct), ct),
+            RetryCount,
+            _ => TimeSpan.Zero,
+            RetryHelper.IsTransientDbException,
+            OnPolicyRetry,
+            ct);
+
+        logger.LogInformation("Balance-calculation for block {BlockHeight} completed with accumulated score {Score:0.####} ({Percent:0.#}%)",
+            block.BlockHeight, calcResult.AccumulatedScore, (calcResult.AccumulatedScore / window) * 100);
 
         // update balances
         long totalRewards = 0;
 
-        foreach(var address in rewards.Keys)
+        foreach(var address in calcResult.Rewards.Keys)
         {
-            var amount = (long) Math.Floor(rewards[address]);
+            var amount = (long) Math.Floor(calcResult.Rewards[address]);
 
             if(amount > 0)
             {
                 totalRewards += amount;
                 logger.LogInformation("Crediting {Address} with {Amount} for {ShareQty} ({Shares}) shares for block {BlockHeight}",
-                    address, payoutHandler.FormatAmount(amount), FormatUtil.FormatQuantity(shares[address]), shares[address], block.BlockHeight);
-                await balanceRepo.AddAmountAsync(con, tx, address, amount, $"Reward for {FormatUtil.FormatQuantity(shares[address])} shares for block {block.BlockHeight}");
-            }
-        }
-
-        // delete discarded shares
-        if(shareCutOffDate.HasValue)
-        {
-            var cutOffCount = await shareRepo.CountSharesBeforeAsync(con, tx, shareCutOffDate.Value, ct);
-
-            if(cutOffCount > 0)
-            {
-                await LogDiscardedSharesAsync(block, shareCutOffDate.Value, ct);
-
-                logger.LogInformation("Deleting {CutOffCount} discarded shares before {CutOffDate:O}", cutOffCount, shareCutOffDate.Value);
-                await shareRepo.DeleteSharesBeforeAsync(con, tx, shareCutOffDate.Value, ct);
+                    address, payoutHandler.FormatAmount(amount), FormatUtil.FormatQuantity(calcResult.Shares[address]), calcResult.Shares[address], block.BlockHeight);
+                await balanceRepo.AddAmountAsync(con, tx, address, amount, $"Reward for {FormatUtil.FormatQuantity(calcResult.Shares[address])} shares for block {block.BlockHeight}");
             }
         }
 
         // diagnostics
-        var totalShareCount = shares.Values.ToList().Sum(x => new decimal(x));
+        var totalShareCount = 0m;
+        foreach(var value in calcResult.Shares.Values)
+            totalShareCount += (decimal) value;
 
         if(totalRewards > 0)
             logger.LogInformation("{ShareQty} ({RoundedShares}) shares contributed to a total payout of {TotalPayout} ({Percent:0.00}% of block reward) to {AddressCount} addresses",
-                FormatUtil.FormatQuantity((double) totalShareCount), Math.Round(totalShareCount, 2), payoutHandler.FormatAmount(totalRewards), (decimal) totalRewards / blockReward * 100, rewards.Keys.Count);
-    }
+                FormatUtil.FormatQuantity((double) totalShareCount), Math.Round(totalShareCount, 2), payoutHandler.FormatAmount(totalRewards), (decimal) totalRewards / blockReward * 100, calcResult.Rewards.Keys.Count);
 
-    private async Task LogDiscardedSharesAsync(Block block, DateTime value, CancellationToken ct)
-    {
-        var before = value;
-        var pageSize = 50000;
-        var currentPage = 0;
-        var shares = new Dictionary<string, double>();
-
-        while(true)
-        {
-            logger.LogInformation("Fetching page {Page} of discarded shares for block {BlockHeight}", currentPage, block.BlockHeight);
-
-            var page = await RetryHelper.ExecuteWithRetryAsync(
-                () => cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, before, false, pageSize, ct)),
-                RetryCount,
-                _ => TimeSpan.Zero,
-                RetryHelper.IsTransientDbException,
-                OnPolicyRetry,
-                ct);
-
-            currentPage++;
-
-            for(var i = 0; i < page.Length; i++)
-            {
-                var share = page[i];
-                var address = share.Miner;
-
-                // record attributed shares for diagnostic purposes
-                if(!shares.ContainsKey(address))
-                    shares[address] = share.Difficulty;
-                else
-                    shares[address] += share.Difficulty;
-            }
-
-            if(page.Length < pageSize)
-                break;
-
-            before = page[^1].Created;
-        }
-
-        if(shares.Keys.Count > 0)
-        {
-            // sort addresses by shares
-            var addressesByShares = shares.Keys.OrderByDescending(x => shares[x]);
-
-            logger.LogInformation("{ShareQty} ({TotalShares}) total discarded shares, block {BlockHeight}",
-                FormatUtil.FormatQuantity(shares.Values.Sum()), shares.Values.Sum(), block.BlockHeight);
-
-            foreach(var address in addressesByShares)
-                logger.LogInformation("{Address} = {ShareQty} ({Shares}) discarded shares, block {BlockHeight}",
-                    address, FormatUtil.FormatQuantity(shares[address]), shares[address], block.BlockHeight);
-        }
+        return calcResult.ShareCutOffDate;
     }
 
     #endregion // IPayoutScheme
 
-    private async Task<DateTime?> CalculateRewardsAsync(BitcoinPool pool, BitcoinPayoutHandler payoutHandler, decimal window, Block block, long blockReward,
-        Dictionary<string, double> shares, Dictionary<string, decimal> rewards, CancellationToken ct)
+    internal static async Task<PplnsCalculationResult> CalculateRewardsFromStreamAsync(
+        IAsyncEnumerable<ShareWindowRow> shareStream,
+        Func<double, double> adjustShareDifficulty,
+        decimal window,
+        long blockReward,
+        CancellationToken ct)
     {
-        var done = false;
-        var before = block.Created;
-        var inclusive = true;
-        var pageSize = 50000;
-        var currentPage = 0;
+        var shares = new Dictionary<string, double>(StringComparer.Ordinal);
+        var rewards = new Dictionary<string, decimal>(StringComparer.Ordinal);
         var accumulatedScore = 0.0m;
         var blockRewardRemaining = (decimal) blockReward;
         DateTime? shareCutOffDate = null;
 
-        while(!done && !ct.IsCancellationRequested)
+        await foreach(var share in shareStream.WithCancellation(ct))
         {
-            logger.LogInformation("Fetching page {Page} of shares for block {BlockHeight}", currentPage, block.BlockHeight);
+            var address = share.Miner;
+            var shareDiffAdjusted = adjustShareDifficulty(share.Difficulty);
 
-            var page = await RetryHelper.ExecuteWithRetryAsync(
-                () => cf.Run(con => shareRepo.ReadSharesBeforeAsync(con, before, inclusive, pageSize, ct)),
-                RetryCount,
-                _ => TimeSpan.Zero,
-                RetryHelper.IsTransientDbException,
-                OnPolicyRetry,
-                ct);
+            shares[address] = shares.TryGetValue(address, out var existingShares)
+                ? existingShares + shareDiffAdjusted
+                : shareDiffAdjusted;
 
-            inclusive = false;
-            currentPage++;
+            var score = (decimal) (shareDiffAdjusted / share.NetworkDifficulty);
+            var done = false;
 
-            for(var i = 0; !done && i < page.Length; i++)
+            // if accumulated score would cross threshold, cap it to the remaining value
+            if(accumulatedScore + score >= window)
             {
-                var share = page[i];
-
-                var address = share.Miner;
-                var shareDiffAdjusted = payoutHandler.AdjustShareDifficulty(share.Difficulty);
-
-                // record attributed shares for diagnostic purposes
-                if(!shares.ContainsKey(address))
-                    shares[address] = shareDiffAdjusted;
-                else
-                    shares[address] += shareDiffAdjusted;
-
-                var score = (decimal) (shareDiffAdjusted / share.NetworkDifficulty);
-
-                // if accumulated score would cross threshold, cap it to the remaining value
-                if(accumulatedScore + score >= window)
-                {
-                    score = window - accumulatedScore;
-                    shareCutOffDate = share.Created;
-                    done = true;
-                }
-
-                // calculate reward
-                var reward = score * blockReward / window;
-                accumulatedScore += score;
-                blockRewardRemaining -= reward;
-
-                // this should never happen
-                if(blockRewardRemaining <= 0 && !done)
-                    throw new OverflowException("blockRewardRemaining < 0");
-
-                if(reward > 0)
-                {
-                    // accumulate miner reward
-                    if(!rewards.ContainsKey(address))
-                        rewards[address] = reward;
-                    else
-                        rewards[address] += reward;
-                }
+                score = window - accumulatedScore;
+                shareCutOffDate = share.Created;
+                done = true;
             }
 
-            if(page.Length < pageSize)
-                break;
+            // calculate reward
+            var reward = score * blockReward / window;
+            accumulatedScore += score;
+            blockRewardRemaining -= reward;
 
-            before = page[^1].Created;
+            if(blockRewardRemaining <= 0 && !done)
+                throw new OverflowException("blockRewardRemaining < 0");
+
+            if(reward > 0)
+            {
+                rewards[address] = rewards.TryGetValue(address, out var existingReward)
+                    ? existingReward + reward
+                    : reward;
+            }
+
+            if(done)
+                break;
         }
 
-        logger.LogInformation("Balance-calculation for block {BlockHeight} completed with accumulated score {Score:0.####} ({Percent:0.#}%)",
-            block.BlockHeight, accumulatedScore, (accumulatedScore / window) * 100);
-
-        return shareCutOffDate;
+        return new PplnsCalculationResult(shareCutOffDate, accumulatedScore, shares, rewards);
     }
 
     private void OnPolicyRetry(Exception ex, TimeSpan _, int retry)

@@ -116,21 +116,49 @@ public class ShareRecorder : BackgroundService
 
     private async Task PersistSharesCoreAsync(IList<Share> shares)
     {
-        await cf.RunTx(async (con, tx) =>
+        var utcDates = ExtractUtcDates(shares);
+        if(!shareRepo.AreAllPartitionsEnsured(utcDates))
+            await cf.Run(con => shareRepo.EnsurePartitionsAsync(con, utcDates));
+
+        try
         {
-            var mapped = shares.Select(ModelMapper.ToPersistenceShare).ToArray();
-            await shareRepo.BatchInsertAsync(con, tx, mapped, CancellationToken.None);
-
-            foreach(var share in shares)
+            await cf.RunTx(async (con, tx) =>
             {
-                if(!share.IsBlockCandidate)
-                    continue;
+                var mapped = shares.Select(ModelMapper.ToPersistenceShare).ToArray();
+                await shareRepo.BatchInsertAsync(con, tx, mapped, CancellationToken.None);
 
-                var blockEntity = ModelMapper.ToPersistenceBlock(share);
-                blockEntity.Status = BlockStatus.Pending;
-                await blockRepo.InsertAsync(con, tx, blockEntity);
-            }
-        });
+                foreach(var share in shares)
+                {
+                    if(!share.IsBlockCandidate)
+                        continue;
+
+                    var blockEntity = ModelMapper.ToPersistenceBlock(share);
+                    blockEntity.Status = BlockStatus.Pending;
+                    await blockRepo.InsertAsync(con, tx, blockEntity);
+                }
+            });
+        }
+        catch
+        {
+            shareRepo.InvalidateIdentityCache();
+            throw;
+        }
+    }
+
+    private static List<DateOnly> ExtractUtcDates(IList<Share> shares)
+    {
+        var dates = new List<DateOnly>(1);
+        foreach(var share in shares)
+        {
+            var utc = share.Created.Kind == DateTimeKind.Utc
+                ? share.Created
+                : DateTime.SpecifyKind(share.Created, DateTimeKind.Utc);
+            var date = DateOnly.FromDateTime(utc);
+            if(!dates.Contains(date))
+                dates.Add(date);
+        }
+
+        return dates;
     }
 
     private void OnPolicyRetry(Exception ex, TimeSpan timeSpan, int retry)
@@ -264,6 +292,22 @@ public class ShareRecorder : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         logger.LogInformation("Online");
+
+        var todayUtc = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+        try
+        {
+            await cf.Run(con => shareRepo.EnsurePartitionsForRangeAsync(
+                con, todayUtc.AddDays(-1), todayUtc.AddDays(7), stoppingToken), stoppingToken);
+        }
+        catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested)
+        {
+            logger.LogInformation("Offline");
+            return;
+        }
+        catch(Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to pre-create share partitions on startup; will retry on batch insert");
+        }
 
         var batch = new List<Share>(BatchSize);
 

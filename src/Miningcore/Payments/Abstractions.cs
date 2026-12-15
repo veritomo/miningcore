@@ -6,5 +6,5 @@ namespace Miningcore.Payments;
 
 public interface IPayoutScheme
 {
-    Task UpdateBalancesAsync(NpgsqlConnection con, NpgsqlTransaction tx, BitcoinPool pool, BitcoinPayoutHandler payoutHandler, Block block, long blockReward, CancellationToken ct);
+    Task<DateTime?> UpdateBalancesAsync(NpgsqlConnection con, NpgsqlTransaction tx, BitcoinPool pool, BitcoinPayoutHandler payoutHandler, Block block, long blockReward, CancellationToken ct);
 }

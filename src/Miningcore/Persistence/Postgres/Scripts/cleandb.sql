@@ -1,1 +1,1 @@
-﻿DROP TABLE IF EXISTS shares, blocks, balances, balance_changes, miner_settings, payments, poolstats, minerstats;
+﻿DROP TABLE IF EXISTS shares, workers, miners, blocks, balances, balance_changes, miner_settings, payments, poolstats, minerstats;

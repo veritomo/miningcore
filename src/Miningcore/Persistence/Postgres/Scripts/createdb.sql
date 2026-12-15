@@ -1,21 +1,38 @@
 SET ROLE miningcore;
 
+CREATE TABLE miners
+(
+	id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	address TEXT NOT NULL UNIQUE,
+	created TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE workers
+(
+	id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	miner_id INT NOT NULL REFERENCES miners(id),
+	name TEXT NOT NULL,
+	last_ip TEXT NULL,
+	last_useragent TEXT NULL,
+	last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+	CONSTRAINT workers_miner_name_unique UNIQUE (miner_id, name)
+);
+
+CREATE INDEX idx_workers_miner_last_seen ON workers (miner_id, last_seen DESC);
+
 CREATE TABLE shares
 (
 	blockheight BIGINT NOT NULL,
 	difficulty DOUBLE PRECISION NOT NULL,
 	networkdifficulty DOUBLE PRECISION NOT NULL,
-	miner TEXT NOT NULL,
-	worker TEXT NULL,
-	useragent TEXT NULL,
-	ipaddress TEXT NOT NULL,
-	source TEXT NULL,
+	miner_id INT NOT NULL,
+	worker_id INT NOT NULL,
 	created TIMESTAMPTZ NOT NULL
-);
+) PARTITION BY RANGE (created);
 
-CREATE INDEX IDX_SHARES_MINER on shares(miner);
-CREATE INDEX IDX_SHARES_CREATED ON shares(created);
-CREATE INDEX IDX_SHARES_MINER_DIFFICULTY on shares(miner, difficulty);
+CREATE INDEX idx_shares_created_brin ON shares USING brin (created);
+CREATE INDEX idx_shares_miner_created ON shares (miner_id, created DESC);
 
 CREATE TABLE blocks
 (
@@ -29,7 +46,6 @@ CREATE TABLE blocks
 	transactionconfirmationdata TEXT NOT NULL,
 	miner TEXT NULL,
 	reward BIGINT NULL,
-	source TEXT NULL,
 	hash TEXT NULL,
 	created TIMESTAMPTZ NOT NULL,
 

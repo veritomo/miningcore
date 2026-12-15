@@ -9,6 +9,5 @@ public record Share
     public double Difficulty { get; init; }
     public double NetworkDifficulty { get; init; }
     public string IpAddress { get; init; } = string.Empty;
-    public string Source { get; init; } = string.Empty;
     public DateTime Created { get; init; }
 }

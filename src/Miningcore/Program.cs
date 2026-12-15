@@ -6,19 +6,13 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Console;
 using Miningcore.Api;
 using Miningcore.Api.Middlewares;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Configuration;
-using Miningcore.Extensions;
 using Miningcore.Mining;
 using Miningcore.Serialization;
 using Miningcore.Util;
@@ -110,7 +104,7 @@ public class Program : BackgroundService
                 var apiLogger = app.Services.GetRequiredService<ILogger<Program>>();
                 ConfigureApiPipeline(app, clusterConfig, apiLogger);
 
-                apiLogger.LogInformation("Metrics API listening on http{Scheme}://{Address}:{Port}/metrics",
+                apiLogger.LogInformation("HTTP API listening on http{Scheme}://{Address}:{Port} (OpenAPI: /openapi/v1.json, Health: /health/live, /health/ready, Metrics: /metrics)",
                     apiTlsEnable ? "s" : "", address, port);
 
                 host = app;
@@ -201,6 +195,13 @@ public class Program : BackgroundService
             options.SerializerOptions.TypeInfoResolverChain.Insert(0, MiningcoreJsonContext.Default);
         });
 
+        services.AddProblemDetails();
+        services.AddOpenApi();
+        services.AddHealthChecks()
+            .AddCheck("self", static () => HealthCheckResult.Healthy(), tags: ["live"])
+            .AddCheck<PostgresHealthCheck>("postgres", tags: ["ready"])
+            .AddCheck<PoolReadinessHealthCheck>("pool", tags: ["ready"]);
+
         services.AddResponseCompression();
         services.AddCors();
 
@@ -214,7 +215,13 @@ public class Program : BackgroundService
             {
                 options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
                 options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-                    RateLimitPartition.GetFixedWindowLimiter(
+                {
+                    var path = context.Request.Path;
+                    if(path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase) ||
+                       path.StartsWithSegments("/metrics", StringComparison.OrdinalIgnoreCase))
+                        return RateLimitPartition.GetNoLimiter("infra");
+
+                    return RateLimitPartition.GetFixedWindowLimiter(
                         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
                         _ => new FixedWindowRateLimiterOptions
                         {
@@ -222,16 +229,18 @@ public class Program : BackgroundService
                             Window = TimeSpan.FromSeconds(windowSeconds),
                             AutoReplenishment = true,
                             QueueLimit = 0
-                        }));
+                        });
+                });
             });
         }
     }
 
     internal static void ConfigureApiPipeline(WebApplication app, ClusterConfig config, ILogger logger)
     {
-        app.UseMiddleware<ApiExceptionHandlingMiddleware>();
+        app.UseExceptionHandler();
+        app.UseStatusCodePages();
 
-        UseIpWhiteList(app, logger, config, true, ["/api/admin"], config.Api?.AdminIpWhitelist);
+        UseIpWhiteList(app, logger, config, true, ["/api/v1/admin"], config.Api?.AdminIpWhitelist);
         UseIpWhiteList(app, logger, config, true, ["/metrics"], config.Api?.MetricsIpWhitelist);
 
         app.UseResponseCompression();
@@ -241,6 +250,19 @@ public class Program : BackgroundService
             app.UseRateLimiter();
 
         app.UseMiddleware<ApiRequestMetricsMiddleware>();
+
+        app.MapOpenApi();
+
+        app.MapHealthChecks("/health/live", new HealthCheckOptions
+        {
+            Predicate = static check => check.Tags.Contains("live")
+        });
+
+        app.MapHealthChecks("/health/ready", new HealthCheckOptions
+        {
+            Predicate = static check => check.Tags.Contains("ready")
+        });
+
         app.MapMiningcoreApi(config);
     }
 
@@ -251,7 +273,7 @@ public class Program : BackgroundService
         this.logger = logger;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken ct)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if(isShareRecoveryMode)
         {
@@ -264,19 +286,19 @@ public class Program : BackgroundService
                 clusterConfig.InstanceId.Value,
                 !string.IsNullOrEmpty(clusterConfig.ClusterName) ? $" [{clusterConfig.ClusterName}]" : string.Empty);
 
-        await Guard(() => RunPool(ct), ex =>
+        await Guard(() => RunPool(stoppingToken), ex =>
         {
             switch(ex)
             {
                 case PoolStartupException pse:
-                {
-                    logger.LogError("{Message}", pse.Message);
+                    {
+                        logger.LogError("{Message}", pse.Message);
 
-                    logger.LogError("Cluster cannot start. Good Bye!");
+                        logger.LogError("Cluster cannot start. Good Bye!");
 
-                    hal.StopApplication();
-                    break;
-                }
+                        hal.StopApplication();
+                        break;
+                    }
 
                 default:
                     throw ex;
@@ -512,10 +534,8 @@ public class Program : BackgroundService
     {
         var ipList = whitelist?.Select(IPAddress.Parse).ToList();
         if(defaultToLoopback && (ipList == null || ipList.Count == 0))
-            ipList = new List<IPAddress>(new[]
-            {
-                IPAddress.Loopback, IPAddress.IPv6Loopback, IPUtils.IPv4LoopBackOnIPv6
-            });
+            ipList = [IPAddress.Loopback, IPAddress.IPv6Loopback, IPUtils.IPv4LoopBackOnIPv6
+];
 
         if(ipList is { Count: > 0 })
         {

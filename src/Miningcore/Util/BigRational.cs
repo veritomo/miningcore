@@ -84,7 +84,7 @@ public struct BigRational : IComparable, IComparable<BigRational>, IDeserializat
     private static readonly BigInteger s_bnDecimalMaxValue = (BigInteger) decimal.MaxValue;
     private static readonly BigInteger s_bnDecimalMinValue = (BigInteger) decimal.MinValue;
 
-    private const string c_solidus = @"/";
+    private const char c_solidus = '/';
 
     #endregion Members for Internal Support
 
@@ -146,7 +146,7 @@ public struct BigRational : IComparable, IComparable<BigRational>, IDeserializat
         if(obj == null)
             return 1;
         if(obj is not BigRational rational)
-            throw new ArgumentException("Argument must be of type BigRational", "obj");
+            throw new ArgumentException("Argument must be of type BigRational", nameof(obj));
         return Compare(this, rational);
     }
 
@@ -724,8 +724,7 @@ public struct BigRational : IComparable, IComparable<BigRational>, IDeserializat
 
     void ISerializable.GetObjectData(SerializationInfo info, StreamingContext context)
     {
-        if(info == null)
-            throw new ArgumentNullException(nameof(info));
+        ArgumentNullException.ThrowIfNull(info);
 
         info.AddValue("Numerator", m_numerator);
         info.AddValue("Denominator", Denominator);
@@ -733,8 +732,7 @@ public struct BigRational : IComparable, IComparable<BigRational>, IDeserializat
 
     private BigRational(SerializationInfo info, StreamingContext context)
     {
-        if(info == null)
-            throw new ArgumentNullException(nameof(info));
+        ArgumentNullException.ThrowIfNull(info);
 
         m_numerator = (BigInteger) (info.GetValue("Numerator", typeof(BigInteger)) ?? throw new SerializationException("Missing Numerator"));
         Denominator = (BigInteger) (info.GetValue("Denominator", typeof(BigInteger)) ?? throw new SerializationException("Missing Denominator"));
@@ -806,97 +804,6 @@ public struct BigRational : IComparable, IComparable<BigRational>, IDeserializat
             man |= 0x0010000000000000; // mask in the implied leading 53rd significand bit
             exp -= 1075;
         }
-    }
-
-    private static double GetDoubleFromParts(int sign, int exp, ulong man)
-    {
-        DoubleUlong du;
-        du.dbl = 0;
-
-        if(man == 0)
-        {
-            du.uu = 0;
-        }
-        else
-        {
-            // Normalize so that 0x0010 0000 0000 0000 is the highest bit set
-            var cbitShift = CbitHighZero(man) - 11;
-            if(cbitShift < 0)
-                man >>= -cbitShift;
-            else
-                man <<= cbitShift;
-
-            // Move the point to just behind the leading 1: 0x001.0 0000 0000 0000
-            // (52 bits) and skew the exponent (by 0x3FF == 1023)
-            exp += 1075;
-
-            if(exp >= 0x7FF)
-            {
-                // Infinity
-                du.uu = 0x7FF0000000000000;
-            }
-            else if(exp <= 0)
-            {
-                // Denormalized
-                exp--;
-                if(exp < -52)
-                    du.uu = 0;
-                else
-                    du.uu = man >> -exp;
-            }
-            else
-            {
-                // Mask off the implicit high bit
-                du.uu = (man & 0x000FFFFFFFFFFFFF) | ((ulong) exp << 52);
-            }
-        }
-
-        if(sign < 0)
-            du.uu |= 0x8000000000000000;
-
-        return du.dbl;
-    }
-
-    private static int CbitHighZero(ulong uu)
-    {
-        if((uu & 0xFFFFFFFF00000000) == 0)
-            return 32 + CbitHighZero((uint) uu);
-        return CbitHighZero((uint) (uu >> 32));
-    }
-
-    private static int CbitHighZero(uint u)
-    {
-        if(u == 0)
-            return 32;
-
-        var cbit = 0;
-        if((u & 0xFFFF0000) == 0)
-        {
-            cbit += 16;
-            u <<= 16;
-        }
-
-        if((u & 0xFF000000) == 0)
-        {
-            cbit += 8;
-            u <<= 8;
-        }
-
-        if((u & 0xF0000000) == 0)
-        {
-            cbit += 4;
-            u <<= 4;
-        }
-
-        if((u & 0xC0000000) == 0)
-        {
-            cbit += 2;
-            u <<= 2;
-        }
-
-        if((u & 0x80000000) == 0)
-            cbit += 1;
-        return cbit;
     }
 
     #endregion static helper methods

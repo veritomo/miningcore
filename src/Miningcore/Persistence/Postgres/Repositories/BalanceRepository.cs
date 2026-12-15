@@ -77,7 +77,7 @@ public class BalanceRepository
             });
         }
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<int> GetBalanceChangeCountByTagAsync(NpgsqlConnection con, NpgsqlTransaction tx, string tag)
@@ -114,6 +114,6 @@ public class BalanceRepository
             });
         }
 
-        return list.ToArray();
+        return [.. list];
     }
 }

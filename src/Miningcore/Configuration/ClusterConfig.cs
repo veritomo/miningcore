@@ -1,7 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
-using System.Text.Json.Serialization;
-using Miningcore.Blockchain.Bitcoin;
 
 namespace Miningcore.Configuration;
 
@@ -224,7 +222,7 @@ public partial class ClusterPaymentProcessingConfig
     /// <summary>
     /// Indentifier used in coinbase transactions to identify the pool
     /// </summary>
-    public string? CoinbaseString  { get; set; }
+    public string? CoinbaseString { get; set; }
 }
 
 public partial class PersistenceConfig
@@ -321,7 +319,7 @@ public class Statistics
 public partial class PoolConfig
 {
     [Required]
-    public Dictionary<int, PoolEndpoint> Ports { get; set; } = new();
+    public Dictionary<int, PoolEndpoint> Ports { get; set; } = [];
 
     [Required]
     public DaemonEndpointConfig[] Daemons { get; set; } = [];

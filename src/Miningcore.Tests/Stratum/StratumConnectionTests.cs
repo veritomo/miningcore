@@ -1,8 +1,6 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -24,7 +22,7 @@ public class StratumConnectionTests : TestBase
     [Fact]
     public async Task ProcessRequest_Handle_Valid_Request()
     {
-        var connection = new StratumConnection(logger, clock, ConnectionId, false);
+        using var connection = new StratumConnection(logger, clock, ConnectionId, false);
 
         Task handler(StratumConnection con, JsonRpcRequest request, CancellationToken ct)
         {
@@ -41,9 +39,9 @@ public class StratumConnectionTests : TestBase
         }
 
         await connection.ProcessRequestAsync(
-            CancellationToken.None,
             handler,
-            new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(requestString)));
+            new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(requestString)),
+            CancellationToken.None);
     }
 
     [Fact]
@@ -51,7 +49,7 @@ public class StratumConnectionTests : TestBase
     {
         const string invalidRequestString = "foo bar\n";
 
-        var connection = new StratumConnection(logger, clock, ConnectionId, false);
+        using var connection = new StratumConnection(logger, clock, ConnectionId, false);
         var callCount = 0;
 
         Task handler(StratumConnection con, JsonRpcRequest request, CancellationToken ct)
@@ -61,9 +59,9 @@ public class StratumConnectionTests : TestBase
         }
 
         await Assert.ThrowsAnyAsync<JsonException>(() => connection.ProcessRequestAsync(
-            CancellationToken.None,
             handler,
-            new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(invalidRequestString))));
+            new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(invalidRequestString)),
+            CancellationToken.None));
 
         Assert.Equal(0, callCount);
     }
@@ -71,7 +69,7 @@ public class StratumConnectionTests : TestBase
     [Fact]
     public async Task ProcessRequest_Honor_CancellationToken()
     {
-        var connection = new StratumConnection(logger, clock, ConnectionId, false);
+        using var connection = new StratumConnection(logger, clock, ConnectionId, false);
         var callCount = 0;
 
         async Task handler(StratumConnection con, JsonRpcRequest request, CancellationToken ct)
@@ -84,9 +82,9 @@ public class StratumConnectionTests : TestBase
         using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(20));
 
         await Assert.ThrowsAnyAsync<TaskCanceledException>(() => connection.ProcessRequestAsync(
-            cts.Token,
             handler,
-            new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(requestString))));
+            new ReadOnlySequence<byte>(Encoding.UTF8.GetBytes(requestString)),
+            cts.Token));
 
         Assert.Equal(1, callCount);
     }

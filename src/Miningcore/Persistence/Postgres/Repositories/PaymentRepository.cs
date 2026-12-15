@@ -74,7 +74,7 @@ public class PaymentRepository
         while(await reader.ReadAsync(ct))
             list.Add(ReadPayment(reader));
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<BalanceChange[]> PageBalanceChangesAsync(NpgsqlConnection con, string address, int page, int pageSize, CancellationToken ct)
@@ -102,7 +102,7 @@ public class PaymentRepository
             });
         }
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<AmountByDate[]> PageMinerPaymentsByDayAsync(NpgsqlConnection con, string address, int page, int pageSize, CancellationToken ct)
@@ -128,7 +128,7 @@ public class PaymentRepository
             });
         }
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<uint> GetPaymentsCountAsync(NpgsqlConnection con, string? address, CancellationToken ct)

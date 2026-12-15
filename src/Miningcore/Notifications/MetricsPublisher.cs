@@ -5,7 +5,7 @@ using System.Text;
 
 namespace Miningcore.Notifications;
 
-public class MetricsPublisher : IDisposable
+public sealed class MetricsPublisher : IDisposable
 {
     public const string MeterName = "Miningcore";
 
@@ -16,8 +16,6 @@ public class MetricsPublisher : IDisposable
     private readonly Histogram<double> rpcRequestDuration;
     private readonly Histogram<double> stratumRequestDuration;
     private readonly Histogram<double> apiRequestDuration;
-    private readonly ObservableGauge<int> poolConnectionsGauge;
-    private readonly ObservableGauge<double> poolHashrateGauge;
 
     private int poolConnections;
     private double poolHashrate;
@@ -57,12 +55,12 @@ public class MetricsPublisher : IDisposable
             unit: "ms",
             description: "API request execution time ms");
 
-        poolConnectionsGauge = meter.CreateObservableGauge(
+        _ = meter.CreateObservableGauge(
             "miningcore_pool_connections",
             () => Volatile.Read(ref poolConnections),
             description: "Number of active Stratum connections");
 
-        poolHashrateGauge = meter.CreateObservableGauge(
+        _ = meter.CreateObservableGauge(
             "miningcore_pool_hashrate",
             () => Volatile.Read(ref poolHashrate),
             description: "Pool hashrate");
@@ -151,6 +149,7 @@ public class MetricsPublisher : IDisposable
     public void Dispose()
     {
         meter.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private static void WriteMetricHeader(StringBuilder sb, string name, string type, string help)

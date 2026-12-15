@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
-using Miningcore.Api.Requests;
-using Miningcore.Api.Responses;
+using Microsoft.AspNetCore.Mvc;
+using Miningcore.Api.Contracts;
 using Miningcore.Blockchain;
 using Miningcore.Blockchain.Bitcoin;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
@@ -74,22 +74,20 @@ public static class MiningcoreJson
 [JsonSerializable(typeof(Dictionary<string, decimal>), TypeInfoPropertyName = "DictionaryStringDecimal")]
 [JsonSerializable(typeof(Dictionary<string, long>), TypeInfoPropertyName = "DictionaryStringInt64")]
 [JsonSerializable(typeof(Dictionary<string, JsonElement>), TypeInfoPropertyName = "DictionaryStringJsonElement")]
-[JsonSerializable(typeof(UpdateMinerSettingsRequest))]
-[JsonSerializable(typeof(AdminGcStats))]
-[JsonSerializable(typeof(GetPoolResponse))]
-[JsonSerializable(typeof(GetPoolStatsResponse))]
-[JsonSerializable(typeof(MinerPerformanceStats[]))]
-[JsonSerializable(typeof(Miningcore.Api.Responses.Block[]), TypeInfoPropertyName = "ApiBlockArray")]
-[JsonSerializable(typeof(PagedResultResponse<Miningcore.Api.Responses.Block[]>), TypeInfoPropertyName = "PagedApiBlockArray")]
-[JsonSerializable(typeof(Miningcore.Api.Responses.Payment[]), TypeInfoPropertyName = "ApiPaymentArray")]
-[JsonSerializable(typeof(PagedResultResponse<Miningcore.Api.Responses.Payment[]>), TypeInfoPropertyName = "PagedApiPaymentArray")]
-[JsonSerializable(typeof(Miningcore.Api.Responses.MinerStats))]
-[JsonSerializable(typeof(BalanceChange[]))]
-[JsonSerializable(typeof(PagedResultResponse<BalanceChange[]>))]
-[JsonSerializable(typeof(Miningcore.Persistence.Model.Projections.AmountByDate[]))]
-[JsonSerializable(typeof(PagedResultResponse<Miningcore.Persistence.Model.Projections.AmountByDate[]>))]
-[JsonSerializable(typeof(Miningcore.Api.Responses.WorkerPerformanceStatsContainer[]))]
-[JsonSerializable(typeof(MinerSettings))]
+[JsonSerializable(typeof(ProblemDetails))]
+[JsonSerializable(typeof(HttpValidationProblemDetails))]
+[JsonSerializable(typeof(PoolOverviewResponse))]
+[JsonSerializable(typeof(PoolHashratePoint[]))]
+[JsonSerializable(typeof(PagedResponse<BlockSummary>))]
+[JsonSerializable(typeof(PagedResponse<PayoutSummary>))]
+[JsonSerializable(typeof(AddressHashrateSummary[]))]
+[JsonSerializable(typeof(AddressOverviewResponse))]
+[JsonSerializable(typeof(WorkerSnapshot[]))]
+[JsonSerializable(typeof(PagedResponse<DailyEarningsEntry>))]
+[JsonSerializable(typeof(PagedResponse<LedgerEntry>))]
+[JsonSerializable(typeof(AddressSettingsResponse))]
+[JsonSerializable(typeof(UpdateAddressSettingsRequest))]
+[JsonSerializable(typeof(AdminUpdateAddressSettingsRequest))]
 public partial class MiningcoreJsonContext : JsonSerializerContext
 {
 }

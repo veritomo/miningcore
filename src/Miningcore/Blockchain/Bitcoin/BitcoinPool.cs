@@ -2,12 +2,9 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Miningcore.Banning;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
-using Miningcore.JsonRpc;
 using Miningcore.Mapping;
 using Miningcore.Mining;
 using Miningcore.Notifications;
@@ -26,7 +23,6 @@ public class BitcoinPool : StratumServer
 {
     public BitcoinPool(
         IServiceProvider serviceProvider,
-        JsonSerializerOptions serializerOptions,
         NpgsqlDataSource cf,
         StatsRepository statsRepo,
         TimeProvider clock,
@@ -36,7 +32,6 @@ public class BitcoinPool : StratumServer
         ILoggerFactory loggerFactory) :
         base(serviceProvider, metrics, clock)
     {
-        Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(cf);
         Contract.RequiresNonNull(statsRepo);
         Contract.RequiresNonNull(shareRecorder);
@@ -44,7 +39,6 @@ public class BitcoinPool : StratumServer
         Contract.RequiresNonNull(clusterConfig.Pool);
         Contract.RequiresNonNull(loggerFactory);
 
-        this.serializerOptions = serializerOptions;
         this.cf = cf;
         this.statsRepo = statsRepo;
         this.shareRecorder = shareRecorder;
@@ -53,7 +47,6 @@ public class BitcoinPool : StratumServer
         logger = loggerFactory.CreateLogger<BitcoinPool>();
     }
 
-    private readonly JsonSerializerOptions serializerOptions;
     private readonly NpgsqlDataSource cf;
     private readonly StatsRepository statsRepo;
     private readonly ShareRecorder shareRecorder;
@@ -89,10 +82,10 @@ public class BitcoinPool : StratumServer
         return null;
     }
 
-    protected override void OnConnect(StratumConnection connection, IPEndPoint ipEndPoint)
+    protected override void OnConnect(StratumConnection connection, IPEndPoint portItem1)
     {
         var context = new BitcoinWorkerContext();
-        var poolEndpoint = poolConfig.Ports[ipEndPoint.Port];
+        var poolEndpoint = poolConfig.Ports[portItem1.Port];
         var varDiff = poolEndpoint.VarDiff;
 
         context.Init(poolEndpoint.Difficulty, varDiff, clock);
@@ -221,7 +214,7 @@ public class BitcoinPool : StratumServer
             var lastActivityAgo = clock.GetUtcNow().UtcDateTime - connection.Context.LastActivity;
 
             if(lastActivityAgo.TotalSeconds > poolConfig.ClientConnectionTimeout)
-                throw new Exception("Detected zombie-worker (idle-timeout exceeded)");
+                throw new TimeoutException("Detected zombie-worker (idle-timeout exceeded)");
         }
     }
 
@@ -237,7 +230,7 @@ public class BitcoinPool : StratumServer
         {
             logger.LogDebug("Loading pool stats");
 
-            var stats = await cf.Run(con => statsRepo.GetLastPoolStatsAsync(con, ct));
+            var stats = await cf.Run(con => statsRepo.GetLastPoolStatsAsync(con, ct), ct);
 
             if(stats != null)
             {
@@ -326,8 +319,8 @@ Current Block Height:   {blockchainStats.BlockHeight}
 Current Connect Peers:  {blockchainStats.ConnectedPeers}
 Network Difficulty:     {(blockchainStats.NetworkDifficulty > 1000 ? FormatUtil.FormatQuantity(blockchainStats.NetworkDifficulty) : blockchainStats.NetworkDifficulty)}
 Network Hash Rate:      {FormatUtil.FormatHashrate(blockchainStats.NetworkHashrate)}
-Stratum Port(s):        {(poolConfig.Ports?.Any() == true ? string.Join(", ", poolConfig.Ports.Keys) : string.Empty)}
-Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfig.RewardRecipients.Where(x => x.Type != "dev").Sum(x => x.Percentage) : 0)}%
+Stratum Port(s):        {(poolConfig.Ports?.Count > 0 ? string.Join(", ", poolConfig.Ports.Keys) : string.Empty)}
+Pool Fee:               {(poolConfig.RewardRecipients?.Length > 0 ? poolConfig.RewardRecipients.Where(x => x.Type != "dev").Sum(x => x.Percentage) : 0)}%
 ";
 
         logger.LogInformation("{PoolInfo}", msg);
@@ -581,7 +574,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
     }
 
     private void ConfigureVersionRolling(StratumConnection connection, BitcoinWorkerContext context,
-        IReadOnlyDictionary<string, JsonElement> extensionParams, Dictionary<string, object> result)
+        Dictionary<string, JsonElement> extensionParams, Dictionary<string, object> result)
     {
         var requestedMask = BitcoinConstants.VersionRollingPoolMask;
 
@@ -598,7 +591,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
     }
 
     private void ConfigureMinimumDiff(StratumConnection connection, BitcoinWorkerContext context,
-        IReadOnlyDictionary<string, JsonElement> extensionParams, Dictionary<string, object> result)
+        Dictionary<string, JsonElement> extensionParams, Dictionary<string, object> result)
     {
         var requestedDiff = extensionParams[BitcoinStratumExtensions.MinimumDiffValue].GetDouble();
 
@@ -694,6 +687,7 @@ Pool Fee:               {(poolConfig.RewardRecipients?.Any() == true ? poolConfi
     public PoolStats PoolStats => poolStats;
     public BlockchainStats NetworkStats => blockchainStats;
     public double ShareMultiplier => BitcoinConstants.ShareMultiplier;
+    public bool IsReady => Volatile.Read(ref currentJobParams) != null;
 
     public double HashrateFromShares(double shares, double interval)
     {

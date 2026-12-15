@@ -1,12 +1,8 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Threading.Channels;
-using Microsoft.Extensions.Logging;
 using Miningcore.Blockchain.Bitcoin.DaemonResponses;
 using Miningcore.Configuration;
-using Miningcore.Contracts;
 using Miningcore.Extensions;
-using Miningcore.JsonRpc;
 using Miningcore.Mining;
 using Miningcore.Notifications;
 using Miningcore.Rpc;
@@ -20,31 +16,27 @@ namespace Miningcore.Blockchain.Bitcoin;
 public class BitcoinJobManager
 {
     public BitcoinJobManager(
-        JsonSerializerOptions serializerOptions,
         TimeProvider clock,
         MetricsPublisher metrics,
         ILoggerFactory loggerFactory,
         BitcoinExtraNonceProvider extraNonceProvider)
     {
-        Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(clock);
         Contract.RequiresNonNull(metrics);
         Contract.RequiresNonNull(loggerFactory);
         Contract.RequiresNonNull(extraNonceProvider);
 
-        this.serializerOptions = serializerOptions;
         this.clock = clock;
         this.metrics = metrics;
         this.loggerFactory = loggerFactory;
         this.extraNonceProvider = extraNonceProvider;
     }
 
-    private readonly JsonSerializerOptions serializerOptions;
     private readonly TimeProvider clock;
     private readonly MetricsPublisher metrics;
     private readonly ILoggerFactory loggerFactory;
     private readonly BitcoinExtraNonceProvider extraNonceProvider;
-    private readonly List<BitcoinJob> validJobs = new();
+    private readonly List<BitcoinJob> validJobs = [];
     private readonly object jobLock = new();
 
     private readonly Channel<object> jobChannel = Channel.CreateBounded<object>(new BoundedChannelOptions(16)
@@ -66,7 +58,6 @@ public class BitcoinJobManager
     private int jobId;
     private int maxActiveJobs = 4;
     private bool hasInitialBlockTemplate;
-    private DateTime? lastJobRebroadcast;
     private bool hasSubmitBlockMethod;
     private bool coinbaseValidated;
     private TimeSpan jobRebroadcastTimeout;
@@ -104,20 +95,17 @@ public class BitcoinJobManager
             BitcoinCommands.GetBlockTemplate, ct, poolConfig.GBTArgs ?? (object) GetBlockTemplateParams());
     }
 
-    private RpcResponse<BlockTemplate> GetBlockTemplateFromJson(string json)
+    private static RpcResponse<BlockTemplate> GetBlockTemplateFromJson(string json)
     {
         var result = JsonSerializer.Deserialize(json, MiningcoreJsonContext.Default.JsonRpcResponse);
 
         return new RpcResponse<BlockTemplate>(result!.ResultAs<BlockTemplate>()!);
     }
 
-    private async Task<(bool IsNew, bool Force)> UpdateJob(CancellationToken ct, bool forceUpdate, string? via = null, string? json = null)
+    private async Task<(bool IsNew, bool Force)> UpdateJob(bool forceUpdate, string? via = null, string? json = null, CancellationToken ct = default)
     {
         try
         {
-            if(forceUpdate)
-                lastJobRebroadcast = clock.GetUtcNow().UtcDateTime;
-
             var response = string.IsNullOrEmpty(json) ?
                 await GetBlockTemplateAsync(ct) :
                 GetBlockTemplateFromJson(json);
@@ -227,7 +215,7 @@ public class BitcoinJobManager
     {
         while(!hasInitialBlockTemplate && !ct.IsCancellationRequested)
         {
-            var (isNew, force) = await UpdateJob(ct, false, JobRefreshBy.Initial);
+            var (isNew, force) = await UpdateJob(false, JobRefreshBy.Initial, ct: ct);
 
             if(isNew || force)
             {
@@ -279,7 +267,7 @@ public class BitcoinJobManager
                             triggeredByBlock = true;
                         }
                     }
-                    catch(OperationCanceledException) when (!ct.IsCancellationRequested)
+                    catch(OperationCanceledException) when(!ct.IsCancellationRequested)
                     {
                         // Timer deadline elapsed
                     }
@@ -319,7 +307,7 @@ public class BitcoinJobManager
                     nextRebroadcast = clock.GetUtcNow() + jobRebroadcastTimeout;
                 }
 
-                var (isNew, force) = await UpdateJob(ct, forceUpdate, via);
+                var (isNew, force) = await UpdateJob(forceUpdate, via, ct: ct);
                 if(isNew || force)
                 {
                     if(isNew)
@@ -389,7 +377,7 @@ public class BitcoinJobManager
             {
                 var errors = results.Where(x => x.Error != null).ToArray();
 
-                if(errors.Any())
+                if(errors.Length > 0)
                     logger.LogWarning("Error(s) refreshing network stats: {Errors}", string.Join(", ", errors.Select(y => y.Error!.Message)));
             }
 
@@ -562,7 +550,7 @@ public class BitcoinJobManager
                     requests[i].Method != BitcoinCommands.GetAddressInfo)
                 .ToArray();
 
-            if(errors.Any())
+            if(errors.Length > 0)
                 throw new PoolStartupException($"Init RPC failed: {string.Join(", ", errors.Select(y => y.Error!.Message))}");
         }
 
@@ -622,7 +610,7 @@ public class BitcoinJobManager
         if(pc.MaxActiveJobs.HasValue)
             maxActiveJobs = pc.MaxActiveJobs.Value;
 
-        rpc = new RpcClient(pc.Daemons.First(), serializerOptions, metrics);
+        rpc = new RpcClient(pc.Daemons.First(), metrics);
     }
 
     public async Task StartAsync(CancellationToken ct)
@@ -646,11 +634,11 @@ public class BitcoinJobManager
 
         context.ExtraNonce1 = extraNonceProvider.Next();
 
-        return new object[]
-        {
+        return
+        [
             context.ExtraNonce1,
             BitcoinConstants.ExtranoncePlaceHolderLength - BitcoinExtraNonceProvider.ByteSize,
-        };
+        ];
     }
 
     public async ValueTask<Share> SubmitShareAsync(StratumConnection worker, object submission, CancellationToken ct)

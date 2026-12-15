@@ -1,5 +1,3 @@
-using Microsoft.Extensions.Logging;
-
 namespace Miningcore.Util;
 
 public static class LogUtil

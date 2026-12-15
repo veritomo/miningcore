@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using Microsoft.Extensions.Logging;
 using Miningcore.Configuration;
 using Miningcore.Extensions;
 using Miningcore.JsonRpc;
@@ -19,17 +18,14 @@ namespace Miningcore.Rpc;
 /// </summary>
 public class RpcClient
 {
-    public RpcClient(DaemonEndpointConfig endPoint, JsonSerializerOptions serializerOptions, MetricsPublisher metrics)
+    public RpcClient(DaemonEndpointConfig endPoint, MetricsPublisher metrics)
     {
-        Contract.RequiresNonNull(serializerOptions);
         Contract.RequiresNonNull(metrics);
 
         config = endPoint;
-        this.serializerOptions = serializerOptions;
         this.metrics = metrics;
     }
 
-    private readonly JsonSerializerOptions serializerOptions;
     protected readonly DaemonEndpointConfig config;
     private readonly MetricsPublisher metrics;
 
@@ -48,7 +44,7 @@ public class RpcClient
 
         try
         {
-            var response = await RequestAsync(logger, ct, config, method, payload);
+            var response = await RequestAsync(logger, config, method, payload, ct);
 
             if(response.Result is JsonElement element)
             {
@@ -89,22 +85,20 @@ public class RpcClient
 
         try
         {
-            var response = await BatchRequestAsync(logger, ct, config, batch);
+            var response = await BatchRequestAsync(logger, config, batch, ct);
 
-            return response
-                .Select(x => new RpcResponse<JsonElement?>(x.Result as JsonElement?, x.Error))
-                .ToArray();
+            return [.. response.Select(x => new RpcResponse<JsonElement?>(x.Result as JsonElement?, x.Error))];
         }
 
         catch(Exception ex)
         {
-            return Enumerable.Repeat(new RpcResponse<JsonElement?>(null, new JsonRpcError(-500, ex.Message, null, ex)), batch.Length).ToArray();
+            return [.. Enumerable.Repeat(new RpcResponse<JsonElement?>(null, new JsonRpcError(-500, ex.Message, null, ex)), batch.Length)];
         }
     }
 
     #endregion // API-Surface
 
-    private async Task<JsonRpcResponse> RequestAsync(ILogger logger, CancellationToken ct, DaemonEndpointConfig endPoint, string method, object? payload)
+    private async Task<JsonRpcResponse> RequestAsync(ILogger logger, DaemonEndpointConfig endPoint, string method, object? payload, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
 
@@ -116,7 +110,7 @@ public class RpcClient
         var requestUrl = $"{protocol}://{endPoint.Host}:{endPoint.Port}";
 
         if(!string.IsNullOrEmpty(endPoint.HttpPath))
-            requestUrl += $"{(endPoint.HttpPath.StartsWith("/") ? string.Empty : "/")}{endPoint.HttpPath}";
+            requestUrl += $"{(endPoint.HttpPath.StartsWith('/') ? string.Empty : "/")}{endPoint.HttpPath}";
 
         using var request = new HttpRequestMessage(HttpMethod.Post, requestUrl);
         if(endPoint.Http2)
@@ -151,7 +145,7 @@ public class RpcClient
         return result;
     }
 
-    private async Task<JsonRpcResponse<JsonElement?>[]> BatchRequestAsync(ILogger logger, CancellationToken ct, DaemonEndpointConfig endPoint, RpcRequest[] batch)
+    private async Task<JsonRpcResponse<JsonElement?>[]> BatchRequestAsync(ILogger logger, DaemonEndpointConfig endPoint, RpcRequest[] batch, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
 
@@ -162,7 +156,7 @@ public class RpcClient
         var requestUrl = $"{protocol}://{endPoint.Host}:{endPoint.Port}";
 
         if(!string.IsNullOrEmpty(endPoint.HttpPath))
-            requestUrl += $"{(endPoint.HttpPath.StartsWith("/") ? string.Empty : "/")}{endPoint.HttpPath}";
+            requestUrl += $"{(endPoint.HttpPath.StartsWith('/') ? string.Empty : "/")}{endPoint.HttpPath}";
 
         using var request = new HttpRequestMessage(HttpMethod.Post, requestUrl);
         if(endPoint.Http2)

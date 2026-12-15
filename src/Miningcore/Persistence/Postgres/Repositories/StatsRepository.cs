@@ -131,7 +131,7 @@ public class StatsRepository
             });
         }
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<MinerStats?> GetMinerStatsAsync(NpgsqlConnection con, NpgsqlTransaction tx, string miner, CancellationToken ct)
@@ -265,7 +265,7 @@ public class StatsRepository
             });
         }
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<WorkerPerformanceStatsContainer[]> GetMinerPerformanceBetweenThreeMinutelyAsync(NpgsqlConnection con, string miner,
@@ -298,7 +298,7 @@ public class StatsRepository
             });
         }
 
-        return list
+        return [.. list
             .GroupBy(x => x.Created)
             .Select(x => new WorkerPerformanceStatsContainer
             {
@@ -308,8 +308,7 @@ public class StatsRepository
                     Hashrate = y.Hashrate,
                     SharesPerSecond = y.SharesPerSecond
                 })
-            })
-            .ToArray();
+            })];
     }
 
     public Task<WorkerPerformanceStatsContainer[]> GetMinerPerformanceBetweenMinutelyAsync(NpgsqlConnection con, string miner,
@@ -351,7 +350,7 @@ public class StatsRepository
             });
         }
 
-        return list
+        return [.. list
             .GroupBy(x => x.Created)
             .Select(x => new WorkerPerformanceStatsContainer
             {
@@ -361,8 +360,7 @@ public class StatsRepository
                     Hashrate = y.Hashrate,
                     SharesPerSecond = y.SharesPerSecond
                 })
-            })
-            .ToArray();
+            })];
     }
 
     public async Task<MinerWorkerPerformanceStats[]> PagePoolMinersByHashrateAsync(NpgsqlConnection con,
@@ -403,7 +401,7 @@ public class StatsRepository
             });
         }
 
-        return list.ToArray();
+        return [.. list];
     }
 
     public async Task<int> DeletePoolStatsBeforeAsync(NpgsqlConnection con, DateTime date, CancellationToken ct)

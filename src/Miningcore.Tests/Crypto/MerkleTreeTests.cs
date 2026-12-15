@@ -1,7 +1,6 @@
+using System.Globalization;
 using Miningcore.Crypto;
 using Miningcore.Extensions;
-using System.Collections.Generic;
-using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using Xunit;
@@ -49,7 +48,7 @@ public class MerkleTreeTests : TestBase
 
         for(var i = 0; i < 100; i++)
         {
-            var value = Encoding.ASCII.GetBytes(i.ToString());
+            var value = Encoding.ASCII.GetBytes(i.ToString(CultureInfo.InvariantCulture));
             var hash = MerkelHash(value);
 
             hashesList.Add(hash);
@@ -79,7 +78,7 @@ public class MerkleTreeTests : TestBase
 
         for(var i = 0; i < 100; i++)
         {
-            var value = Encoding.ASCII.GetBytes(i.ToString());
+            var value = Encoding.ASCII.GetBytes(i.ToString(CultureInfo.InvariantCulture));
             var hash = MerkelHash(value);
             hashesList.Add(hash);
         }
@@ -109,10 +108,6 @@ public class MerkleTreeTests : TestBase
 
     private static byte[] MerkelHash(byte[] input)
     {
-        using(var hash = SHA256.Create())
-        {
-            var first = hash.ComputeHash(input, 0, input.Length);
-            return hash.ComputeHash(first);
-        }
+        return SHA256.HashData(SHA256.HashData(input));
     }
 }

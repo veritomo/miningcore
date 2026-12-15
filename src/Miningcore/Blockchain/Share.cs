@@ -23,11 +23,6 @@ public class Share
     public string? IpAddress { get; set; }
 
     /// <summary>
-    /// Submission source (pool, external stratum etc)
-    /// </summary>
-    public string? Source { get; set; }
-
-    /// <summary>
     /// Stratum difficulty assigned to the miner at the time the share was submitted/accepted (used for payout
     /// calculations)
     /// </summary>

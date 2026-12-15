@@ -677,7 +677,6 @@ public class BitcoinJobManager
         share.Miner = context.Miner;
         share.Worker = context.Worker;
         share.UserAgent = context.UserAgent;
-        share.Source = clusterConfig.ClusterName;
         share.Created = clock.GetUtcNow().UtcDateTime;
 
         if(share.IsBlockCandidate)

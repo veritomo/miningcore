@@ -12,7 +12,6 @@ public class Block
     public string TransactionConfirmationData { get; set; } = string.Empty;
     public string? Miner { get; set; }
     public long Reward { get; set; }
-    public string? Source { get; set; }
     public string? Hash { get; set; }
     public DateTime Created { get; set; }
 }

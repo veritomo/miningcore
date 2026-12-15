@@ -18,7 +18,6 @@ public static class ModelMapper
         Difficulty = src.Difficulty,
         NetworkDifficulty = src.NetworkDifficulty,
         IpAddress = src.IpAddress ?? string.Empty,
-        Source = src.Source ?? string.Empty,
         Created = src.Created
     };
 
@@ -29,7 +28,6 @@ public static class ModelMapper
         TransactionConfirmationData = src.TransactionConfirmationData ?? string.Empty,
         Miner = src.Miner,
         Reward = src.BlockReward,
-        Source = src.Source,
         Hash = src.BlockHash,
         Type = src.BlockType,
         Created = src.Created
@@ -93,7 +91,6 @@ public static class ModelMapper
         src.Reward,
         src.TransactionConfirmationData,
         src.Miner,
-        src.Source,
         src.Created);
 
     public static PayoutSummary ToPayoutSummary(Payment src) => new(

@@ -112,6 +112,8 @@ public class PayoutManager : BackgroundService
             {
                 logger.LogInformation("Processing payments for block {BlockHeight}", block.BlockHeight);
 
+                DateTime? shareCutOffDate = null;
+
                 await cf.RunTx(async (con, tx) =>
                 {
                     if(!block.Effort.HasValue)
@@ -122,7 +124,7 @@ public class PayoutManager : BackgroundService
                         case BlockStatus.Confirmed:
                             var blockReward = await handler.UpdateBlockRewardBalancesAsync(con, tx, pool, block, ct);
 
-                            await scheme.UpdateBalancesAsync(con, tx, pool, handler, block, blockReward, ct);
+                            shareCutOffDate = await scheme.UpdateBalancesAsync(con, tx, pool, handler, block, blockReward, ct);
                             await blockRepo.UpdateBlockAsync(con, tx, block);
                             break;
 
@@ -132,6 +134,24 @@ public class PayoutManager : BackgroundService
                             break;
                     }
                 }, ct: ct);
+
+                if(shareCutOffDate.HasValue)
+                {
+                    try
+                    {
+                        var dropped = await cf.Run(con => shareRepo.PrunePartitionsBeforeAsync(con, shareCutOffDate.Value, ct), ct);
+                        if(dropped > 0)
+                            logger.LogInformation("Dropped {DroppedPartitions} expired share partition(s) before {CutOffDate:O}", dropped, shareCutOffDate.Value);
+                    }
+                    catch(OperationCanceledException) when(ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch(Exception ex)
+                    {
+                        logger.LogWarning(ex, "Failed to prune expired share partitions before {CutOffDate:O}", shareCutOffDate.Value);
+                    }
+                }
             }
         }
 

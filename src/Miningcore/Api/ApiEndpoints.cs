@@ -324,7 +324,7 @@ public static class ApiEndpoints
             if(!IPAddress.TryParse(request.IpAddress, out var requestIp))
                 return TypedResults.Problem("Invalid IP address.", statusCode: StatusCodes.Status400BadRequest);
 
-            var ips = await cf.Run(con => shareRepo.GetRecentyUsedIpAddressesAsync(con, null, address, ct), ct);
+            var ips = await cf.Run(con => shareRepo.GetRecentlyUsedIpAddressesAsync(con, null, address, ct), ct);
             if(ips == null || ips.Length == 0)
                 return TypedResults.Problem("Address not recently used for mining.", statusCode: StatusCodes.Status404NotFound);
 
@@ -407,7 +407,7 @@ public static class ApiEndpoints
         if(lastBlockTime.HasValue)
         {
             var poolEffort = await cf.Run(con =>
-                shareRepo.GetEffortBetweenCreatedAsync(con, pool.ShareMultiplier, lastBlockTime.Value, clock.GetUtcNow().UtcDateTime), ct);
+                shareRepo.GetEffortBetweenCreatedAsync(con, pool.ShareMultiplier, lastBlockTime.Value, clock.GetUtcNow().UtcDateTime, ct), ct);
             currentEffort = poolEffort ?? 0;
         }
 

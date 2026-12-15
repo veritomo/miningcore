@@ -136,7 +136,7 @@ public class StatsRepository
 
     public async Task<MinerStats?> GetMinerStatsAsync(NpgsqlConnection con, NpgsqlTransaction tx, string miner, CancellationToken ct)
     {
-        const string summaryQuery = @"SELECT (SELECT SUM(difficulty) FROM shares WHERE miner = @miner) AS pendingshares,
+        const string summaryQuery = @"SELECT (SELECT SUM(difficulty) FROM shares WHERE miner_id = (SELECT id FROM miners WHERE address = @miner)) AS pendingshares,
             (SELECT amount FROM balances WHERE address = @miner) AS pendingbalance,
             (SELECT SUM(amount) FROM payments WHERE address = @miner) AS totalpaid,
             (SELECT SUM(amount) FROM payments WHERE address = @miner AND created >= date_trunc('day', now())) AS todaypaid";

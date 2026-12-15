@@ -7,7 +7,7 @@ namespace Miningcore.Persistence.Postgres.Repositories;
 public class BlockRepository
 {
     private const string BlockColumns =
-        "id, blockheight, networkdifficulty, status, type, confirmationprogress, effort, transactionconfirmationdata, miner, reward, source, hash, created";
+        "id, blockheight, networkdifficulty, status, type, confirmationprogress, effort, transactionconfirmationdata, miner, reward, hash, created";
 
     private static DateTime AsUtc(DateTime dt) =>
         dt.Kind == DateTimeKind.Utc ? dt : DateTime.SpecifyKind(dt, DateTimeKind.Utc);
@@ -24,18 +24,17 @@ public class BlockRepository
         TransactionConfirmationData = reader.GetString(7),
         Miner = reader.IsDBNull(8) ? null : reader.GetString(8),
         Reward = reader.IsDBNull(9) ? 0L : reader.GetInt64(9),
-        Source = reader.IsDBNull(10) ? null : reader.GetString(10),
-        Hash = reader.IsDBNull(11) ? null : reader.GetString(11),
-        Created = reader.GetDateTime(12)
+        Hash = reader.IsDBNull(10) ? null : reader.GetString(10),
+        Created = reader.GetDateTime(11)
     };
 
     public async Task InsertAsync(NpgsqlConnection con, NpgsqlTransaction tx, Block block)
     {
         const string query =
             @"INSERT INTO blocks(blockheight, networkdifficulty, status, type, transactionconfirmationdata,
-                miner, reward, effort, confirmationprogress, source, hash, created)
+                miner, reward, effort, confirmationprogress, hash, created)
             VALUES(@blockHeight, @networkDifficulty, @status, @type, @transactionConfirmationData,
-                @miner, @reward, @effort, @confirmationProgress, @source, @hash, @created)";
+                @miner, @reward, @effort, @confirmationProgress, @hash, @created)";
 
         await using var cmd = new NpgsqlCommand(query, con, tx);
         cmd.Parameters.Add(new NpgsqlParameter("blockHeight", NpgsqlDbType.Bigint) { Value = (long) block.BlockHeight });
@@ -47,7 +46,6 @@ public class BlockRepository
         cmd.Parameters.Add(new NpgsqlParameter("reward", NpgsqlDbType.Bigint) { Value = block.Reward });
         cmd.Parameters.Add(new NpgsqlParameter("effort", NpgsqlDbType.Double) { Value = (object?) block.Effort ?? DBNull.Value });
         cmd.Parameters.Add(new NpgsqlParameter("confirmationProgress", NpgsqlDbType.Double) { Value = block.ConfirmationProgress });
-        cmd.Parameters.AddWithValue("source", (object?) block.Source ?? DBNull.Value);
         cmd.Parameters.AddWithValue("hash", (object?) block.Hash ?? DBNull.Value);
         cmd.Parameters.Add(new NpgsqlParameter("created", NpgsqlDbType.TimestampTz) { Value = AsUtc(block.Created) });
 

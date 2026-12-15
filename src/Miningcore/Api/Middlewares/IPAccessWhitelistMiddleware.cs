@@ -14,7 +14,7 @@ public class IPAccessWhitelistMiddleware
     {
         this.whitelist = whitelist;
         this.next = next;
-        this.locations = locations;
+        this.locations = [.. locations.Select(static x => new PathString(x))];
         this.gpdrCompliantLogging = gpdrCompliantLogging;
         this.logger = logger;
     }
@@ -22,15 +22,15 @@ public class IPAccessWhitelistMiddleware
     private readonly RequestDelegate next;
     private readonly ILogger<IPAccessWhitelistMiddleware> logger;
     private readonly IPAddress[] whitelist;
-    private readonly string[] locations;
+    private readonly PathString[] locations;
     private readonly bool gpdrCompliantLogging;
 
     public async Task Invoke(HttpContext context)
     {
-        if(locations.Any(x => context.Request.Path.Value?.StartsWith(x) == true))
+        if(locations.Any(loc => context.Request.Path.StartsWithSegments(loc, StringComparison.OrdinalIgnoreCase)))
         {
             var remoteAddress = context.Connection.RemoteIpAddress;
-            if(remoteAddress == null || !whitelist.Any(x => x.Equals(remoteAddress)))
+            if(remoteAddress == null || !whitelist.Any(x => x.IsEqual(remoteAddress)))
             {
                 logger.LogInformation("Unauthorized request attempt to {Path} from {RemoteAddress}",
                     context.Request.Path.Value, remoteAddress?.CensorOrReturn(gpdrCompliantLogging));

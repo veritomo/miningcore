@@ -37,6 +37,11 @@ public class DaemonEndpointConfig : AuthenticatedNetworkEndpointConfig
     public bool Ssl { get; set; }
 
     /// <summary>
+    /// Trust invalid or self-signed daemon TLS certificates (insecure; opt-in only)
+    /// </summary>
+    public bool SslNoValidate { get; set; }
+
+    /// <summary>
     /// Use HTTP2 protocol for RPC requests (don't use this unless your daemon(s) live behind a HTTP reverse proxy)
     /// </summary>
     public bool Http2 { get; set; }
@@ -256,16 +261,6 @@ public partial class ApiConfig
     public int Port { get; set; }
 
     public ApiTlsConfig? Tls { get; set; }
-
-    /// <summary>
-    /// Port for admin-apis
-    /// </summary>
-    public int? AdminPort { get; set; }
-
-    /// <summary>
-    /// Port for prometheus compatible metrics endpoint /metrics
-    /// </summary>
-    public int? MetricsPort { get; set; }
 
     /// <summary>
     /// Restricts access to the admin API to these IP addresses

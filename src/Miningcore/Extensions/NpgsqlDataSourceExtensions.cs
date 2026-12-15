@@ -35,7 +35,15 @@ public static class NpgsqlDataSourceExtensions
         }
         catch
         {
-            await tx.RollbackAsync(ct);
+            try
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+            }
+            catch
+            {
+                // Preserve original exception
+            }
+
             throw;
         }
     }
@@ -58,7 +66,15 @@ public static class NpgsqlDataSourceExtensions
         }
         catch
         {
-            await tx.RollbackAsync(ct);
+            try
+            {
+                await tx.RollbackAsync(CancellationToken.None);
+            }
+            catch
+            {
+                // Preserve original exception
+            }
+
             throw;
         }
     }

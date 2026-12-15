@@ -4,17 +4,18 @@ using Contract = Miningcore.Contracts.Contract;
 
 namespace Miningcore.Banning;
 
-public class IntegratedBanManager
+public sealed class IntegratedBanManager : IDisposable
 {
-    private static readonly IMemoryCache cache = new MemoryCache(new MemoryCacheOptions
+    private readonly MemoryCache cache = new(new MemoryCacheOptions
     {
-        ExpirationScanFrequency = TimeSpan.FromSeconds(10)
+        ExpirationScanFrequency = TimeSpan.FromSeconds(10),
+        SizeLimit = 250_000
     });
 
     public bool IsBanned(IPAddress address)
     {
-        var result = cache.Get(address.ToString());
-        return result != null;
+        var normalized = Normalize(address);
+        return cache.TryGetValue(normalized, out _);
     }
 
     public void Ban(IPAddress address, TimeSpan duration)
@@ -22,10 +23,24 @@ public class IntegratedBanManager
         Contract.RequiresNonNull(address);
         Contract.Requires<ArgumentException>(duration.TotalMilliseconds > 0);
 
+        var normalized = Normalize(address);
+
         // don't ban loopback
-        if(address.Equals(IPAddress.Loopback) || address.Equals(IPAddress.IPv6Loopback))
+        if(IPAddress.IsLoopback(normalized))
             return;
 
-        cache.Set(address.ToString(), string.Empty, duration);
+        cache.Set(normalized, string.Empty, new MemoryCacheEntryOptions
+        {
+            AbsoluteExpirationRelativeToNow = duration,
+            Size = 1
+        });
+    }
+
+    private static IPAddress Normalize(IPAddress address) =>
+        address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+    public void Dispose()
+    {
+        cache.Dispose();
     }
 }

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography.X509Certificates;
 
 namespace Miningcore.Configuration;
@@ -11,10 +12,6 @@ public class ConfigValidationException : Exception
     }
 
     public IReadOnlyList<string> Errors { get; }
-}
-
-public partial class ClusterLoggingConfig
-{
 }
 
 public partial class VarDiffConfig
@@ -35,22 +32,6 @@ public partial class VarDiffConfig
     }
 }
 
-public partial class PoolShareBasedBanningConfig
-{
-}
-
-public partial class PoolPaymentProcessingConfig
-{
-}
-
-public partial class ClusterPaymentProcessingConfig
-{
-}
-
-public partial class PersistenceConfig
-{
-}
-
 public partial class NetworkEndpointConfig
 {
     internal void Validate(List<string> errors)
@@ -58,24 +39,39 @@ public partial class NetworkEndpointConfig
         if(string.IsNullOrEmpty(Host))
             errors.Add("Host missing or empty");
 
-        if(Port <= 0)
+        if(Port is <= 0 or > 65535)
             errors.Add($"Invalid port number '{Port}'");
     }
-}
-
-public partial class AuthenticatedNetworkEndpointConfig
-{
 }
 
 public partial class ApiConfig
 {
     internal void Validate(List<string> errors)
     {
-        if(string.IsNullOrEmpty(ListenAddress))
-            errors.Add("API: listenAddress missing or empty");
+        if(!string.IsNullOrEmpty(ListenAddress) &&
+           ListenAddress != "*" &&
+           !IPAddress.TryParse(ListenAddress, out _))
+        {
+            errors.Add($"API: Invalid listenAddress '{ListenAddress}'");
+        }
 
-        if(Port <= 0)
+        if(Port is < 0 or > 65535)
             errors.Add($"API: Invalid port number '{Port}'");
+
+        ValidateIpList(AdminIpWhitelist, "API: Invalid adminIpWhitelist address", errors);
+        ValidateIpList(MetricsIpWhitelist, "API: Invalid metricsIpWhitelist address", errors);
+    }
+
+    private static void ValidateIpList(string[]? entries, string errorPrefix, List<string> errors)
+    {
+        if(entries == null)
+            return;
+
+        foreach(var entry in entries)
+        {
+            if(string.IsNullOrWhiteSpace(entry) || !IPAddress.TryParse(entry, out _))
+                errors.Add($"{errorPrefix} '{entry}'");
+        }
     }
 }
 
@@ -125,12 +121,13 @@ public partial class PoolConfig
         }
         else
         {
-            var invalidPort = Ports.Keys.FirstOrDefault(port => port < 0);
-            if(invalidPort < 0)
-                errors.Add($"Pool: Invalid stratum port number {invalidPort}");
+            foreach(var (port, endpoint) in Ports)
+            {
+                if(port is <= 0 or > 65535)
+                    errors.Add($"Pool: Invalid stratum port number {port}");
 
-            foreach(var endpoint in Ports.Values)
                 endpoint.Validate(errors);
+            }
         }
 
         if(string.IsNullOrEmpty(Address))
@@ -145,6 +142,24 @@ public partial class PoolConfig
             foreach(var daemon in Daemons)
                 daemon.Validate(errors);
         }
+
+        if(RewardRecipients != null)
+        {
+            var totalPercent = 0m;
+            foreach(var recipient in RewardRecipients)
+            {
+                if(recipient.Percentage < 0)
+                    errors.Add($"Pool: Reward recipient '{recipient.Address}' has negative percentage {recipient.Percentage}");
+
+                totalPercent += recipient.Percentage;
+            }
+
+            if(totalPercent > 100m)
+                errors.Add($"Pool: Total reward recipient percentage ({totalPercent}%) exceeds 100%");
+        }
+
+        if(PaymentProcessing?.Enabled == true && PaymentProcessing.MinimumPayment <= 0)
+            errors.Add("Pool: PaymentProcessing minimumPayment must be greater than 0 satoshis");
     }
 }
 
@@ -162,6 +177,9 @@ public partial class ClusterConfig
 
         if(InstanceId is 0)
             errors.Add("instanceId must either be omitted or be non-zero");
+
+        if(Api is { Enabled: true })
+            Api.Validate(errors);
 
         if(Pool == null)
             errors.Add("Pool configuration is missing");

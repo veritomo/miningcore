@@ -10,11 +10,13 @@ using NpgsqlTypes;
 
 namespace Miningcore.Persistence.Postgres.Repositories;
 
-public sealed class ShareRepository : IDisposable
+public sealed class ShareRepository(TimeProvider? clock = null) : IDisposable
 {
     private const string PartitionPrefix = "shares_";
+    private const int MaxIdentityCacheEntries = 2_000_000;
     private static readonly TimeSpan WorkerLastSeenRefreshInterval = TimeSpan.FromMinutes(10);
 
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
     private readonly ConcurrentDictionary<string, int> minerIdCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(int MinerId, string WorkerName), CachedWorker> workerCache = new();
     private readonly ConcurrentDictionary<DateOnly, byte> ensuredPartitions = new();
@@ -212,7 +214,7 @@ public sealed class ShareRepository : IDisposable
             newlyResolvedMiners = await UpsertMinersAsync(con, tx, [.. missingMiners], ct);
 
         // 2. Resolve missing workers or workers with stale/changed IP/UA metadata in one batched round-trip
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = clock.GetUtcNow().UtcDateTime;
         Dictionary<(int MinerId, string WorkerName), PendingWorkerUpsert>? pendingWorkers = null;
 
         foreach(var share in shares)
@@ -283,6 +285,13 @@ public sealed class ShareRepository : IDisposable
         }
 
         await writer.CompleteAsync(ct);
+
+        // Bound identity cache growth on long-lived nodes
+        if(minerIdCache.Count > MaxIdentityCacheEntries)
+            minerIdCache.Clear();
+
+        if(workerCache.Count > MaxIdentityCacheEntries)
+            workerCache.Clear();
 
         // Publish resolved IDs into cache only after COPY completes
         if(newlyResolvedMiners != null)
@@ -392,8 +401,14 @@ public sealed class ShareRepository : IDisposable
         return result;
     }
 
+    public IAsyncEnumerable<ShareWindowRow> StreamSharesBeforeAsync(
+        NpgsqlConnection con, DateTime before, bool inclusive, CancellationToken ct = default)
+    {
+        return StreamSharesBeforeAsync(con, null, before, inclusive, ct);
+    }
+
     public async IAsyncEnumerable<ShareWindowRow> StreamSharesBeforeAsync(
-        NpgsqlConnection con, DateTime before, bool inclusive,
+        NpgsqlConnection con, NpgsqlTransaction? tx, DateTime before, bool inclusive,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         const string queryInclusive = @"SELECT s.difficulty, s.networkdifficulty, m.address, s.created
@@ -408,7 +423,7 @@ public sealed class ShareRepository : IDisposable
             WHERE s.created < @before
             ORDER BY s.created DESC";
 
-        await using var cmd = new NpgsqlCommand(inclusive ? queryInclusive : queryExclusive, con);
+        await using var cmd = new NpgsqlCommand(inclusive ? queryInclusive : queryExclusive, con, tx);
         cmd.Parameters.Add(new NpgsqlParameter("before", NpgsqlDbType.TimestampTz) { Value = AsUtc(before) });
 
         await using var reader = await cmd.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct);
@@ -422,8 +437,14 @@ public sealed class ShareRepository : IDisposable
         }
     }
 
+    public IAsyncEnumerable<ShareSettlementRow> StreamSharesInRangeAsync(
+        NpgsqlConnection con, DateTime afterExclusive, DateTime upToInclusive, CancellationToken ct = default)
+    {
+        return StreamSharesInRangeAsync(con, null, afterExclusive, upToInclusive, ct);
+    }
+
     public async IAsyncEnumerable<ShareSettlementRow> StreamSharesInRangeAsync(
-        NpgsqlConnection con, DateTime afterExclusive, DateTime upToInclusive,
+        NpgsqlConnection con, NpgsqlTransaction? tx, DateTime afterExclusive, DateTime upToInclusive,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
         const string query = @"SELECT s.blockheight, s.difficulty, s.networkdifficulty, m.address, s.created
@@ -432,7 +453,7 @@ public sealed class ShareRepository : IDisposable
             WHERE s.created > @after AND s.created <= @upTo
             ORDER BY s.created ASC";
 
-        await using var cmd = new NpgsqlCommand(query, con);
+        await using var cmd = new NpgsqlCommand(query, con, tx);
         cmd.Parameters.Add(new NpgsqlParameter("after", NpgsqlDbType.TimestampTz) { Value = AsUtc(afterExclusive) });
         cmd.Parameters.Add(new NpgsqlParameter("upTo", NpgsqlDbType.TimestampTz) { Value = AsUtc(upToInclusive) });
 

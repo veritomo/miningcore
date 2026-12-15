@@ -58,14 +58,15 @@ public class ShareRecorder : BackgroundService
     private readonly TimeProvider clock;
     private readonly Channel<Share> channel;
     private readonly string recoveryFilename;
+    private readonly SemaphoreSlim recoveryFileLock = new(1, 1);
 
     private bool hasLoggedPolicyFallbackFailure;
     private int consecutiveFailures;
     private DateTimeOffset circuitOpenUntil = DateTimeOffset.MinValue;
 
-    private const int ChannelCapacity = 10_000;
-    private const int BatchSize = 250;
-    private static readonly TimeSpan BatchInterval = TimeSpan.FromSeconds(5);
+    private const int ChannelCapacity = 262_144;
+    private const int BatchSize = 4_096;
+    private static readonly TimeSpan BatchInterval = TimeSpan.FromSeconds(1);
     private const int RetryCount = 3;
     private const int CircuitBreakerFailureThreshold = 2;
     private static readonly TimeSpan CircuitBreakerDuration = TimeSpan.FromMinutes(1);
@@ -74,7 +75,17 @@ public class ShareRecorder : BackgroundService
     {
         Contract.RequiresNonNull(share);
 
-        return channel.Writer.WriteAsync(share, ct);
+        if(channel.Writer.TryWrite(share))
+            return ValueTask.CompletedTask;
+
+        return new ValueTask(WriteSharesToRecoveryFileAsync([share]));
+    }
+
+    public override void Dispose()
+    {
+        recoveryFileLock.Dispose();
+        base.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private async Task PersistSharesAsync(IList<Share> shares)
@@ -169,6 +180,7 @@ public class ShareRecorder : BackgroundService
 
     private async Task WriteSharesToRecoveryFileAsync(IList<Share> shares)
     {
+        await recoveryFileLock.WaitAsync();
         try
         {
             await using var stream = new FileStream(recoveryFilename, FileMode.Append, FileAccess.Write);
@@ -191,6 +203,10 @@ public class ShareRecorder : BackgroundService
                 hasLoggedPolicyFallbackFailure = true;
             }
         }
+        finally
+        {
+            recoveryFileLock.Release();
+        }
     }
 
     private static void WriteRecoveryFileheader(TextWriter writer)
@@ -208,13 +224,13 @@ public class ShareRecorder : BackgroundService
         {
             var successCount = 0;
             var failCount = 0;
-            const int bufferSize = 100;
+            const int bufferSize = 1000;
 
             await using var stream = new FileStream(filename, FileMode.Open, FileAccess.Read);
             using var reader = new StreamReader(stream, new UTF8Encoding(false));
 
-            var shares = new List<Share>();
-            var lastProgressUpdate = DateTime.UtcNow;
+            var shares = new List<Share>(bufferSize);
+            var lastProgressUpdate = clock.GetUtcNow().UtcDateTime;
 
             while(await reader.ReadLineAsync() is { } line)
             {
@@ -238,23 +254,25 @@ public class ShareRecorder : BackgroundService
                     failCount++;
                 }
 
-                try
+                if(shares.Count >= bufferSize)
                 {
-                    if(shares.Count == bufferSize)
+                    try
                     {
                         await PersistSharesCoreAsync(shares);
-
                         successCount += shares.Count;
+                    }
+                    catch(Exception ex)
+                    {
+                        logger.LogError(ex, "Unable to import shares");
+                        failCount += shares.Count;
+                    }
+                    finally
+                    {
                         shares.Clear();
                     }
                 }
-                catch(Exception ex)
-                {
-                    logger.LogError(ex, "Unable to import shares");
-                    failCount++;
-                }
 
-                var now = DateTime.UtcNow;
+                var now = clock.GetUtcNow().UtcDateTime;
 
                 if(now - lastProgressUpdate > TimeSpan.FromSeconds(10))
                 {
@@ -263,19 +281,22 @@ public class ShareRecorder : BackgroundService
                 }
             }
 
-            try
+            if(shares.Count > 0)
             {
-                if(shares.Count > 0)
+                try
                 {
                     await PersistSharesCoreAsync(shares);
-
                     successCount += shares.Count;
                 }
-            }
-            catch(Exception ex)
-            {
-                logger.LogError(ex, "Unable to import shares");
-                failCount++;
+                catch(Exception ex)
+                {
+                    logger.LogError(ex, "Unable to import shares");
+                    failCount += shares.Count;
+                }
+                finally
+                {
+                    shares.Clear();
+                }
             }
 
             if(failCount == 0)
@@ -359,10 +380,20 @@ public class ShareRecorder : BackgroundService
         finally
         {
             while(channel.Reader.TryRead(out var share))
+            {
                 batch.Add(share);
+                if(batch.Count >= BatchSize)
+                {
+                    await PersistSharesAsync(batch);
+                    batch.Clear();
+                }
+            }
 
             if(batch.Count > 0)
+            {
                 await PersistSharesAsync(batch);
+                batch.Clear();
+            }
 
             logger.LogInformation("Offline");
         }

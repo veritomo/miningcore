@@ -104,7 +104,7 @@ public class PayoutManager : BackgroundService
 
     private async Task UpdatePoolBalancesAsync(BitcoinPayoutHandler handler, IPayoutScheme scheme, CancellationToken ct)
     {
-        var pendingBlocks = await cf.Run(con => blockRepo.GetPendingBlocksForPoolAsync(con), ct);
+        var pendingBlocks = await cf.Run(con => blockRepo.GetPendingBlocksForPoolAsync(con, ct), ct);
         var updatedBlocks = await handler.ClassifyBlocksAsync(pool, pendingBlocks, ct);
 
         if(updatedBlocks.Length > 0)
@@ -113,13 +113,13 @@ public class PayoutManager : BackgroundService
             {
                 logger.LogInformation("Processing payments for block {BlockHeight}", block.BlockHeight);
 
+                if(!block.Effort.HasValue)
+                    await CalculateBlockEffortAsync(block, handler, ct);
+
                 DateTime? shareCutOffDate = null;
 
                 await cf.RunTx(async (con, tx) =>
                 {
-                    if(!block.Effort.HasValue)
-                        await CalculateBlockEffortAsync(block, handler, ct);
-
                     switch(block.Status)
                     {
                         case BlockStatus.Confirmed:
@@ -163,7 +163,7 @@ public class PayoutManager : BackgroundService
     private async Task PayoutPoolBalancesAsync(PoolConfig config, BitcoinPayoutHandler handler, CancellationToken ct)
     {
         var poolBalancesOverMinimum = await cf.Run(con =>
-            balanceRepo.GetPoolBalancesOverThresholdAsync(con, config.PaymentProcessing!.MinimumPayment), ct);
+            balanceRepo.GetPoolBalancesOverThresholdAsync(con, config.PaymentProcessing!.MinimumPayment, ct), ct);
 
         if(poolBalancesOverMinimum.Length > 0)
             await handler.PayoutAsync(pool, poolBalancesOverMinimum, ct);
@@ -181,7 +181,7 @@ public class PayoutManager : BackgroundService
             BlockStatus.Confirmed,
             BlockStatus.Orphaned,
             BlockStatus.Pending,
-        ], block.Created), ct);
+        ], block.Created, ct), ct);
 
         if(lastBlock != null)
             from = lastBlock.Created;

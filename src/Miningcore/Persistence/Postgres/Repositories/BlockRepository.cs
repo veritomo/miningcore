@@ -100,7 +100,7 @@ public class BlockRepository
         return [.. list];
     }
 
-    public async Task<Block[]> GetPendingBlocksForPoolAsync(NpgsqlConnection con)
+    public async Task<Block[]> GetPendingBlocksForPoolAsync(NpgsqlConnection con, CancellationToken ct = default)
     {
         const string query = $@"SELECT {BlockColumns} FROM blocks WHERE status = @status";
 
@@ -108,14 +108,14 @@ public class BlockRepository
         cmd.Parameters.AddWithValue("status", BlockStatus.Pending.ToString().ToLowerInvariant());
 
         var list = new List<Block>();
-        await using var reader = await cmd.ExecuteReaderAsync();
-        while(await reader.ReadAsync())
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while(await reader.ReadAsync(ct))
             list.Add(ReadBlock(reader));
 
         return [.. list];
     }
 
-    public async Task<Block?> GetBlockBeforeAsync(NpgsqlConnection con, BlockStatus[] status, DateTime before)
+    public async Task<Block?> GetBlockBeforeAsync(NpgsqlConnection con, BlockStatus[] status, DateTime before, CancellationToken ct = default)
     {
         const string query = $@"SELECT {BlockColumns} FROM blocks WHERE status = ANY(@status) AND created < @before
             ORDER BY created DESC FETCH NEXT 1 ROWS ONLY";
@@ -127,8 +127,8 @@ public class BlockRepository
             Value = status.Select(x => x.ToString().ToLowerInvariant()).ToArray()
         });
 
-        await using var reader = await cmd.ExecuteReaderAsync();
-        return await reader.ReadAsync() ? ReadBlock(reader) : null;
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadBlock(reader) : null;
     }
 
     public async Task<long> GetPoolBlockCountAsync(NpgsqlConnection con, BlockStatus[]? status, CancellationToken ct)
@@ -155,24 +155,24 @@ public class BlockRepository
         return Convert.ToInt64(result);
     }
 
-    public async Task<DateTime?> GetLastPoolBlockTimeAsync(NpgsqlConnection con)
+    public async Task<DateTime?> GetLastPoolBlockTimeAsync(NpgsqlConnection con, CancellationToken ct = default)
     {
         const string query = @"SELECT created FROM blocks ORDER BY created DESC LIMIT 1";
 
         await using var cmd = new NpgsqlCommand(query, con);
 
-        var result = await cmd.ExecuteScalarAsync();
+        var result = await cmd.ExecuteScalarAsync(ct);
         return result is null or DBNull ? null : (DateTime) result;
     }
 
-    public async Task<Block?> GetBlockByHeightAsync(NpgsqlConnection con, long height)
+    public async Task<Block?> GetBlockByHeightAsync(NpgsqlConnection con, long height, CancellationToken ct = default)
     {
         const string query = $@"SELECT {BlockColumns} FROM blocks WHERE blockheight = @height";
 
         await using var cmd = new NpgsqlCommand(query, con);
         cmd.Parameters.AddWithValue("height", height);
 
-        await using var reader = await cmd.ExecuteReaderAsync();
-        return await reader.ReadAsync() ? ReadBlock(reader) : null;
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadBlock(reader) : null;
     }
 }

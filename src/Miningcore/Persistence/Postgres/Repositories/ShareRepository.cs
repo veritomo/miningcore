@@ -329,12 +329,11 @@ public sealed class ShareRepository : IDisposable
         var result = new Dictionary<string, int>(addresses.Length, StringComparer.Ordinal);
         await using var reader = await batch.ExecuteReaderAsync(ct);
 
-        // First command is INSERT (no rows), advance to SELECT result set
-        while(await reader.NextResultAsync(ct))
+        do
         {
             while(await reader.ReadAsync(ct))
                 result[reader.GetString(1)] = reader.GetInt32(0);
-        }
+        } while(await reader.NextResultAsync(ct));
 
         return result;
     }

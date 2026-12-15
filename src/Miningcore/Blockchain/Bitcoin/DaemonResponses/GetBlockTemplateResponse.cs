@@ -32,4 +32,7 @@ public class BlockTemplate
 
     [JsonPropertyName("default_witness_commitment")]
     public string? DefaultWitnessCommitment { get; set; }
+
+    [JsonPropertyName("longpollid")]
+    public string? LongPollId { get; set; }
 }

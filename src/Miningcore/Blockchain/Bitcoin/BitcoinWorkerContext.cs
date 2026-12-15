@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Miningcore.Configuration;
 using Miningcore.VarDiff;
 
@@ -12,6 +13,7 @@ public class ShareStats
 public class BitcoinWorkerContext
 {
     private double? pendingDifficulty;
+    private long lastDifficultyChangeTimestamp;
 
     /// <summary>
     /// Usually a wallet address
@@ -49,6 +51,8 @@ public class BitcoinWorkerContext
     /// Previous difficulty assigned to this worker
     /// </summary>
     public double? PreviousDifficulty { get; set; }
+
+    internal long LastDifficultyChangeTimestamp => Volatile.Read(ref lastDifficultyChangeTimestamp);
 
     /// <summary>
     /// UserAgent reported by Stratum
@@ -97,5 +101,6 @@ public class BitcoinWorkerContext
     {
         PreviousDifficulty = Difficulty;
         Difficulty = difficulty;
+        Volatile.Write(ref lastDifficultyChangeTimestamp, Stopwatch.GetTimestamp());
     }
 }

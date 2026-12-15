@@ -19,15 +19,13 @@ public static class VarDiffManager
         var now = clock.GetUtcNow().UtcDateTime;
         var ts = now.ToUnixSeconds();
 
-        try
+        lock(ctx.SyncRoot)
         {
-            Monitor.Enter(ctx);
-
             if(ctx.LastTs.HasValue)
             {
                 var minDiff = options.MinDiff;
                 var maxDiff = options.MaxDiff ?? Math.Max(minDiff, double.MaxValue); // for regtest
-                var timeDelta = ts - ctx.LastTs.Value;
+                var timeDelta = Math.Max(0d, ts - ctx.LastTs.Value);
 
                 // make sure buffer exists as this point
                 ctx.TimeBuffer ??= new DoubleRingBuffer(BufferSize);
@@ -45,27 +43,22 @@ public static class VarDiffManager
                 var tMin = options.TargetTime - variance;
                 var tMax = options.TargetTime + variance;
 
-                if(ts - ctx.LastRetarget < options.RetargetTime || avg >= tMin && avg <= tMax)
+                if(ts - ctx.LastRetarget < options.RetargetTime || (avg >= tMin && avg <= tMax))
                     return null;
 
-                // Possible New Diff
-                var newDiff = difficulty * options.TargetTime / avg;
+                // Guard against division by zero on sub-millisecond share bursts
+                var safeAvg = Math.Max(avg, 0.001);
+                var newDiff = difficulty * options.TargetTime / safeAvg;
 
                 if(TryApplyNewDiff(ref newDiff, difficulty, minDiff, maxDiff, ts, ctx, options, clock))
                     return newDiff;
             }
-
             else
             {
                 // init
                 ctx.LastRetarget = ts;
                 ctx.LastTs = ts;
             }
-        }
-
-        finally
-        {
-            Monitor.Exit(ctx);
         }
 
         return null;
@@ -80,7 +73,7 @@ public static class VarDiffManager
         var difficulty = context.Difficulty;
 
         // abort if a regular update is just happening
-        if(!Monitor.TryEnter(ctx))
+        if(!ctx.SyncRoot.TryEnter())
             return null;
 
         try
@@ -107,11 +100,11 @@ public static class VarDiffManager
             var maxDiff = options.MaxDiff ?? Math.Max(minDiff, double.MaxValue); // for regtest
 
             // Always calculate the time until now even there is no share submitted.
-            var timeTotal = (ctx.TimeBuffer?.Sum() ?? 0) + (timeDelta - SafetyMargin);
+            var timeTotal = (ctx.TimeBuffer?.Sum() ?? 0) + Math.Max(0d, timeDelta - SafetyMargin);
             var avg = timeTotal / ((ctx.TimeBuffer?.Size ?? 0) + 1);
 
-            // Possible New Diff
-            var newDiff = difficulty * options.TargetTime / avg;
+            var safeAvg = Math.Max(avg, 0.001);
+            var newDiff = difficulty * options.TargetTime / safeAvg;
 
             if(TryApplyNewDiff(ref newDiff, difficulty, minDiff, maxDiff, ts, ctx, options, clock))
                 return newDiff;
@@ -119,7 +112,7 @@ public static class VarDiffManager
 
         finally
         {
-            Monitor.Exit(ctx);
+            ctx.SyncRoot.Exit();
         }
 
         return null;

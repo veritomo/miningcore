@@ -45,7 +45,8 @@ public class BitcoinPayoutHandler
     private readonly TimeProvider clock;
     private readonly MetricsPublisher metrics;
     private readonly ILoggerFactory loggerFactory;
-    private RpcClient rpcClient = null!;
+    private RpcClient[] rpcClients = [];
+    private RpcClient RpcClient => rpcClients[0];
     private ClusterConfig clusterConfig = null!;
     private PoolConfig poolConfig = null!;
     private ILogger logger = null!;
@@ -111,7 +112,7 @@ public class BitcoinPayoutHandler
 
         logger = loggerFactory.CreateLogger<BitcoinPayoutHandler>();
 
-        rpcClient = new RpcClient(pc.Daemons.First(), metrics);
+        rpcClients = [.. pc.Daemons.Select(d => new RpcClient(d, metrics))];
 
         return Task.CompletedTask;
     }
@@ -136,7 +137,7 @@ public class BitcoinPayoutHandler
             var batch = page.Select(block => new RpcRequest(BitcoinCommands.GetTransaction,
                 new[] { block.TransactionConfirmationData })).ToArray();
 
-            var results = await rpcClient.ExecuteBatchAsync(logger, ct, batch);
+            var results = await ExecuteBatchWithFailoverAsync(batch, ct);
 
             for(var j = 0; j < results.Length; j++)
             {
@@ -274,54 +275,52 @@ public class BitcoinPayoutHandler
 
         var didUnlockWallet = false;
 
-    tryTransfer:
-        var result = await rpcClient.ExecuteAsync<string>(logger, BitcoinCommands.SendMany, ct, args);
-
-        if(result.Error == null)
+        try
         {
-            if(didUnlockWallet)
-            {
-                logger.LogInformation("[{Category}] Locking wallet", LogCategory);
-                await rpcClient.ExecuteAsync<JsonElement?>(logger, BitcoinCommands.WalletLock, ct);
-            }
+            var result = await RpcClient.ExecuteAsync<string>(logger, BitcoinCommands.SendMany, ct, args);
 
-            var txId = result.Response;
-
-            if(string.IsNullOrEmpty(txId))
-                logger.LogError("[{Category}] {Method} did not return a transaction id!", LogCategory, BitcoinCommands.SendMany);
-            else
-                logger.LogInformation("[{Category}] Payment transaction id: {TxId}", LogCategory, txId);
-
-            await PersistPaymentsAsync(balances, txId);
-        }
-        else
-        {
-            if(result.Error.Code == (int) BitcoinRPCErrorCode.RPC_WALLET_UNLOCK_NEEDED && !didUnlockWallet)
+            if(result.Error is { Code: (int) BitcoinRPCErrorCode.RPC_WALLET_UNLOCK_NEEDED })
             {
                 var walletPassword = poolConfig.PaymentProcessing?.WalletPassword;
                 if(!string.IsNullOrEmpty(walletPassword))
                 {
                     logger.LogInformation("[{Category}] Unlocking wallet", LogCategory);
 
-                    var unlockResult = await rpcClient.ExecuteAsync<JsonElement?>(logger, BitcoinCommands.WalletPassphrase, ct, new[]
+                    var unlockResult = await RpcClient.ExecuteAsync<JsonElement?>(logger, BitcoinCommands.WalletPassphrase, ct, new object[]
                     {
                         walletPassword,
-                        (object) 5
+                        5
                     });
 
                     if(unlockResult.Error == null)
                     {
                         didUnlockWallet = true;
-                        goto tryTransfer;
+                        result = await RpcClient.ExecuteAsync<string>(logger, BitcoinCommands.SendMany, ct, args);
                     }
-
-                    logger.LogError("[{Category}] {Method} returned error: {Message} code {Code}",
-                        LogCategory, BitcoinCommands.WalletPassphrase, result.Error.Message, result.Error.Code);
+                    else
+                    {
+                        logger.LogError("[{Category}] {Method} returned error: {Message} code {Code}",
+                            LogCategory, BitcoinCommands.WalletPassphrase, unlockResult.Error.Message, unlockResult.Error.Code);
+                        return;
+                    }
                 }
                 else
                 {
                     logger.LogError("[{Category}] Wallet is locked but walletPassword was not configured. Unable to send funds.", LogCategory);
+                    return;
                 }
+            }
+
+            if(result.Error == null)
+            {
+                var txId = result.Response;
+
+                if(string.IsNullOrEmpty(txId))
+                    logger.LogError("[{Category}] {Method} did not return a transaction id!", LogCategory, BitcoinCommands.SendMany);
+                else
+                    logger.LogInformation("[{Category}] Payment transaction id: {TxId}", LogCategory, txId);
+
+                await PersistPaymentsAsync(balances, txId!);
             }
             else
             {
@@ -329,6 +328,27 @@ public class BitcoinPayoutHandler
                     LogCategory, BitcoinCommands.SendMany, result.Error.Message, result.Error.Code);
             }
         }
+        finally
+        {
+            if(didUnlockWallet)
+            {
+                logger.LogInformation("[{Category}] Locking wallet", LogCategory);
+                await RpcClient.ExecuteAsync<JsonElement?>(logger, BitcoinCommands.WalletLock, CancellationToken.None);
+            }
+        }
+    }
+
+    private async Task<RpcResponse<JsonElement?>[]> ExecuteBatchWithFailoverAsync(RpcRequest[] batch, CancellationToken ct)
+    {
+        RpcResponse<JsonElement?>[] results = [];
+        foreach(var client in rpcClients)
+        {
+            results = await client.ExecuteBatchAsync(logger, ct, batch);
+            if(results.Any(x => x.Error is not { Code: -500 }))
+                return results;
+        }
+
+        return results;
     }
 
     public double AdjustShareDifficulty(double difficulty) => difficulty;

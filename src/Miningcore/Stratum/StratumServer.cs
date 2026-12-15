@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -21,6 +20,15 @@ public readonly record struct TimestampedRequest(JsonRpcRequest Value, DateTimeO
 
 public abstract class StratumServer
 {
+    private const int ShardCount = 256;
+    private const int ShardMask = ShardCount - 1;
+
+    private sealed class ConnectionShard
+    {
+        public readonly Lock Gate = new();
+        public readonly Dictionary<long, StratumConnection> Connections = [];
+    }
+
     protected StratumServer(
         IServiceProvider serviceProvider,
         MetricsPublisher metrics,
@@ -33,6 +41,10 @@ public abstract class StratumServer
         this.serviceProvider = serviceProvider;
         this.metrics = metrics;
         this.clock = clock;
+
+        shards = new ConnectionShard[ShardCount];
+        for(var i = 0; i < ShardCount; i++)
+            shards[i] = new ConnectionShard();
     }
 
     static StratumServer()
@@ -56,7 +68,9 @@ public abstract class StratumServer
         }
     }
 
-    protected readonly ConcurrentDictionary<string, StratumConnection> connections = new();
+    private readonly ConnectionShard[] shards;
+    private long nextNumericConnectionId;
+    private int activeConnectionCount;
     protected static readonly ConcurrentDictionary<string, X509Certificate2> certs = new();
     protected static readonly HashSet<int> ignoredSocketErrors;
 
@@ -65,8 +79,10 @@ public abstract class StratumServer
     protected readonly TimeProvider clock;
     protected ClusterConfig clusterConfig = null!;
     protected PoolConfig poolConfig = null!;
-    protected IntegratedBanManager banManager = null!;
+    protected IntegratedBanManager? banManager;
     protected ILogger logger = null!;
+
+    protected int ConnectionCount => Volatile.Read(ref activeConnectionCount);
 
     protected Task RunAsync(CancellationToken ct, params StratumEndpoint[] endpoints)
     {
@@ -79,7 +95,7 @@ public abstract class StratumServer
             var server = new Socket(SocketType.Stream, ProtocolType.Tcp);
             server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             server.Bind(port.IPEndPoint);
-            server.Listen();
+            server.Listen(65535);
 
             return Listen(server, port, ct);
         }).ToArray();
@@ -89,76 +105,170 @@ public abstract class StratumServer
 
     private async Task Listen(Socket server, StratumEndpoint port, CancellationToken ct)
     {
-        var cert = GetTlsCert(port);
-
-        while(!ct.IsCancellationRequested)
+        using(server)
         {
-            try
-            {
-                var socket = await server.AcceptAsync(ct);
+            var cert = GetTlsCert(port);
 
-                AcceptConnection(socket, port, cert, ct);
-            }
-
-            catch(OperationCanceledException)
+            while(!ct.IsCancellationRequested)
             {
-                break;
-            }
+                try
+                {
+                    var socket = await server.AcceptAsync(ct);
 
-            catch(ObjectDisposedException)
-            {
-                break;
-            }
+                    AcceptConnection(socket, port, cert, ct);
+                }
 
-            catch(Exception ex)
-            {
-                logger.LogError(ex, "Error accepting Stratum socket connection");
+                catch(OperationCanceledException)
+                {
+                    break;
+                }
+
+                catch(ObjectDisposedException)
+                {
+                    break;
+                }
+
+                catch(Exception ex)
+                {
+                    logger.LogError(ex, "Error accepting Stratum socket connection");
+                }
             }
         }
     }
 
     private void AcceptConnection(Socket socket, StratumEndpoint port, X509Certificate2? cert, CancellationToken ct)
     {
-        Task.Run(() => Guard(() =>
+        _ = Task.Run(async () =>
         {
-            var remoteEndpoint = socket.RemoteEndPoint as IPEndPoint;
-
-            if(remoteEndpoint == null)
+            try
             {
-                socket.Close();
-                return;
+                var remoteEndpoint = socket.RemoteEndPoint as IPEndPoint;
+
+                if(remoteEndpoint == null)
+                {
+                    socket.Close();
+                    return;
+                }
+
+                if(DisconnectIfBanned(socket, remoteEndpoint))
+                    return;
+
+                var gpdrCompliant = clusterConfig.Logging?.GPDRCompliant == true;
+                var numericId = Interlocked.Increment(ref nextNumericConnectionId);
+                var connection = new StratumConnection(logger, clock, CorrelationIdGenerator.GetNextId(), gpdrCompliant, numericId);
+
+                if(logger.IsEnabled(LogLevel.Information))
+                    logger.LogInformation("[{ConnectionId}] Accepting connection from {RemoteAddress}:{RemotePort} ...",
+                        connection.ConnectionId, remoteEndpoint.Address.CensorOrReturn(gpdrCompliant), remoteEndpoint.Port);
+
+                RegisterConnection(connection);
+                OnConnect(connection, port.IPEndPoint);
+
+                await connection.DispatchAsync(socket, port, remoteEndpoint, cert, OnRequestAsync, OnConnectionComplete, OnConnectionError, ct);
+            }
+            catch(Exception ex)
+            {
+                logger.LogError(ex, "Error dispatching Stratum connection");
+            }
+        }, CancellationToken.None);
+    }
+
+    protected internal void RegisterConnection(StratumConnection connection)
+    {
+        var shard = shards[(int) (connection.NumericId & ShardMask)];
+        lock(shard.Gate)
+        {
+            shard.Connections[connection.NumericId] = connection;
+        }
+
+        var count = Interlocked.Increment(ref activeConnectionCount);
+        metrics.RecordConnections(count);
+    }
+
+    protected internal void UnregisterConnection(StratumConnection connection)
+    {
+        var shard = shards[(int) (connection.NumericId & ShardMask)];
+        bool removed;
+        lock(shard.Gate)
+        {
+            removed = shard.Connections.Remove(connection.NumericId);
+        }
+
+        if(removed)
+        {
+            var count = Interlocked.Decrement(ref activeConnectionCount);
+            metrics.RecordConnections(count);
+        }
+    }
+
+    protected internal void BroadcastPreEncoded(ReadOnlyMemory<byte> preEncodedJob, Action<StratumConnection>? beforeSend = null)
+    {
+        Parallel.For(0, ShardCount, shardIndex =>
+        {
+            var shard = shards[shardIndex];
+            List<StratumConnection>? stalled = null;
+
+            lock(shard.Gate)
+            {
+                foreach(var conn in shard.Connections.Values)
+                {
+                    if(!conn.IsAlive || !conn.Context.IsAuthorized)
+                        continue;
+
+                    try
+                    {
+                        beforeSend?.Invoke(conn);
+
+                        if(!conn.TrySendPreEncoded(preEncodedJob))
+                        {
+                            stalled ??= [];
+                            stalled.Add(conn);
+                        }
+                    }
+                    catch
+                    {
+                        stalled ??= [];
+                        stalled.Add(conn);
+                    }
+                }
             }
 
-            if(DisconnectIfBanned(socket, remoteEndpoint))
-                return;
-
-            var gpdrCompliant = clusterConfig.Logging?.GPDRCompliant == true;
-            var connection = new StratumConnection(logger, clock, CorrelationIdGenerator.GetNextId(), gpdrCompliant);
-
-            logger.LogInformation("[{ConnectionId}] Accepting connection from {RemoteAddress}:{RemotePort} ...",
-                connection.ConnectionId, remoteEndpoint.Address.CensorOrReturn(gpdrCompliant), remoteEndpoint.Port);
-
-            RegisterConnection(connection);
-            OnConnect(connection, port.IPEndPoint);
-
-            connection.DispatchAsync(socket, port, remoteEndpoint, cert, OnRequestAsync, OnConnectionComplete, OnConnectionError, ct);
-        }, ex => logger.LogError(ex, "Error dispatching Stratum connection")), ct);
+            if(stalled != null)
+            {
+                foreach(var conn in stalled)
+                    Disconnect(conn);
+            }
+        });
     }
 
-    protected void RegisterConnection(StratumConnection connection)
+    protected internal void SweepConnections(Func<StratumConnection, bool> visitAndCheckDisconnect)
     {
-        var result = connections.TryAdd(connection.ConnectionId, connection);
-        Debug.Assert(result);
+        Parallel.For(0, ShardCount, shardIndex =>
+        {
+            var shard = shards[shardIndex];
+            List<StratumConnection>? toDisconnect = null;
 
-        metrics.RecordConnections(connections.Count);
-    }
+            lock(shard.Gate)
+            {
+                foreach(var conn in shard.Connections.Values)
+                {
+                    if(!conn.IsAlive)
+                        continue;
 
-    protected void UnregisterConnection(StratumConnection connection)
-    {
-        var result = connections.TryRemove(connection.ConnectionId, out _);
-        Debug.Assert(result);
+                    if(visitAndCheckDisconnect(conn))
+                    {
+                        toDisconnect ??= [];
+                        toDisconnect.Add(conn);
+                    }
+                }
+            }
 
-        metrics.RecordConnections(connections.Count);
+            if(toDisconnect != null)
+            {
+                foreach(var conn in toDisconnect)
+                    Disconnect(conn);
+            }
+        });
     }
 
     protected abstract void OnConnect(StratumConnection connection, IPEndPoint portItem1);
@@ -172,7 +282,8 @@ public abstract class StratumServer
             return;
         }
 
-        logger.LogDebug("[{ConnectionId}] Dispatching request '{Method}' [{RequestId}]", connection.ConnectionId, request.Method, request.Id);
+        if(logger.IsEnabled(LogLevel.Debug))
+            logger.LogDebug("[{ConnectionId}] Dispatching request '{Method}' [{RequestId}]", connection.ConnectionId, request.Method, request.Id);
 
         var tsRequest = new TimestampedRequest(request, clock.GetUtcNow());
 
@@ -253,7 +364,8 @@ public abstract class StratumServer
 
     protected void OnConnectionComplete(StratumConnection connection)
     {
-        logger.LogDebug("[{ConnectionId}] Received EOF", connection.ConnectionId);
+        if(logger.IsEnabled(LogLevel.Debug))
+            logger.LogDebug("[{ConnectionId}] Received EOF", connection.ConnectionId);
 
         UnregisterConnection(connection);
     }
@@ -291,7 +403,8 @@ public abstract class StratumServer
 
         if(banManager.IsBanned(remoteEndpoint.Address))
         {
-            logger.LogDebug("Disconnecting banned ip {RemoteAddress}", remoteEndpoint.Address);
+            if(logger.IsEnabled(LogLevel.Debug))
+                logger.LogDebug("Disconnecting banned ip {RemoteAddress}", remoteEndpoint.Address);
             socket.Close();
 
             return true;

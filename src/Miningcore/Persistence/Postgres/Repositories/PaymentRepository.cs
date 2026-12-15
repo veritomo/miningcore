@@ -146,7 +146,7 @@ public class PaymentRepository
         return Convert.ToUInt32(result);
     }
 
-    public async Task<uint> GetMinerPaymentsByDayCountAsync(NpgsqlConnection con, string address)
+    public async Task<uint> GetMinerPaymentsByDayCountAsync(NpgsqlConnection con, string address, CancellationToken ct = default)
     {
         const string query =
             @"SELECT COUNT(*) FROM (SELECT SUM(amount) AS amount, date_trunc('day', created) AS date FROM payments
@@ -157,11 +157,11 @@ public class PaymentRepository
         await using var cmd = new NpgsqlCommand(query, con);
         cmd.Parameters.AddWithValue("address", address);
 
-        var result = await cmd.ExecuteScalarAsync();
+        var result = await cmd.ExecuteScalarAsync(ct);
         return Convert.ToUInt32(result);
     }
 
-    public async Task<uint> GetBalanceChangesCountAsync(NpgsqlConnection con, string? address = null)
+    public async Task<uint> GetBalanceChangesCountAsync(NpgsqlConnection con, string? address = null, CancellationToken ct = default)
     {
         var query = new StringBuilder("SELECT COUNT(*) FROM balance_changes");
 
@@ -172,7 +172,7 @@ public class PaymentRepository
         if(!string.IsNullOrEmpty(address))
             cmd.Parameters.AddWithValue("address", address);
 
-        var result = await cmd.ExecuteScalarAsync();
+        var result = await cmd.ExecuteScalarAsync(ct);
         return Convert.ToUInt32(result);
     }
 }

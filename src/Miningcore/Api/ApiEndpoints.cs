@@ -93,7 +93,7 @@ public static class ApiEndpoints
             if(interval is not (SampleInterval.Hour or SampleInterval.Day))
                 return TypedResults.Problem("Invalid sample interval.", statusCode: StatusCodes.Status400BadRequest);
 
-            var stats = await cf.Run(con => statsRepo.GetPoolPerformanceBetweenAsync(con, interval, start, end, ct));
+            var stats = await cf.Run(con => statsRepo.GetPoolPerformanceBetweenAsync(con, interval, start, end, ct), ct);
             return TypedResults.Ok(stats.Select(ModelMapper.ToPoolHashratePoint).ToArray());
         })
         .WithName("GetPoolHashrateHistory")
@@ -111,13 +111,15 @@ public static class ApiEndpoints
             if(!TryParseBlockStates(state, out var blockStates))
                 return TypedResults.Problem("Invalid block state. Allowed values: pending, confirmed, orphaned.", statusCode: StatusCodes.Status400BadRequest);
 
-            page = Math.Max(0, page);
             pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+            page = Math.Clamp(page, 0, int.MaxValue / MaxPageSize);
 
-            var totalItems = await cf.Run(con => blocksRepo.GetPoolBlockCountAsync(con, blockStates, ct));
-            var blocks = (await cf.Run(con => blocksRepo.PageBlocksAsync(con, blockStates, page, pageSize, ct)))
-                .Select(ModelMapper.ToBlockSummary)
-                .ToArray();
+            var (totalItems, blocks) = await cf.Run(async con =>
+            {
+                var count = await blocksRepo.GetPoolBlockCountAsync(con, blockStates, ct);
+                var items = await blocksRepo.PageBlocksAsync(con, blockStates, page, pageSize, ct);
+                return (count, items.Select(ModelMapper.ToBlockSummary).ToArray());
+            }, ct);
 
             return TypedResults.Ok(PagedResponse.Create(blocks, page, pageSize, totalItems));
         })
@@ -132,13 +134,15 @@ public static class ApiEndpoints
             int page = 0,
             int pageSize = DefaultPageSize) =>
         {
-            page = Math.Max(0, page);
             pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+            page = Math.Clamp(page, 0, int.MaxValue / MaxPageSize);
 
-            var totalItems = await cf.Run(con => paymentsRepo.GetPaymentsCountAsync(con, null, ct));
-            var payouts = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(con, null, page, pageSize, ct)))
-                .Select(ModelMapper.ToPayoutSummary)
-                .ToArray();
+            var (totalItems, payouts) = await cf.Run(async con =>
+            {
+                var count = await paymentsRepo.GetPaymentsCountAsync(con, null, ct);
+                var items = await paymentsRepo.PagePaymentsAsync(con, null, page, pageSize, ct);
+                return (count, items.Select(ModelMapper.ToPayoutSummary).ToArray());
+            }, ct);
 
             return TypedResults.Ok(PagedResponse.Create(payouts, page, pageSize, totalItems));
         })
@@ -158,12 +162,12 @@ public static class ApiEndpoints
             int pageSize = DefaultPageSize,
             uint windowHours = 24) =>
         {
-            page = Math.Max(0, page);
             pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+            page = Math.Clamp(page, 0, int.MaxValue / MaxPageSize);
             windowHours = Math.Clamp(windowHours, 1u, 168u);
 
             var start = clock.GetUtcNow().UtcDateTime.AddHours(-windowHours);
-            var miners = (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, start, page, pageSize, ct)))
+            var miners = (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, start, page, pageSize, ct), ct))
                 .Select(ModelMapper.ToAddressHashrateSummary)
                 .ToArray();
 
@@ -187,12 +191,22 @@ public static class ApiEndpoints
                 return TypedResults.Problem("Invalid sample window. Allowed values: Hour, Day, Month.", statusCode: StatusCodes.Status400BadRequest);
 
             var statsResult = await cf.RunTx((con, tx) =>
-                statsRepo.GetMinerStatsAsync(con, tx, address, ct), true, IsolationLevel.Serializable);
-
-            if(statsResult == null)
-                return TypedResults.Problem($"Address '{address}' has no recorded activity.", statusCode: StatusCodes.Status404NotFound);
+                statsRepo.GetMinerStatsAsync(con, tx, address, ct), true, IsolationLevel.RepeatableRead, ct);
 
             var samples = await GetAddressHashrateSamplesAsync(window, address, cf, statsRepo, clock, ct);
+
+            if(statsResult == null ||
+               (statsResult.PendingShares == 0 &&
+                statsResult.PendingBalance == 0 &&
+                statsResult.TotalPaid == 0 &&
+                statsResult.TodayPaid == 0 &&
+                statsResult.LastPayment == null &&
+                statsResult.Performance == null &&
+                samples.Length == 0))
+            {
+                return TypedResults.Problem($"Address '{address}' has no recorded activity.", statusCode: StatusCodes.Status404NotFound);
+            }
+
             return TypedResults.Ok(ModelMapper.ToAddressOverviewResponse(address, statsResult, samples));
         })
         .WithName("GetAddressOverview")
@@ -229,13 +243,15 @@ public static class ApiEndpoints
             if(string.IsNullOrWhiteSpace(address))
                 return TypedResults.Problem("Invalid or missing payout address.", statusCode: StatusCodes.Status400BadRequest);
 
-            page = Math.Max(0, page);
             pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+            page = Math.Clamp(page, 0, int.MaxValue / MaxPageSize);
 
-            var totalItems = await cf.Run(con => paymentsRepo.GetPaymentsCountAsync(con, address, ct));
-            var payouts = (await cf.Run(con => paymentsRepo.PagePaymentsAsync(con, address, page, pageSize, ct)))
-                .Select(ModelMapper.ToPayoutSummary)
-                .ToArray();
+            var (totalItems, payouts) = await cf.Run(async con =>
+            {
+                var count = await paymentsRepo.GetPaymentsCountAsync(con, address, ct);
+                var items = await paymentsRepo.PagePaymentsAsync(con, address, page, pageSize, ct);
+                return (count, items.Select(ModelMapper.ToPayoutSummary).ToArray());
+            }, ct);
 
             return TypedResults.Ok(PagedResponse.Create(payouts, page, pageSize, totalItems));
         })
@@ -253,13 +269,15 @@ public static class ApiEndpoints
             if(string.IsNullOrWhiteSpace(address))
                 return TypedResults.Problem("Invalid or missing payout address.", statusCode: StatusCodes.Status400BadRequest);
 
-            page = Math.Max(0, page);
             pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+            page = Math.Clamp(page, 0, int.MaxValue / MaxPageSize);
 
-            var totalItems = await cf.Run(con => paymentsRepo.GetMinerPaymentsByDayCountAsync(con, address));
-            var earnings = (await cf.Run(con => paymentsRepo.PageMinerPaymentsByDayAsync(con, address, page, pageSize, ct)))
-                .Select(ModelMapper.ToDailyEarningsEntry)
-                .ToArray();
+            var (totalItems, earnings) = await cf.Run(async con =>
+            {
+                var count = await paymentsRepo.GetMinerPaymentsByDayCountAsync(con, address, ct);
+                var items = await paymentsRepo.PageMinerPaymentsByDayAsync(con, address, page, pageSize, ct);
+                return (count, items.Select(ModelMapper.ToDailyEarningsEntry).ToArray());
+            }, ct);
 
             return TypedResults.Ok(PagedResponse.Create(earnings, page, pageSize, totalItems));
         })
@@ -277,13 +295,15 @@ public static class ApiEndpoints
             if(string.IsNullOrWhiteSpace(address))
                 return TypedResults.Problem("Invalid or missing payout address.", statusCode: StatusCodes.Status400BadRequest);
 
-            page = Math.Max(0, page);
             pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+            page = Math.Clamp(page, 0, int.MaxValue / MaxPageSize);
 
-            var totalItems = await cf.Run(con => paymentsRepo.GetBalanceChangesCountAsync(con, address));
-            var entries = (await cf.Run(con => paymentsRepo.PageBalanceChangesAsync(con, address, page, pageSize, ct)))
-                .Select(ModelMapper.ToLedgerEntry)
-                .ToArray();
+            var (totalItems, entries) = await cf.Run(async con =>
+            {
+                var count = await paymentsRepo.GetBalanceChangesCountAsync(con, address, ct);
+                var items = await paymentsRepo.PageBalanceChangesAsync(con, address, page, pageSize, ct);
+                return (count, items.Select(ModelMapper.ToLedgerEntry).ToArray());
+            }, ct);
 
             return TypedResults.Ok(PagedResponse.Create(entries, page, pageSize, totalItems));
         })
@@ -293,12 +313,13 @@ public static class ApiEndpoints
         addrGroup.MapGet("/{address}/settings", async Task<Results<Ok<AddressSettingsResponse>, ProblemHttpResult>> (
             string address,
             NpgsqlDataSource cf,
-            MinerRepository minerRepo) =>
+            MinerRepository minerRepo,
+            CancellationToken ct) =>
         {
             if(string.IsNullOrWhiteSpace(address))
                 return TypedResults.Problem("Invalid or missing payout address.", statusCode: StatusCodes.Status400BadRequest);
 
-            var settings = await cf.Run(con => minerRepo.GetSettingsAsync(con, null, address));
+            var settings = await cf.Run(con => minerRepo.GetSettingsAsync(con, null, address, ct), ct);
             if(settings == null)
                 return TypedResults.Problem("No custom settings found for address.", statusCode: StatusCodes.Status404NotFound);
 
@@ -395,26 +416,32 @@ public static class ApiEndpoints
         uint windowHours,
         CancellationToken ct)
     {
-        var lastStats = await cf.Run(con => statsRepo.GetLastPoolStatsAsync(con, ct), ct);
+        var nowUtc = clock.GetUtcNow().UtcDateTime;
+        var from = nowUtc.AddHours(-windowHours);
+
+        var (lastStats, totalPaid, totalBlocks, lastBlockTime, currentEffort, topAddresses) = await cf.Run(async con =>
+        {
+            var stats = await statsRepo.GetLastPoolStatsAsync(con, ct);
+            var paid = await statsRepo.GetTotalPoolPaymentsAsync(con, ct);
+            var blocks = await blocksRepo.GetPoolBlockCountAsync(con, null, ct);
+            var blockTime = await blocksRepo.GetLastPoolBlockTimeAsync(con, ct);
+
+            double effort = 0;
+            if(blockTime.HasValue)
+            {
+                var poolEffort = await shareRepo.GetEffortBetweenCreatedAsync(con, pool.ShareMultiplier, blockTime.Value, nowUtc, ct);
+                effort = poolEffort ?? 0;
+            }
+
+            var top = (await statsRepo.PagePoolMinersByHashrateAsync(con, from, 0, topLimit, ct))
+                .Select(ModelMapper.ToAddressHashrateSummary)
+                .ToArray();
+
+            return (stats, paid, blocks, blockTime, effort, top);
+        }, ct);
+
         var poolStats = ModelMapper.ToMiningPoolStats(lastStats);
         var networkStats = pool.IsReady ? pool.NetworkStats : ModelMapper.ToBlockchainStats(lastStats);
-
-        var totalPaid = await cf.Run(con => statsRepo.GetTotalPoolPaymentsAsync(con, ct), ct);
-        var totalBlocks = await cf.Run(con => blocksRepo.GetPoolBlockCountAsync(con, null, ct), ct);
-        var lastBlockTime = await cf.Run(con => blocksRepo.GetLastPoolBlockTimeAsync(con), ct);
-
-        double currentEffort = 0;
-        if(lastBlockTime.HasValue)
-        {
-            var poolEffort = await cf.Run(con =>
-                shareRepo.GetEffortBetweenCreatedAsync(con, pool.ShareMultiplier, lastBlockTime.Value, clock.GetUtcNow().UtcDateTime, ct), ct);
-            currentEffort = poolEffort ?? 0;
-        }
-
-        var from = clock.GetUtcNow().UtcDateTime.AddHours(-windowHours);
-        var topAddresses = (await cf.Run(con => statsRepo.PagePoolMinersByHashrateAsync(con, from, 0, topLimit, ct), ct))
-            .Select(ModelMapper.ToAddressHashrateSummary)
-            .ToArray();
 
         var ports = config.Ports.ToDictionary(
             static kvp => kvp.Key,
@@ -461,8 +488,8 @@ public static class ApiEndpoints
 
         var result = await cf.RunTx(async (con, tx) =>
         {
-            await minerRepo.UpdateSettingsAsync(con, tx, model);
-            return await minerRepo.GetSettingsAsync(con, tx, model.Address);
+            await minerRepo.UpdateSettingsAsync(con, tx, model, ct);
+            return await minerRepo.GetSettingsAsync(con, tx, model.Address, ct);
         }, ct: ct);
 
         var sanitizedAddress = address.Replace("\r", string.Empty).Replace("\n", string.Empty);

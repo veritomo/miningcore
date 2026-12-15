@@ -8,6 +8,8 @@ namespace Miningcore.Notifications;
 public sealed class MetricsPublisher : IDisposable
 {
     public const string MeterName = "Miningcore";
+    internal const int MaxTrackedLabels = 64;
+    internal const string OverflowLabel = "other";
 
     private readonly Meter meter = new(MeterName);
     private readonly Counter<long> shareCounter;
@@ -16,6 +18,8 @@ public sealed class MetricsPublisher : IDisposable
     private readonly Histogram<double> rpcRequestDuration;
     private readonly Histogram<double> stratumRequestDuration;
     private readonly Histogram<double> apiRequestDuration;
+    private readonly Histogram<double> jobBroadcastDuration;
+    private readonly Histogram<double> blockSubmitDuration;
 
     private int poolConnections;
     private double poolHashrate;
@@ -25,6 +29,8 @@ public sealed class MetricsPublisher : IDisposable
     private readonly ConcurrentDictionary<string, DurationStats> rpcDurations = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DurationStats> stratumDurations = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DurationStats> apiDurations = new(StringComparer.Ordinal);
+    private readonly DurationStats jobBroadcastStats = new();
+    private readonly DurationStats blockSubmitStats = new();
 
     public MetricsPublisher()
     {
@@ -54,6 +60,16 @@ public sealed class MetricsPublisher : IDisposable
             "miningcore_api_request_execution_time",
             unit: "ms",
             description: "API request execution time ms");
+
+        jobBroadcastDuration = meter.CreateHistogram<double>(
+            "miningcore_job_broadcast_duration_ms",
+            unit: "ms",
+            description: "Job broadcast fan-out duration ms");
+
+        blockSubmitDuration = meter.CreateHistogram<double>(
+            "miningcore_block_submit_duration_ms",
+            unit: "ms",
+            description: "Block candidate submission duration ms");
 
         _ = meter.CreateObservableGauge(
             "miningcore_pool_connections",
@@ -86,28 +102,45 @@ public sealed class MetricsPublisher : IDisposable
     public void RecordRpcRequest(string method, TimeSpan elapsed)
     {
         var ms = elapsed.TotalMilliseconds;
-        rpcDurations.GetOrAdd(method, static _ => new DurationStats()).Record(ms);
+        var label = GetOrBucket(rpcDurations, method, out var stats);
+        stats.Record(ms);
 
         rpcRequestDuration.Record(ms,
-            new KeyValuePair<string, object?>("method", method));
+            new KeyValuePair<string, object?>("method", label));
     }
 
     public void RecordStratumRequest(string method, TimeSpan elapsed)
     {
         var ms = elapsed.TotalMilliseconds;
-        stratumDurations.GetOrAdd(method, static _ => new DurationStats()).Record(ms);
+        var label = GetOrBucket(stratumDurations, method, out var stats);
+        stats.Record(ms);
 
         stratumRequestDuration.Record(ms,
-            new KeyValuePair<string, object?>("method", method));
+            new KeyValuePair<string, object?>("method", label));
     }
 
     public void RecordApiRequest(string path, TimeSpan elapsed)
     {
         var ms = elapsed.TotalMilliseconds;
-        apiDurations.GetOrAdd(path, static _ => new DurationStats()).Record(ms);
+        var label = GetOrBucket(apiDurations, path, out var stats);
+        stats.Record(ms);
 
         apiRequestDuration.Record(ms,
-            new KeyValuePair<string, object?>("request", path));
+            new KeyValuePair<string, object?>("request", label));
+    }
+
+    public void RecordJobBroadcast(TimeSpan elapsed)
+    {
+        var ms = elapsed.TotalMilliseconds;
+        jobBroadcastStats.Record(ms);
+        jobBroadcastDuration.Record(ms);
+    }
+
+    public void RecordBlockSubmit(TimeSpan elapsed)
+    {
+        var ms = elapsed.TotalMilliseconds;
+        blockSubmitStats.Record(ms);
+        blockSubmitDuration.Record(ms);
     }
 
     public void RecordConnections(int count)
@@ -142,8 +175,39 @@ public sealed class MetricsPublisher : IDisposable
         WriteDurationSummary(sb, "miningcore_rpcrequest_execution_time", "RPC request execution time ms", "method", rpcDurations);
         WriteDurationSummary(sb, "miningcore_stratum_request_execution_time", "Stratum request execution time ms", "method", stratumDurations);
         WriteDurationSummary(sb, "miningcore_api_request_execution_time", "API request execution time ms", "request", apiDurations);
+        WriteSingleDurationSummary(sb, "miningcore_job_broadcast_duration_ms", "Job broadcast fan-out duration ms", jobBroadcastStats);
+        WriteSingleDurationSummary(sb, "miningcore_block_submit_duration_ms", "Block candidate submission duration ms", blockSubmitStats);
 
         return sb.ToString();
+    }
+
+    private static string GetOrBucket(ConcurrentDictionary<string, DurationStats> map, string key, out DurationStats stats)
+    {
+        var normalized = string.IsNullOrEmpty(key) ? "unknown" : key;
+
+        if(map.TryGetValue(normalized, out stats!))
+            return normalized;
+
+        if(map.Count >= MaxTrackedLabels)
+        {
+            stats = map.GetOrAdd(OverflowLabel, static _ => new DurationStats());
+            return OverflowLabel;
+        }
+
+        stats = map.GetOrAdd(normalized, static _ => new DurationStats());
+        return normalized;
+    }
+
+    private static void WriteSingleDurationSummary(
+        StringBuilder sb,
+        string name,
+        string help,
+        DurationStats stats)
+    {
+        WriteMetricHeader(sb, name, "summary", help);
+        var (count, sumMs) = stats.Snapshot();
+        sb.Append(name).Append("_sum ").Append(sumMs.ToString("G17", CultureInfo.InvariantCulture)).Append('\n');
+        sb.Append(name).Append("_count ").Append(count.ToString(CultureInfo.InvariantCulture)).Append('\n');
     }
 
     public void Dispose()

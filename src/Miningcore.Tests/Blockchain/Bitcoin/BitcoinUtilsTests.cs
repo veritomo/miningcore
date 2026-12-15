@@ -174,4 +174,27 @@ public class BitcoinUtilsTests : TestBase
         Assert.Equal(0L, allocated);
         Assert.Equal(0d, BitcoinUtils.LittleEndianBytes32ToDouble(stackalloc byte[32]));
     }
+
+    [Theory]
+    [InlineData("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", BitcoinNetwork.Main, true)]
+    [InlineData("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", BitcoinNetwork.Main, true)]
+    [InlineData("bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0", BitcoinNetwork.Main, true)]
+    [InlineData("tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", BitcoinNetwork.Test, true)]
+    [InlineData("bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", BitcoinNetwork.RegTest, true)]
+    [InlineData("invalid-address", BitcoinNetwork.Main, false)]
+    [InlineData("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t5", BitcoinNetwork.Main, false)]
+    public void TryAddressToScriptPubKey_Validates_Addresses_Without_Throwing(string address, BitcoinNetwork network, bool expected)
+    {
+        var ok = BitcoinUtils.TryAddressToScriptPubKey(address, network, out var script);
+        Assert.Equal(expected, ok);
+        Assert.Equal(expected, script.Length > 0);
+    }
+
+    [Fact]
+    public void GetBlockSubsidySats_Honors_Custom_Halving_Interval()
+    {
+        Assert.Equal(5_000_000_000L, BitcoinUtils.GetBlockSubsidySats(0, 150));
+        Assert.Equal(2_500_000_000L, BitcoinUtils.GetBlockSubsidySats(150, 150));
+        Assert.Equal(1_250_000_000L, BitcoinUtils.GetBlockSubsidySats(300, 150));
+    }
 }

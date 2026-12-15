@@ -1,8 +1,6 @@
 using System.Net;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
@@ -16,9 +14,8 @@ using Miningcore.Configuration;
 using Miningcore.Mining;
 using Miningcore.Serialization;
 using Miningcore.Util;
+using Npgsql;
 using static Miningcore.Util.ActionUtils;
-
-[assembly: InternalsVisibleToAttribute("Miningcore.Tests")]
 
 namespace Miningcore;
 
@@ -31,7 +28,7 @@ public class Program : BackgroundService
         string? ConfigFile,
         string? ShareRecoveryFile);
 
-    public static async Task Main(string[] args)
+    public static async Task<int> Main(string[] args)
     {
         try
         {
@@ -42,20 +39,20 @@ public class Program : BackgroundService
             if(cli.ShowVersion)
             {
                 Console.WriteLine($"Miningcore {GetVersion()}");
-                return;
+                return 0;
             }
 
             if(cli.ShowHelp || string.IsNullOrEmpty(cli.ConfigFile))
             {
                 PrintHelp();
-                return;
+                return 0;
             }
 
             if(cli.DumpConfig)
             {
                 clusterConfig = ReadConfig(cli.ConfigFile);
                 DumpParsedConfig(clusterConfig);
-                return;
+                return 0;
             }
 
             Logo();
@@ -66,7 +63,7 @@ public class Program : BackgroundService
 
             ValidateConfig();
 
-            var postgresConnectionString = BuildPostgresConnectionString();
+            var postgresConnectionString = BuildPostgresConnectionString(clusterConfig.Persistence?.Postgres);
 
             if(clusterConfig.Api == null || clusterConfig.Api.Enabled)
             {
@@ -92,8 +89,6 @@ public class Program : BackgroundService
                     });
                 });
 
-                builder.Services.AddHttpClient();
-                builder.Services.AddMemoryCache();
                 builder.Services.AddMiningcoreServices(clusterConfig, postgresConnectionString);
                 ConfigureApiServices(builder.Services, clusterConfig);
 
@@ -115,8 +110,6 @@ public class Program : BackgroundService
                     .ConfigureLogging(ConfigureLogging)
                     .ConfigureServices((_, services) =>
                     {
-                        services.AddHttpClient();
-                        services.AddMemoryCache();
                         services.AddMiningcoreServices(clusterConfig, postgresConnectionString);
 
                         // MUST BE THE LAST REGISTERED HOSTED SERVICE!
@@ -135,6 +128,7 @@ public class Program : BackgroundService
                 startupLogger.LogInformation("Payment processing is not enabled");
 
             await host.RunAsync();
+            return 0;
         }
 
         catch(PoolStartupException ex)
@@ -143,36 +137,42 @@ public class Program : BackgroundService
                 await Console.Error.WriteLineAsync(ex.Message);
 
             await Console.Error.WriteLineAsync("\nCluster cannot start. Good Bye!");
+            return 1;
         }
 
-        catch(JsonException)
+        catch(JsonException ex)
         {
-            // ignored
+            await Console.Error.WriteLineAsync(ex.Message);
+            return 1;
         }
 
-        catch(IOException)
+        catch(IOException ex)
         {
-            // ignored
+            await Console.Error.WriteLineAsync(ex.Message);
+            return 1;
         }
 
         catch(AggregateException ex)
         {
-            if(ex.InnerExceptions.First() is not PoolStartupException)
-                Console.Error.WriteLine(ex);
+            if(ex.InnerExceptions.FirstOrDefault() is not PoolStartupException)
+                await Console.Error.WriteLineAsync(ex.ToString());
 
             await Console.Error.WriteLineAsync("Cluster cannot start. Good Bye!");
+            return 1;
         }
 
         catch(OperationCanceledException)
         {
             // Ctrl+C
+            return 0;
         }
 
         catch(Exception ex)
         {
-            Console.Error.WriteLine(ex);
+            await Console.Error.WriteLineAsync(ex.ToString());
 
             await Console.Error.WriteLineAsync("Cluster cannot start. Good Bye!");
+            return 1;
         }
     }
 
@@ -487,17 +487,15 @@ public class Program : BackgroundService
         }
     }
 
-    private static string BuildPostgresConnectionString()
+    internal static string BuildPostgresConnectionString(PostgresConfig? pgConfig)
     {
-        if(clusterConfig.Persistence?.Postgres == null)
+        if(pgConfig == null)
             throw new PoolStartupException("Postgres persistence is not configured!");
-
-        var pgConfig = clusterConfig.Persistence.Postgres;
 
         if(string.IsNullOrEmpty(pgConfig.Host))
             throw new PoolStartupException("Postgres configuration: invalid or missing 'host'");
 
-        if(pgConfig.Port == 0)
+        if(pgConfig.Port is <= 0 or > 65535)
             throw new PoolStartupException("Postgres configuration: invalid or missing 'port'");
 
         if(string.IsNullOrEmpty(pgConfig.Database))
@@ -506,36 +504,39 @@ public class Program : BackgroundService
         if(string.IsNullOrEmpty(pgConfig.User))
             throw new PoolStartupException("Postgres configuration: invalid or missing 'user'");
 
-        var connectionString = new StringBuilder($"Server={pgConfig.Host};Port={pgConfig.Port};Database={pgConfig.Database};User Id={pgConfig.User};Password={pgConfig.Password};");
+        var builder = new NpgsqlConnectionStringBuilder
+        {
+            Host = pgConfig.Host,
+            Port = pgConfig.Port,
+            Database = pgConfig.Database,
+            Username = pgConfig.User,
+            Password = pgConfig.Password,
+            CommandTimeout = pgConfig.CommandTimeout ?? 300,
+            MaxPoolSize = 100
+        };
 
         if(pgConfig.Tls)
         {
-            connectionString.Append("SSL Mode=Require;");
+            builder.SslMode = pgConfig.TlsNoValidate ? SslMode.Require : SslMode.VerifyFull;
 
-            if(pgConfig.TlsNoValidate)
-                connectionString.Append("Trust Server Certificate=true;");
+            if(!string.IsNullOrWhiteSpace(pgConfig.TlsCert))
+                builder.SslCertificate = pgConfig.TlsCert.Trim();
 
-            if(!string.IsNullOrEmpty(pgConfig.TlsCert?.Trim()))
-                connectionString.Append($"SSL Certificate={pgConfig.TlsCert.Trim()};");
-
-            if(!string.IsNullOrEmpty(pgConfig.TlsKey?.Trim()))
-                connectionString.Append($"SSL Key={pgConfig.TlsKey.Trim()};");
+            if(!string.IsNullOrWhiteSpace(pgConfig.TlsKey))
+                builder.SslKey = pgConfig.TlsKey.Trim();
 
             if(!string.IsNullOrEmpty(pgConfig.TlsPassword))
-                connectionString.Append($"SSL Password={pgConfig.TlsPassword};");
+                builder.SslPassword = pgConfig.TlsPassword;
         }
 
-        connectionString.Append($"CommandTimeout={pgConfig.CommandTimeout ?? 300};");
-
-        return connectionString.ToString();
+        return builder.ConnectionString;
     }
 
     private static void UseIpWhiteList(IApplicationBuilder app, ILogger logger, ClusterConfig config, bool defaultToLoopback, string[] locations, string[]? whitelist)
     {
         var ipList = whitelist?.Select(IPAddress.Parse).ToList();
         if(defaultToLoopback && (ipList == null || ipList.Count == 0))
-            ipList = [IPAddress.Loopback, IPAddress.IPv6Loopback, IPUtils.IPv4LoopBackOnIPv6
-];
+            ipList = [IPAddress.Loopback, IPAddress.IPv6Loopback, IPUtils.IPv4LoopBackOnIPv6];
 
         if(ipList is { Count: > 0 })
         {

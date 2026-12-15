@@ -19,7 +19,7 @@ public class ApiRequestMetricsMiddleware
 
     public async Task Invoke(HttpContext context)
     {
-        if(context.Request?.Path.StartsWithSegments("/api") == true)
+        if(context.Request?.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) == true)
         {
             var sw = Stopwatch.StartNew();
 
@@ -29,7 +29,8 @@ public class ApiRequestMetricsMiddleware
             }
             finally
             {
-                metrics.RecordApiRequest(context.Request.Path, sw.Elapsed);
+                var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "unmatched";
+                metrics.RecordApiRequest(route, sw.Elapsed);
             }
         }
         else

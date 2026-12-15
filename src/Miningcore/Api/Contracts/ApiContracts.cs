@@ -47,7 +47,7 @@ public sealed record PoolOverviewResponse(
 
 public sealed record PoolHashratePoint(
     DateTime Created,
-    float PoolHashrate,
+    double PoolHashrate,
     double NetworkHashrate,
     double NetworkDifficulty,
     int ConnectedMiners);

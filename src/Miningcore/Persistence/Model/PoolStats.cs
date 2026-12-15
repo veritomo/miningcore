@@ -5,7 +5,7 @@ public record PoolStats
     public long Id { get; init; }
 
     public int ConnectedMiners { get; init; }
-    public float PoolHashrate { get; init; }
+    public double PoolHashrate { get; init; }
     public double NetworkHashrate { get; init; }
     public double NetworkDifficulty { get; init; }
     public DateTime? LastNetworkBlockTime { get; init; }

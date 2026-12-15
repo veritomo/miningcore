@@ -31,8 +31,6 @@ public class ApiEndpointsTests : TestBase
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
 
-        builder.Services.AddHttpClient();
-        builder.Services.AddMemoryCache();
         builder.Services.AddMiningcoreServices(config, TestConnectionString);
         Program.ConfigureApiServices(builder.Services, config);
 
@@ -121,6 +119,83 @@ public class ApiEndpointsTests : TestBase
             // Container health probes and /metrics remain exempt from API rate limiting
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/health/live")).StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/metrics")).StatusCode);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task IpWhitelist_Blocks_CaseBypass_Attempts_From_NonWhitelisted_Ip()
+    {
+        var config = new ClusterConfig
+        {
+            Api = new ApiConfig
+            {
+                Enabled = true,
+                AdminIpWhitelist = ["198.51.100.10"],
+                MetricsIpWhitelist = ["198.51.100.10"],
+                RateLimiting = new ApiRateLimitingConfig { Enabled = false }
+            },
+            Pool = new PoolConfig()
+        };
+
+        var app = WebApplication.CreateSlimBuilder();
+        app.Logging.ClearProviders();
+        app.Services.AddMiningcoreServices(config, TestConnectionString);
+        Program.ConfigureApiServices(app.Services, config);
+        var built = app.Build();
+        var logger = built.Services.GetRequiredService<ILogger<Program>>();
+        Program.ConfigureApiPipeline(built, config, logger);
+
+        // Invoke middleware directly with a non-loopback remote IP so loopback bypass does not apply
+        var remoteIp = IPAddress.Parse("203.0.113.55");
+        var ctx1 = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        ctx1.Connection.RemoteIpAddress = remoteIp;
+        ctx1.Request.Method = "PUT";
+        ctx1.Request.Path = "/API/v1/admin/addresses/bc1qexample/settings";
+
+        var mw = new Miningcore.Api.Middlewares.IPAccessWhitelistMiddleware(
+            _ => Task.CompletedTask,
+            ["/api/v1/admin"],
+            [IPAddress.Parse("198.51.100.10")],
+            false,
+            built.Services.GetRequiredService<ILogger<Miningcore.Api.Middlewares.IPAccessWhitelistMiddleware>>());
+
+        await mw.Invoke(ctx1);
+        Assert.Equal((int) HttpStatusCode.Forbidden, ctx1.Response.StatusCode);
+
+        var ctx2 = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        ctx2.Connection.RemoteIpAddress = remoteIp;
+        ctx2.Request.Method = "GET";
+        ctx2.Request.Path = "/METRICS";
+
+        var metricsMw = new Miningcore.Api.Middlewares.IPAccessWhitelistMiddleware(
+            _ => Task.CompletedTask,
+            ["/metrics"],
+            [IPAddress.Parse("198.51.100.10")],
+            false,
+            built.Services.GetRequiredService<ILogger<Miningcore.Api.Middlewares.IPAccessWhitelistMiddleware>>());
+
+        await metricsMw.Invoke(ctx2);
+        Assert.Equal((int) HttpStatusCode.Forbidden, ctx2.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ApiMetrics_Record_RouteTemplate_Not_Raw_Path_Or_Query()
+    {
+        var config = CreateTestConfig();
+        await using var app = await StartTestServerAsync(config);
+
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+            await client.GetAsync("/api/v1/blocks?state=bogus");
+
+            var metricsText = await (await client.GetAsync("/metrics")).Content.ReadAsStringAsync();
+            Assert.Contains("miningcore_api_request_execution_time_count{request=\"/api/v1/blocks\"} 1\n", metricsText);
+            Assert.DoesNotContain("bogus", metricsText);
         }
         finally
         {

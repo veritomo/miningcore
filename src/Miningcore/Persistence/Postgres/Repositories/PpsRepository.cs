@@ -11,7 +11,9 @@ public sealed class PpsRepository
     public async Task<DateTime?> GetLastSettledCreatedAsync(
         NpgsqlConnection con, NpgsqlTransaction? tx, CancellationToken ct = default)
     {
-        const string query = "SELECT last_settled_created FROM pps_state WHERE id = 1";
+        var query = tx != null
+            ? "SELECT last_settled_created FROM pps_state WHERE id = 1 FOR UPDATE"
+            : "SELECT last_settled_created FROM pps_state WHERE id = 1";
 
         await using var cmd = new NpgsqlCommand(query, con, tx);
         var result = await cmd.ExecuteScalarAsync(ct);

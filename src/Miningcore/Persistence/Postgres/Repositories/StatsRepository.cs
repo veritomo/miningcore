@@ -58,6 +58,28 @@ public class StatsRepository
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task BatchInsertMinerWorkerPerformanceStatsAsync(
+        NpgsqlConnection con, NpgsqlTransaction? tx, IReadOnlyList<MinerWorkerPerformanceStats> statsList, CancellationToken ct)
+    {
+        if(statsList.Count == 0)
+            return;
+
+        const string query = @"COPY minerstats (miner, worker, hashrate, sharespersecond, created) FROM STDIN (FORMAT BINARY)";
+
+        await using var writer = await con.BeginBinaryImportAsync(query, ct);
+        foreach(var stats in statsList)
+        {
+            await writer.StartRowAsync(ct);
+            await writer.WriteAsync(stats.Miner, NpgsqlDbType.Text, ct);
+            await writer.WriteAsync(stats.Worker ?? string.Empty, NpgsqlDbType.Text, ct);
+            await writer.WriteAsync(stats.Hashrate, NpgsqlDbType.Double, ct);
+            await writer.WriteAsync(stats.SharesPerSecond, NpgsqlDbType.Double, ct);
+            await writer.WriteAsync(AsUtc(stats.Created), NpgsqlDbType.TimestampTz, ct);
+        }
+
+        await writer.CompleteAsync(ct);
+    }
+
     public async Task<PoolStats?> GetLastPoolStatsAsync(NpgsqlConnection con, CancellationToken ct)
     {
         const string query = @"SELECT id, connectedminers, poolhashrate, networkhashrate,
@@ -74,7 +96,7 @@ public class StatsRepository
         {
             Id = reader.GetInt64(0),
             ConnectedMiners = reader.GetInt32(1),
-            PoolHashrate = (float) reader.GetDouble(2),
+            PoolHashrate = reader.GetDouble(2),
             NetworkHashrate = reader.GetDouble(3),
             NetworkDifficulty = reader.GetDouble(4),
             LastNetworkBlockTime = reader.IsDBNull(5) ? null : reader.GetDateTime(5),
@@ -124,7 +146,7 @@ public class StatsRepository
             list.Add(new PoolStats
             {
                 Created = reader.GetDateTime(0),
-                PoolHashrate = reader.IsDBNull(1) ? 0f : (float) reader.GetDouble(1),
+                PoolHashrate = reader.IsDBNull(1) ? 0d : reader.GetDouble(1),
                 NetworkHashrate = reader.IsDBNull(2) ? 0d : reader.GetDouble(2),
                 NetworkDifficulty = reader.IsDBNull(3) ? 0d : reader.GetDouble(3),
                 ConnectedMiners = reader.IsDBNull(4) ? 0 : Convert.ToInt32(reader.GetInt64(4))
@@ -236,22 +258,20 @@ public class StatsRepository
     public async Task<MinerWorkerHashrate[]> GetPoolMinerWorkerHashratesAsync(NpgsqlConnection con, CancellationToken ct)
     {
         const string query =
-            @"SELECT s.miner, s.worker, s.hashrate FROM
-            (
-                WITH cte AS
-                (
-                    SELECT
-                        ROW_NUMBER() OVER (partition BY miner, worker ORDER BY created DESC) as rk,
-                        miner, worker, hashrate
-                    FROM minerstats
-                )
-                SELECT miner, worker, hashrate
-                FROM cte
-                WHERE rk = 1
+            @"SELECT s.miner, s.worker, s.hashrate
+            FROM (
+                SELECT DISTINCT ON (miner, worker)
+                    miner, worker, hashrate
+                FROM minerstats
+                WHERE created >= @since
+                ORDER BY miner, worker, created DESC
             ) s
             WHERE s.hashrate > 0;";
 
+        var since = AsUtc(clock.GetUtcNow().UtcDateTime.AddHours(-24));
+
         await using var cmd = new NpgsqlCommand(query, con);
+        cmd.Parameters.Add(new NpgsqlParameter("since", NpgsqlDbType.TimestampTz) { Value = since });
 
         var list = new List<MinerWorkerHashrate>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);

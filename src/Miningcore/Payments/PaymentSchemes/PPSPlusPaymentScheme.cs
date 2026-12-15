@@ -70,6 +70,7 @@ public sealed class PPSPlusPaymentScheme : IPayoutScheme
         var poolConfig = pool.Config;
         var config = ParseConfig(poolConfig);
         var feeRate = ComputeFeeRate(poolConfig);
+        var halvingInterval = GetHalvingInterval(pool.Network);
 
         var nowUtc = clock.GetUtcNow().UtcDateTime;
         var settlementCutoff = nowUtc - TimeSpan.FromSeconds(Math.Max(0, config.SettlementLagSeconds));
@@ -86,6 +87,7 @@ public sealed class PPSPlusPaymentScheme : IPayoutScheme
                     shareRepo.StreamSharesInRangeAsync(readCon, initialWatermark, settlementCutoff, ct),
                     payoutHandler.AdjustShareDifficulty,
                     feeRate,
+                    halvingInterval,
                     ct), ct),
             RetryCount,
             _ => TimeSpan.Zero,
@@ -103,12 +105,12 @@ public sealed class PPSPlusPaymentScheme : IPayoutScheme
 
             var activeAccumulation = txWatermark == initialWatermark
                 ? rawAccumulation
-                : await cf.Run(readCon =>
-                    AccumulateRawBaseCreditsAsync(
-                        shareRepo.StreamSharesInRangeAsync(readCon, txWatermark, settlementCutoff, ct),
-                        payoutHandler.AdjustShareDifficulty,
-                        feeRate,
-                        ct), ct);
+                : await AccumulateRawBaseCreditsAsync(
+                    shareRepo.StreamSharesInRangeAsync(con, tx, txWatermark, settlementCutoff, ct),
+                    payoutHandler.AdjustShareDifficulty,
+                    feeRate,
+                    halvingInterval,
+                    ct);
 
             if(activeAccumulation.RawCredits.Count > 0)
             {
@@ -157,10 +159,11 @@ public sealed class PPSPlusPaymentScheme : IPayoutScheme
         var poolConfig = pool.Config;
         var config = ParseConfig(poolConfig);
         var feeRate = ComputeFeeRate(poolConfig);
+        var halvingInterval = GetHalvingInterval(pool.Network);
         var nowUtc = clock.GetUtcNow().UtcDateTime;
 
         var (netBaseSubsidy, distributableTxFees) = ComputeFeeDistributionSplit(
-            block.Reward, blockReward, block.BlockHeight, feeRate);
+            block.Reward, blockReward, block.BlockHeight, feeRate, halvingInterval);
 
         if(netBaseSubsidy > 0)
         {
@@ -175,18 +178,11 @@ public sealed class PPSPlusPaymentScheme : IPayoutScheme
         {
             var feeWindowFactor = config.FeeWindowFactor > 0m ? config.FeeWindowFactor : 2.0m;
 
-            var calcResult = await RetryHelper.ExecuteWithRetryAsync(
-                () => cf.Run(readCon =>
-                    PPLNSPaymentScheme.CalculateRewardsFromStreamAsync(
-                        shareRepo.StreamSharesBeforeAsync(readCon, block.Created, inclusive: true, ct),
-                        payoutHandler.AdjustShareDifficulty,
-                        feeWindowFactor,
-                        distributableTxFees,
-                        ct), ct),
-                RetryCount,
-                _ => TimeSpan.Zero,
-                RetryHelper.IsTransientDbException,
-                OnPolicyRetry,
+            var calcResult = await PPLNSPaymentScheme.CalculateRewardsFromStreamAsync(
+                shareRepo.StreamSharesBeforeAsync(con, tx, block.Created, inclusive: true, ct),
+                payoutHandler.AdjustShareDifficulty,
+                feeWindowFactor,
+                distributableTxFees,
                 ct);
 
             long totalFeePayout = 0;
@@ -220,6 +216,9 @@ public sealed class PPSPlusPaymentScheme : IPayoutScheme
         return ComputeSafePruneWatermark(feeWindowCutoff, lastSettled);
     }
 
+    private static ulong GetHalvingInterval(BitcoinNetwork network) =>
+        network == BitcoinNetwork.RegTest ? 150UL : BitcoinUtils.DefaultHalvingInterval;
+
     private static Config ParseConfig(PoolConfig poolConfig)
     {
         var payoutConfig = poolConfig.PaymentProcessing?.PayoutSchemeConfig;
@@ -242,9 +241,10 @@ public sealed class PPSPlusPaymentScheme : IPayoutScheme
     }
 
     internal static (long NetBaseSubsidyForReserve, long DistributableTxFees) ComputeFeeDistributionSplit(
-        long totalBlockReward, long blockRewardRemaining, ulong blockHeight, decimal feeRate)
+        long totalBlockReward, long blockRewardRemaining, ulong blockHeight, decimal feeRate,
+        ulong halvingInterval = BitcoinUtils.DefaultHalvingInterval)
     {
-        var baseSubsidy = BitcoinUtils.GetBlockSubsidySats(blockHeight);
+        var baseSubsidy = BitcoinUtils.GetBlockSubsidySats(blockHeight, halvingInterval);
         var effectiveBaseSubsidy = Math.Min(totalBlockReward, baseSubsidy);
         var netBaseSubsidy = (long) Math.Floor(effectiveBaseSubsidy * (1m - feeRate));
         var netBaseCapped = Math.Min(blockRewardRemaining, netBaseSubsidy);
@@ -268,9 +268,10 @@ public sealed class PPSPlusPaymentScheme : IPayoutScheme
         Func<double, double> adjustShareDifficulty,
         decimal feeRate,
         IReadOnlyDictionary<string, decimal> priorFractionalSats,
-        CancellationToken ct)
+        CancellationToken ct,
+        ulong halvingInterval = BitcoinUtils.DefaultHalvingInterval)
     {
-        var raw = await AccumulateRawBaseCreditsAsync(shareStream, adjustShareDifficulty, feeRate, ct);
+        var raw = await AccumulateRawBaseCreditsAsync(shareStream, adjustShareDifficulty, feeRate, halvingInterval, ct);
         return ApplyFractionalCarryover(raw.ShareCount, raw.MaxShareCreated, raw.RawCredits, priorFractionalSats);
     }
 
@@ -283,6 +284,7 @@ public sealed class PPSPlusPaymentScheme : IPayoutScheme
         IAsyncEnumerable<ShareSettlementRow> shareStream,
         Func<double, double> adjustShareDifficulty,
         decimal feeRate,
+        ulong halvingInterval,
         CancellationToken ct)
     {
         var rawCredits = new Dictionary<string, decimal>(StringComparer.Ordinal);
@@ -299,7 +301,7 @@ public sealed class PPSPlusPaymentScheme : IPayoutScheme
             if(share.NetworkDifficulty <= 0)
                 continue;
 
-            var subsidySats = BitcoinUtils.GetBlockSubsidySats(share.BlockHeight);
+            var subsidySats = BitcoinUtils.GetBlockSubsidySats(share.BlockHeight, halvingInterval);
             if(subsidySats <= 0)
                 continue;
 

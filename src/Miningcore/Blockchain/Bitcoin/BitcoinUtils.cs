@@ -91,13 +91,7 @@ public static class BitcoinUtils
         if(string.IsNullOrWhiteSpace(address))
             throw new ArgumentException("Bitcoin address must not be empty", nameof(address));
 
-        var expectedHrp = network switch
-        {
-            BitcoinNetwork.Main => "bc",
-            BitcoinNetwork.Test or BitcoinNetwork.Signet => "tb",
-            BitcoinNetwork.RegTest => "bcrt",
-            _ => throw new ArgumentOutOfRangeException(nameof(network))
-        };
+        var expectedHrp = GetExpectedHrp(network);
 
         var sepIndex = address.LastIndexOf('1');
         if(sepIndex > 0 && address[..sepIndex].Equals(expectedHrp, StringComparison.OrdinalIgnoreCase))
@@ -106,11 +100,52 @@ public static class BitcoinUtils
         return DecodeBase58AddressToScriptPubKey(address, network);
     }
 
+    /// <summary>
+    /// Non-throwing validation and scriptPubKey decoding for hot-path Stratum worker authorization.
+    /// </summary>
+    public static bool TryAddressToScriptPubKey(string? address, BitcoinNetwork network, out byte[] scriptPubKey)
+    {
+        scriptPubKey = [];
+        if(string.IsNullOrWhiteSpace(address))
+            return false;
+
+        var expectedHrp = GetExpectedHrp(network);
+        var sepIndex = address.LastIndexOf('1');
+        if(sepIndex > 0 && address.AsSpan(0, sepIndex).Equals(expectedHrp, StringComparison.OrdinalIgnoreCase))
+            return TryDecodeSegwitAddressToScriptPubKey(address, expectedHrp, out scriptPubKey, out _);
+
+        return TryDecodeBase58AddressToScriptPubKey(address, network, out scriptPubKey, out _);
+    }
+
+    private static string GetExpectedHrp(BitcoinNetwork network) => network switch
+    {
+        BitcoinNetwork.Main => "bc",
+        BitcoinNetwork.Test or BitcoinNetwork.Signet => "tb",
+        BitcoinNetwork.RegTest => "bcrt",
+        _ => throw new ArgumentOutOfRangeException(nameof(network))
+    };
+
     private static byte[] DecodeBase58AddressToScriptPubKey(string address, BitcoinNetwork network)
     {
-        var payload = DecodeBase58Check(address);
+        if(!TryDecodeBase58AddressToScriptPubKey(address, network, out var script, out var error))
+            throw new FormatException(error);
+
+        return script;
+    }
+
+    private static bool TryDecodeBase58AddressToScriptPubKey(string address, BitcoinNetwork network, out byte[] script, out string? error)
+    {
+        script = [];
+        error = null;
+
+        if(!TryDecodeBase58Check(address, out var payload, out error))
+            return false;
+
         if(payload.Length != 21)
-            throw new FormatException($"Invalid Base58Check payload length {payload.Length} for address '{address}'");
+        {
+            error = $"Invalid Base58Check payload length {payload.Length} for address '{address}'";
+            return false;
+        }
 
         var version = payload[0];
         var hash = payload.AsSpan(1, 20);
@@ -121,38 +156,45 @@ public static class BitcoinUtils
         if(version == p2pkhVersion)
         {
             // OP_DUP OP_HASH160 <20> <hash20> OP_EQUALVERIFY OP_CHECKSIG
-            var script = new byte[25];
+            script = new byte[25];
             script[0] = 0x76;
             script[1] = 0xa9;
             script[2] = 0x14;
             hash.CopyTo(script.AsSpan(3, 20));
             script[23] = 0x88;
             script[24] = 0xac;
-            return script;
+            return true;
         }
 
         if(version == p2shVersion)
         {
             // OP_HASH160 <20> <hash20> OP_EQUAL
-            var script = new byte[23];
+            script = new byte[23];
             script[0] = 0xa9;
             script[1] = 0x14;
             hash.CopyTo(script.AsSpan(2, 20));
             script[22] = 0x87;
-            return script;
+            return true;
         }
 
-        throw new FormatException($"Address version byte 0x{version:x2} does not match network {network}");
+        error = $"Address version byte 0x{version:x2} does not match network {network}";
+        return false;
     }
 
-    private static byte[] DecodeBase58Check(string input)
+    private static bool TryDecodeBase58Check(string input, out byte[] data, out string? error)
     {
+        data = [];
+        error = null;
+
         var value = BigInteger.Zero;
         foreach(var c in input)
         {
             var digit = Base58Alphabet.IndexOf(c);
             if(digit < 0)
-                throw new FormatException($"Invalid Base58 character '{c}'");
+            {
+                error = $"Invalid Base58 character '{c}'";
+                return false;
+            }
 
             value = value * 58 + digit;
         }
@@ -167,7 +209,10 @@ public static class BitcoinUtils
 
         var totalLength = leadingZeros + raw.Length;
         if(totalLength < 5)
-            throw new FormatException("Base58Check data too short");
+        {
+            error = "Base58Check data too short";
+            return false;
+        }
 
         var decoded = new byte[totalLength];
         raw.CopyTo(decoded, leadingZeros);
@@ -179,21 +224,42 @@ public static class BitcoinUtils
         SHA256.HashData(hash1, hash2);
 
         if(!hash2[..4].SequenceEqual(decoded.AsSpan(dataLen, 4)))
-            throw new FormatException("Invalid Base58Check checksum");
+        {
+            error = "Invalid Base58Check checksum";
+            return false;
+        }
 
-        return decoded[..dataLen];
+        data = decoded[..dataLen];
+        return true;
     }
 
     private static byte[] DecodeSegwitAddressToScriptPubKey(string address, string expectedHrp)
     {
+        if(!TryDecodeSegwitAddressToScriptPubKey(address, expectedHrp, out var script, out var error))
+            throw new FormatException(error);
+
+        return script;
+    }
+
+    private static bool TryDecodeSegwitAddressToScriptPubKey(string address, string expectedHrp, out byte[] script, out string? error)
+    {
+        script = [];
+        error = null;
+
         if(address.Length is < 8 or > 90)
-            throw new FormatException("Invalid Bech32/Bech32m address length");
+        {
+            error = "Invalid Bech32/Bech32m address length";
+            return false;
+        }
 
         bool hasLower = false, hasUpper = false;
         foreach(var c in address)
         {
             if(c is < (char) 33 or > (char) 126)
-                throw new FormatException("Invalid character in Bech32 address");
+            {
+                error = "Invalid character in Bech32 address";
+                return false;
+            }
 
             if(c is >= 'a' and <= 'z')
                 hasLower = true;
@@ -202,24 +268,36 @@ public static class BitcoinUtils
         }
 
         if(hasLower && hasUpper)
-            throw new FormatException("Mixed case is not allowed in Bech32/Bech32m addresses");
+        {
+            error = "Mixed case is not allowed in Bech32/Bech32m addresses";
+            return false;
+        }
 
-        var lower = address.ToLowerInvariant();
+        var lower = hasUpper ? address.ToLowerInvariant() : address;
         var sep = lower.LastIndexOf('1');
         if(sep < 1 || sep + 7 > lower.Length)
-            throw new FormatException("Invalid Bech32 separator position");
+        {
+            error = "Invalid Bech32 separator position";
+            return false;
+        }
 
         var hrp = lower[..sep];
         if(!hrp.Equals(expectedHrp, StringComparison.Ordinal))
-            throw new FormatException($"Bech32 HRP '{hrp}' does not match expected '{expectedHrp}'");
+        {
+            error = $"Bech32 HRP '{hrp}' does not match expected '{expectedHrp}'";
+            return false;
+        }
 
         var dataLen = lower.Length - sep - 1;
-        var data = new int[dataLen];
+        Span<int> data = stackalloc int[dataLen];
         for(var i = 0; i < dataLen; i++)
         {
             var idx = Bech32Charset.IndexOf(lower[sep + 1 + i]);
             if(idx < 0)
-                throw new FormatException($"Invalid Bech32 data character '{lower[sep + 1 + i]}'");
+            {
+                error = $"Invalid Bech32 data character '{lower[sep + 1 + i]}'";
+                return false;
+            }
 
             data[i] = idx;
         }
@@ -227,24 +305,41 @@ public static class BitcoinUtils
         var polymod = Bech32Polymod(hrp, data);
         var witnessVersion = data[0];
         if(witnessVersion > 16)
-            throw new FormatException($"Unsupported witness version {witnessVersion}");
+        {
+            error = $"Unsupported witness version {witnessVersion}";
+            return false;
+        }
 
         var expectedConst = witnessVersion == 0 ? Bech32Const : Bech32mConst;
         if(polymod != expectedConst)
-            throw new FormatException("Invalid Bech32/Bech32m checksum");
+        {
+            error = "Invalid Bech32/Bech32m checksum";
+            return false;
+        }
 
-        var program = ConvertBits(data.AsSpan(1, data.Length - 7), 5, 8, pad: false);
+        if(!TryConvertBits(data.Slice(1, data.Length - 7), 5, 8, pad: false, out var program))
+        {
+            error = "Invalid Bech32 padding bits";
+            return false;
+        }
+
         if(program.Length is < 2 or > 40)
-            throw new FormatException($"Invalid witness program length {program.Length}");
+        {
+            error = $"Invalid witness program length {program.Length}";
+            return false;
+        }
 
         if(witnessVersion == 0 && program.Length != 20 && program.Length != 32)
-            throw new FormatException($"Invalid v0 witness program length {program.Length}");
+        {
+            error = $"Invalid v0 witness program length {program.Length}";
+            return false;
+        }
 
-        var script = new byte[2 + program.Length];
+        script = new byte[2 + program.Length];
         script[0] = witnessVersion == 0 ? (byte) 0x00 : (byte) (0x50 + witnessVersion);
         script[1] = (byte) program.Length;
         program.CopyTo(script.AsSpan(2));
-        return script;
+        return true;
     }
 
     private static uint Bech32Polymod(string hrp, ReadOnlySpan<int> data)
@@ -277,7 +372,7 @@ public static class BitcoinUtils
         return chk;
     }
 
-    private static byte[] ConvertBits(ReadOnlySpan<int> data, int fromBits, int toBits, bool pad)
+    private static bool TryConvertBits(ReadOnlySpan<int> data, int fromBits, int toBits, bool pad, out byte[] bytes)
     {
         var acc = 0;
         var bits = 0;
@@ -303,10 +398,12 @@ public static class BitcoinUtils
         }
         else if(bits >= fromBits || ((acc << (toBits - bits)) & maxV) != 0)
         {
-            throw new FormatException("Invalid Bech32 padding bits");
+            bytes = [];
+            return false;
         }
 
-        return [.. result];
+        bytes = [.. result];
+        return true;
     }
 
     public static void WriteVarInt(IBufferWriter<byte> writer, ulong value)

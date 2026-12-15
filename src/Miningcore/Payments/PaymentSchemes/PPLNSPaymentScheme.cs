@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Miningcore.Blockchain.Bitcoin;
-using Miningcore.Extensions;
 using Miningcore.Persistence.Model;
 using Miningcore.Persistence.Model.Projections;
 using Miningcore.Persistence.Postgres.Repositories;
@@ -27,18 +26,14 @@ public class PPLNSPaymentScheme : IPayoutScheme
         Contract.RequiresNonNull(balanceRepo);
         Contract.RequiresNonNull(logger);
 
-        this.cf = cf;
         this.shareRepo = shareRepo;
         this.balanceRepo = balanceRepo;
         this.logger = logger;
     }
 
     private readonly BalanceRepository balanceRepo;
-    private readonly NpgsqlDataSource cf;
     private readonly ShareRepository shareRepo;
     private readonly ILogger<PPLNSPaymentScheme> logger;
-
-    private const int RetryCount = 4;
 
     public class Config
     {
@@ -62,19 +57,12 @@ public class PPLNSPaymentScheme : IPayoutScheme
         // PPLNS window (see https://bitcointalk.org/index.php?topic=39832)
         var window = payoutConfig?.Deserialize(MiningcoreJsonContext.Default.PplnsConfig)?.Factor ?? 2.0m;
 
-        // stream shares and calculate rewards
-        var calcResult = await RetryHelper.ExecuteWithRetryAsync(
-            () => cf.Run(readCon =>
-                CalculateRewardsFromStreamAsync(
-                    shareRepo.StreamSharesBeforeAsync(readCon, block.Created, inclusive: true, ct),
-                    payoutHandler.AdjustShareDifficulty,
-                    window,
-                    blockReward,
-                    ct), ct),
-            RetryCount,
-            _ => TimeSpan.Zero,
-            RetryHelper.IsTransientDbException,
-            OnPolicyRetry,
+        // stream shares directly on the active transaction connection
+        var calcResult = await CalculateRewardsFromStreamAsync(
+            shareRepo.StreamSharesBeforeAsync(con, tx, block.Created, inclusive: true, ct),
+            payoutHandler.AdjustShareDifficulty,
+            window,
+            blockReward,
             ct);
 
         logger.LogInformation("Balance-calculation for block {BlockHeight} completed with accumulated score {Score:0.####} ({Percent:0.#}%)",
@@ -163,10 +151,5 @@ public class PPLNSPaymentScheme : IPayoutScheme
         }
 
         return new PplnsCalculationResult(shareCutOffDate, accumulatedScore, shares, rewards);
-    }
-
-    private void OnPolicyRetry(Exception ex, TimeSpan _, int retry)
-    {
-        logger.LogWarning(ex, "Retry {Retry} due to {Source}: {ExceptionType} ({Message})", retry, ex.Source, ex.GetType().Name, ex.Message);
     }
 }

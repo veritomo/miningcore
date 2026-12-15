@@ -48,29 +48,19 @@ public class BitcoinExtraNonceProvider
     public const int ByteSize = 4;
     private const int IdBits = 4;
     private readonly ILogger logger;
-    private readonly object counterLock = new();
     private readonly int idShift;
     private readonly ulong nonceMax;
     private readonly byte id;
-    private ulong counter;
+    private long counter;
 
     public string Next()
     {
-        ulong value;
+        var next = (ulong) Interlocked.Increment(ref counter);
+        var masked = next & nonceMax;
+        if(masked == 0)
+            logger.LogWarning("ExtraNonceProvider range exhausted! Rolling over to 0.");
 
-        lock(counterLock)
-        {
-            counter++;
-
-            if(counter > nonceMax)
-            {
-                logger.LogWarning("ExtraNonceProvider range exhausted! Rolling over to 0.");
-                counter = 0;
-            }
-
-            value = ((ulong) id << idShift) | counter;
-        }
-
+        var value = ((ulong) id << idShift) | masked;
         return value.ToString("x8");
     }
 }

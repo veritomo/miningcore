@@ -220,6 +220,88 @@ public class BitcoinJobTests : TestBase
         Assert.ThrowsAny<StratumException>(() => job.ProcessShare(worker, extraNonce2, "63445774", "0000b4fe"));
     }
 
+    [Fact]
+    public void Process_LargeMainnetBlock_SerializesWithoutStackOverflow()
+    {
+        // Build >2 MB block template with 2,500 synthetic transactions (1024 hex chars = 512 bytes each)
+        const int txCount = 2500;
+        var dummyTxData = new string('a', 1024);
+        var txs = Enumerable.Range(0, txCount)
+            .Select(i => new Miningcore.Blockchain.Bitcoin.DaemonResponses.BitcoinBlockTransaction
+            {
+                TxId = i.ToString("x64", System.Globalization.CultureInfo.InvariantCulture),
+                Hash = i.ToString("x64", System.Globalization.CultureInfo.InvariantCulture),
+                Data = dummyTxData
+            })
+            .ToArray();
+
+        var template = new Miningcore.Blockchain.Bitcoin.DaemonResponses.BlockTemplate
+        {
+            Version = 536870912,
+            PreviousBlockhash = "00000000000000000001a1654108ee7c1afc003dec23b5a0400e4b86a1ad3609",
+            CoinbaseValue = 312500000,
+            Target = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            MinTime = 1665422408,
+            CurTime = 1665423220,
+            Bits = "1f00ffff",
+            Height = 840000,
+            Rules = ["csv", "!segwit"],
+            DefaultWitnessCommitment = "6a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf9",
+            Transactions = txs
+        };
+
+        var clock = MockMasterClock.FromTicks(638010200200475015);
+        var poolAddress = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+        var scriptPubKey = BitcoinUtils.AddressToScriptPubKey(poolAddress, BitcoinNetwork.Main);
+        var worker = new StratumConnection(NullLogger.Instance, clock, "large-block", false);
+        worker.SetContext(new BitcoinWorkerContext
+        {
+            Miner = poolAddress,
+            ExtraNonce1 = "60000001",
+            Difficulty = 1e-12
+        });
+
+        var job = new BitcoinJob();
+        job.Init(template, "large1", new PoolConfig(), new ClusterConfig(), clock, scriptPubKey);
+
+        var result = job.ProcessShareForSubmission(worker, "01000000", "63445774", "0000b4fe", null, useSubmitBlockMethod: true);
+
+        Assert.True(result.Share.IsBlockCandidate);
+        Assert.NotNull(result.SubmitJsonUtf8);
+        Assert.NotNull(result.CoinbaseTxId);
+        Assert.True(result.BlockHexLength > txCount * 1024);
+
+        using var doc = JsonDocument.Parse(result.SubmitJsonUtf8!);
+        Assert.Equal("submitblock", doc.RootElement.GetProperty("method").GetString());
+        var submittedHex = doc.RootElement.GetProperty("params")[0].GetString();
+        Assert.NotNull(submittedHex);
+        Assert.Equal(result.BlockHexLength, submittedHex!.Length);
+        Assert.EndsWith(dummyTxData, submittedHex);
+    }
+
+    [Fact]
+    public void GetJobParams_And_PreEncodedNotify_AreImmutable()
+    {
+        var (job, _) = CreateJob();
+
+        var cleanParams = (object[]) job.GetJobParams(true);
+        var updateParams = (object[]) job.GetJobParams(false);
+
+        Assert.True((bool) cleanParams[^1]);
+        Assert.False((bool) updateParams[^1]);
+        Assert.NotSame(cleanParams, updateParams);
+
+        Assert.True(job.NotifyCleanBytes.Span[^1] == (byte) '\n');
+        Assert.True(job.NotifyUpdateBytes.Span[^1] == (byte) '\n');
+
+        using var cleanDoc = JsonDocument.Parse(job.NotifyCleanBytes[..^1]);
+        using var updateDoc = JsonDocument.Parse(job.NotifyUpdateBytes[..^1]);
+
+        Assert.Equal(BitcoinStratumMethods.MiningNotify, cleanDoc.RootElement.GetProperty("method").GetString());
+        Assert.True(cleanDoc.RootElement.GetProperty("params")[8].GetBoolean());
+        Assert.False(updateDoc.RootElement.GetProperty("params")[8].GetBoolean());
+    }
+
     private (BitcoinJob, StratumConnection) CreateJob(
         string? defaultWitnessCommitment = null,
         string targetHex = "0000ffff00000000000000000000000000000000000000000000000000000000",

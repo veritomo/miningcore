@@ -63,6 +63,28 @@ public class MetricsPublisherTests : TestBase
         Assert.Contains("miningcore_api_request_execution_time_sum{request=\"/api/v1/pool\"} 5.5\n", prometheusText);
     }
 
+    [Fact]
+    public void Duration_Metrics_Cap_Cardinality_And_Record_JobBroadcast_And_BlockSubmit()
+    {
+        using var publisher = new MetricsPublisher();
+
+        for(var i = 0; i < MetricsPublisher.MaxTrackedLabels + 30; i++)
+            publisher.RecordStratumRequest($"custom.method.{i}", TimeSpan.FromMilliseconds(1));
+
+        publisher.RecordJobBroadcast(TimeSpan.FromMilliseconds(4.25));
+        publisher.RecordBlockSubmit(TimeSpan.FromMilliseconds(1.75));
+
+        var text = publisher.RenderPrometheusText();
+
+        Assert.Contains("method=\"custom.method.0\"", text);
+        Assert.DoesNotContain($"method=\"custom.method.{MetricsPublisher.MaxTrackedLabels + 5}\"", text);
+        Assert.Contains($"miningcore_stratum_request_execution_time_count{{method=\"{MetricsPublisher.OverflowLabel}\"}} 30\n", text);
+        Assert.Contains("miningcore_job_broadcast_duration_ms_sum 4.25\n", text);
+        Assert.Contains("miningcore_job_broadcast_duration_ms_count 1\n", text);
+        Assert.Contains("miningcore_block_submit_duration_ms_sum 1.75\n", text);
+        Assert.Contains("miningcore_block_submit_duration_ms_count 1\n", text);
+    }
+
     private static Dictionary<string, object?> ToDict(ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
         var dict = new Dictionary<string, object?>();

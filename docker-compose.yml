@@ -7,8 +7,37 @@ services:
       POSTGRES_DB: miningcore
     ports:
       - "127.0.0.1:5432:5432"
+    # Switch io_method to io_uring on bare-metal/VM Linux hosts whose seccomp profile allows io_uring syscalls.
+    command:
+      - postgres
+      - -c
+      - io_method=worker
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - wal_compression=lz4
+      - -c
+      - random_page_cost=1.1
+    volumes:
+      - ./src/Miningcore/Persistence/Postgres/Scripts/createdb.sql:/docker-entrypoint-initdb.d/01-createdb.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U miningcore -d miningcore"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  miningcore:
+    profiles: ["pool"]
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3333:3333"
+      - "4000:4000"
+    volumes:
+      - ./config.json:/app/config.json:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped

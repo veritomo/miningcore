@@ -11,8 +11,8 @@ High-performance, Linux-only, **Bitcoin-only** mining pool engine built on **.NE
 - **Full Bitcoin address support**: Legacy P2PKH (`1...`), Wrapped/Nested SegWit & P2SH (`3...`), Native SegWit v0 Bech32 (`bc1q...`), and Taproot v1 Bech32m (`bc1p...`) (plus testnet/regtest/signet)
 - **Stratum V1 & Overt ASICBoost (BIP320)**: `System.IO.Pipelines` ingress, source-generated `System.Text.Json`, version-rolling validation, and disjoint 32-bit `ExtraNonce1` partitioning
 - **Adaptive share difficulty (`varDiff`)** with allocation-free ring buffers and automated share-based banning
-- **Deterministic PPLNS payouts** (with **PPS+** planned) backed by direct `NpgsqlDataSource` / binary `COPY` persistence
-- **Minimal API & Observability**: Source-generated JSON REST API on port `4000`, `System.Diagnostics.Metrics` + `/metrics` Prometheus exposition, fixed-window rate limiting, and structured console logging (`[LoggerMessage]`)
+- **Deterministic PPLNS & PPS+ payouts**: Partitioned PostgreSQL 19 share storage (`PARTITION BY RANGE (created)` with `BRIN` indexing and `DETACH PARTITION CONCURRENTLY`), normalized `miners`/`workers` lookups, sub-satoshi PPS+ accrual carryover, and an auditable `pool_reserves` ledger
+- **Minimal API, OpenAPI & Observability**: Versioned `/api/v1` REST API (`TypedResults` + RFC 9457 `ProblemDetails` + integer satoshis), native `/openapi/v1.json`, `/health/live` & `/health/ready` container probes, `/metrics` Prometheus exposition, fixed-window rate limiting, and `[LoggerMessage]` logging
 - **Native AOT Linux deployment**: Single self-contained native executable targeting chiseled Ubuntu containers (`linux-x64` / `linux-arm64`)
 
 ## Supported OS
@@ -49,7 +49,7 @@ dotnet publish src/Miningcore/Miningcore.csproj -c Release -r linux-x64 -p:Strip
 
 ## Building & Running with Docker
 
-The [Dockerfile](Dockerfile) builds a stripped Native AOT binary in `mcr.microsoft.com/dotnet/sdk:11.0-noble` and runs it inside `mcr.microsoft.com/dotnet/runtime-deps:11.0-noble-chiseled` with a default entrypoint of `/app/Miningcore -c /app/config.json`.
+The [Dockerfile](Dockerfile) builds a stripped Native AOT binary in `mcr.microsoft.com/dotnet/sdk:11.0-resolute-aot` and runs it inside `mcr.microsoft.com/dotnet/runtime-deps:11.0-resolute-chiseled` with a default entrypoint of `/app/Miningcore -c /app/config.json`.
 
 ```sh
 docker build -t miningcore:latest .
@@ -70,9 +70,25 @@ docker run --rm miningcore:latest --version
 docker run --rm -v "$(pwd)/config.json:/app/config.json:ro" miningcore:latest --dumpconfig -c /app/config.json
 ```
 
-## Database Setup
+## Database & Integration Test Setup
 
-Create the PostgreSQL role, database, and schema:
+Start PostgreSQL 19 locally with Docker Compose (automatically initialized from [`createdb.sql`](src/Miningcore/Persistence/Postgres/Scripts/createdb.sql)):
+
+```sh
+docker compose up -d postgres
+
+# Run unit + live PostgreSQL 19 integration tests
+MININGCORE_TEST_POSTGRES_CS="Host=127.0.0.1;Port=5432;Database=miningcore;Username=miningcore;Password=miningcore_dev_password" \
+    dotnet test --no-build src
+```
+
+Or launch both PostgreSQL 19 and the containerized Native AOT pool together (`config.json` required):
+
+```sh
+docker compose --profile pool up -d --build
+```
+
+For bare-metal Linux production hosts, create the role/database and enable `io_method = io_uring` in PostgreSQL 19:
 
 ```sh
 sudo -u postgres psql -c "CREATE ROLE miningcore WITH LOGIN ENCRYPTED PASSWORD 'your-secure-password';"

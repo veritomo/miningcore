@@ -123,3 +123,29 @@ CREATE TABLE minerstats
 CREATE INDEX IDX_MINERSTATS_CREATED on minerstats(created);
 CREATE INDEX IDX_MINERSTATS_MINER_CREATED on minerstats(miner, created);
 CREATE INDEX IDX_MINERSTATS_MINER_WORKER_CREATED_HASHRATE on minerstats(miner,worker,created desc,hashrate);
+
+CREATE TABLE pps_state
+(
+	id SMALLINT PRIMARY KEY CHECK (id = 1),
+	last_settled_created TIMESTAMPTZ NOT NULL,
+	updated TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE pps_accruals
+(
+	address TEXT NOT NULL PRIMARY KEY,
+	fractional_sats NUMERIC(28, 12) NOT NULL DEFAULT 0,
+	updated TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE pool_reserves
+(
+	id BIGSERIAL NOT NULL PRIMARY KEY,
+	entry_type TEXT NOT NULL,
+	amount_sats BIGINT NOT NULL,
+	block_height BIGINT NULL,
+	note TEXT NULL,
+	created TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX idx_pool_reserves_created ON pool_reserves (created DESC);

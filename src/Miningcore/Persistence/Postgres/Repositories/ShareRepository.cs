@@ -423,6 +423,32 @@ public sealed class ShareRepository : IDisposable
         }
     }
 
+    public async IAsyncEnumerable<ShareSettlementRow> StreamSharesInRangeAsync(
+        NpgsqlConnection con, DateTime afterExclusive, DateTime upToInclusive,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        const string query = @"SELECT s.blockheight, s.difficulty, s.networkdifficulty, m.address, s.created
+            FROM shares s
+            JOIN miners m ON m.id = s.miner_id
+            WHERE s.created > @after AND s.created <= @upTo
+            ORDER BY s.created ASC";
+
+        await using var cmd = new NpgsqlCommand(query, con);
+        cmd.Parameters.Add(new NpgsqlParameter("after", NpgsqlDbType.TimestampTz) { Value = AsUtc(afterExclusive) });
+        cmd.Parameters.Add(new NpgsqlParameter("upTo", NpgsqlDbType.TimestampTz) { Value = AsUtc(upToInclusive) });
+
+        await using var reader = await cmd.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct);
+        while(await reader.ReadAsync(ct))
+        {
+            yield return new ShareSettlementRow(
+                (ulong) reader.GetInt64(0),
+                reader.GetDouble(1),
+                reader.GetDouble(2),
+                reader.GetString(3),
+                reader.GetDateTime(4));
+        }
+    }
+
     public async Task<double?> GetEffortBetweenCreatedAsync(
         NpgsqlConnection con, double shareConst, DateTime start, DateTime end, CancellationToken ct = default)
     {

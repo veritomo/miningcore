@@ -48,6 +48,7 @@ public static class MiningcoreJson
 [JsonSerializable(typeof(JsonRpcError))]
 [JsonSerializable(typeof(BlockTemplate))]
 [JsonSerializable(typeof(BitcoinJobManager.GbtRulesRequest))]
+[JsonSerializable(typeof(BitcoinJobManager.GbtLongPollRequest))]
 [JsonSerializable(typeof(BitcoinJobManager.GbtSubmitRequest))]
 [JsonSerializable(typeof(BlockchainInfo))]
 [JsonSerializable(typeof(MiningInfo))]
